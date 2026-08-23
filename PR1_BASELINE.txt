@@ -1,0 +1,30 @@
+﻿# PR #1 Baseline: Basic_S MediaObject D3D11 backend
+
+Recorded: 2026-08-06 22:41:11 +08:00
+
+Git is unavailable in this environment and the project has no .git directory.
+This file is the required pre-cleanup baseline in place of the requested commit.
+
+Successful PR #1 source changes:
+- include/AviUtlRenderBackend.h
+- src/AviUtlRenderBackend.cpp
+- src/FrameProcessor.cpp
+- CMakeLists.txt
+- MigrationPlan.md
+
+Rendering migration state:
+- Active backend uses video->set_image_data(nullptr, width, height).
+- Active backend obtains video->get_image_texture2d().
+- Active backend creates a D3D11 render-target view and renders QUAD_COLOR as two color triangles.
+- Active AviUtlRenderBackend has no draw_poly() call and no MessageBox debug popup.
+- Chart -> ChartRenderer -> IRenderBackend remains unchanged.
+
+Build result:
+- Debug x64 build completed successfully on 2026-08-06 22:41:11 +08:00.
+- Errors: 0.
+- Existing warnings: C4819 source encoding warnings from existing SDK/project files.
+- Artifact: build/Debug/DataVisualization.auf2.
+
+Runtime status:
+- AviUtl2 is not installed as an executable in this environment, so preview, multi-object,
+  and project save/reload validation have not been performed.

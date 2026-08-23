@@ -1,0 +1,58 @@
+Basic_S Project Guide (給 Codex 的專案說明)
+
+專案目標
+
+Basic_S 是一個以 C++
+開發的圖表繪製專案，重視可維護性與漸進式開發，而非一次性重構。
+
+開發原則
+
+-   採用 Incremental Development。
+-   一次完成一個小 PR。
+-   每個 PR 都應保持可編譯（Exit Code = 0）。
+-   非必要不要修改其他檔案。
+
+設計理念
+
+-   Chart 為高層物件。
+-   Component 為可重用元件（例如 Background、Axis、Grid、Series）。
+-   各 Chart 自行管理自己的 Component。
+-   外部應優先透過 Chart Wrapper API 操作，不直接依賴內部 Component。
+
+不希望發生的事情
+
+-   不要過度設計（Over-engineering）。
+-   不要為了抽象而抽象。
+-   不要引入 Factory、Service Locator 或大型設計模式。
+-   不要大量重新命名或搬移檔案。
+-   不要一次重構整個 Render() 或整個專案。
+
+API 原則
+
+-   新功能優先維持與既有 API 一致。
+-   新增 Wrapper API 優於暴露內部 Component。
+-   保持命名一致。
+
+PR 開發流程
+
+1.  理解需求。
+2.  閱讀相關程式。
+3.  僅修改需求指定檔案。
+4.  保持既有行為。
+5.  確保可編譯。
+6.  回報修改摘要。
+
+Code Review 檢查清單
+
+-   是否只修改必要程式？
+-   是否保持架構一致？
+-   是否避免重複程式？
+-   是否引入不必要抽象？
+-   是否能成功編譯？
+-   是否容易擴充？
+
+長期方向
+
+-   讓 FrameProcessor 逐漸只透過 Chart API 操作。
+-   BarChart、LineChart 等維持一致的使用方式。
+-   未來可逐步擴充更多 Chart 類型，而不破壞既有架構。
