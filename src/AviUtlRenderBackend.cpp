@@ -1,6 +1,7 @@
 ﻿#include "AviUtlRenderBackend.h"
 
 #include "plugin2.h"
+#include "CompositeFormalLayout.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -61,11 +62,27 @@ AviUtlRenderBackend::AviUtlRenderBackend(
     int width,
     int height
 )
-    : video(video)
-    , width(width)
-    , height(height)
+    : AviUtlRenderBackend(video, width, height,
+        Viewport{width, height, 0.0, 0.0,
+            static_cast<double>(width), static_cast<double>(height), true, false})
 {
-    ready = Initialize(width, height);
+}
+
+AviUtlRenderBackend::AviUtlRenderBackend(FILTER_PROC_VIDEO* video,
+    int logicalWidth, int logicalHeight, Viewport viewport)
+    : video(video)
+    , width(logicalWidth)
+    , height(logicalHeight)
+    , outputWidth(viewport.outputWidth)
+    , outputHeight(viewport.outputHeight)
+    , targetX(viewport.x)
+    , targetY(viewport.y)
+    , targetWidth(viewport.width)
+    , targetHeight(viewport.height)
+    , initializeTarget(viewport.initializeTarget)
+    , clipToTarget(viewport.clipToTarget)
+{
+    ready = Initialize(outputWidth, outputHeight);
 }
 
 AviUtlRenderBackend::~AviUtlRenderBackend() = default;
@@ -91,7 +108,11 @@ TextMetrics AviUtlRenderBackend::MeasureText(
         borrowedFont = video->edit->get_font(style.fontFamily.c_str());
     // SDK ownership is undocumented: the pointer is borrowed only for this
     // call and is never retained, AddRef'd, or Release'd.
-    return GetFormalTextRenderer().MeasureText(text, style, borrowedFont);
+    TextStyle scaled = style;
+    const double scale = (std::min)(targetWidth / (std::max)(width, 1),
+        targetHeight / (std::max)(height, 1));
+    scaled.fontSize = static_cast<float>(style.fontSize * scale);
+    return GetFormalTextRenderer().MeasureText(text, scaled, borrowedFont);
 }
 
 bool AviUtlRenderBackend::DrawFormalText(const TextDrawCommand& command)
@@ -101,9 +122,20 @@ bool AviUtlRenderBackend::DrawFormalText(const TextDrawCommand& command)
     if (video != nullptr && video->edit != nullptr &&
         video->edit->get_font != nullptr && !command.style.fontFamily.empty())
         borrowedFont = video->edit->get_font(command.style.fontFamily.c_str());
-    const FormalTextRenderTarget target{
-        device.Get(), context.Get(), renderTarget.Get(), width, height};
-    return GetFormalTextRenderer().RenderText(target, command, borrowedFont);
+    TextDrawCommand transformed = command;
+    transformed.position = {TransformX(command.position.x),
+        TransformY(command.position.y)};
+    const double scale = (std::min)(targetWidth / (std::max)(width, 1),
+        targetHeight / (std::max)(height, 1));
+    transformed.style.fontSize = static_cast<float>(command.style.fontSize * scale);
+    transformed.style.clipRect = TextRect{
+        static_cast<float>(targetX - outputWidth * 0.5),
+        static_cast<float>(targetY - outputHeight * 0.5),
+        static_cast<float>(targetX + targetWidth - outputWidth * 0.5),
+        static_cast<float>(targetY + targetHeight - outputHeight * 0.5)};
+    const FormalTextRenderTarget target{device.Get(), context.Get(),
+        renderTarget.Get(), outputWidth, outputHeight};
+    return GetFormalTextRenderer().RenderText(target, transformed, borrowedFont);
 }
 
 bool AviUtlRenderBackend::DrawImageResource(const ImageResource& resource,
@@ -137,10 +169,10 @@ bool AviUtlRenderBackend::DrawImageResource(const ImageResource& resource,
     const float v1=static_cast<float>(placement.source.bottom/resource.height);
     const float a=static_cast<float>((std::clamp)(alpha,0.0,1.0));
     const auto& d=placement.destination;
-    const VERTEX_TEXTURE vertices[4]={{static_cast<float>(d.left),static_cast<float>(d.top),0,u0,v0,a},
-        {static_cast<float>(d.right),static_cast<float>(d.top),0,u1,v0,a},
-        {static_cast<float>(d.right),static_cast<float>(d.bottom),0,u1,v1,a},
-        {static_cast<float>(d.left),static_cast<float>(d.bottom),0,u0,v1,a}};
+    const VERTEX_TEXTURE vertices[4]={{TransformX(static_cast<float>(d.left)),TransformY(static_cast<float>(d.top)),0,u0,v0,a},
+        {TransformX(static_cast<float>(d.right)),TransformY(static_cast<float>(d.top)),0,u1,v0,a},
+        {TransformX(static_cast<float>(d.right)),TransformY(static_cast<float>(d.bottom)),0,u1,v1,a},
+        {TransformX(static_cast<float>(d.left)),TransformY(static_cast<float>(d.bottom)),0,u0,v1,a}};
 
     // The Basic_S chart is rendered into the current object image established
     // by set_image_data().  draw_poly() targets the Host framebuffer instead,
@@ -166,7 +198,8 @@ bool AviUtlRenderBackend::Initialize(int outputWidth, int outputHeight)
         return false;
     }
 
-    video->set_image_data(nullptr, outputWidth, outputHeight);
+    if (initializeTarget)
+        video->set_image_data(nullptr, outputWidth, outputHeight);
 
     ID3D11Texture2D* texture = video->get_image_texture2d();
     if (texture == nullptr)
@@ -209,8 +242,14 @@ bool AviUtlRenderBackend::Initialize(int outputWidth, int outputHeight)
     renderTarget = std::move(currentRenderTarget);
     pipeline = std::move(currentPipeline);
 
-    const float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    context->ClearRenderTargetView(renderTarget.Get(), clearColor);
+    // A Composite child shares the already-created object render target.
+    // Only the outer canvas owns target initialization/clearing; clearing from
+    // a child viewport would erase all previously rendered lower-z elements.
+    if (initializeTarget)
+    {
+        const float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        context->ClearRenderTargetView(renderTarget.Get(), clearColor);
+    }
 
     D3D11_VIEWPORT viewport{};
     viewport.Width = static_cast<float>(outputWidth);
@@ -222,6 +261,20 @@ bool AviUtlRenderBackend::Initialize(int outputWidth, int outputHeight)
     context->RSSetViewports(1, &viewport);
 
     return true;
+}
+
+float AviUtlRenderBackend::TransformX(float value) const noexcept
+{
+    const double scaled = value * targetWidth / (std::max)(width, 1);
+    return static_cast<float>(targetX + targetWidth * 0.5 + scaled -
+        outputWidth * 0.5);
+}
+
+float AviUtlRenderBackend::TransformY(float value) const noexcept
+{
+    const double scaled = value * targetHeight / (std::max)(height, 1);
+    return static_cast<float>(targetY + targetHeight * 0.5 + scaled -
+        outputHeight * 0.5);
 }
 
 std::shared_ptr<AviUtlRenderBackend::DevicePipeline>
@@ -342,6 +395,7 @@ AviUtlRenderBackend::CreateDevicePipeline(ID3D11Device* device)
     rasterizerDescription.FillMode = D3D11_FILL_SOLID;
     rasterizerDescription.CullMode = D3D11_CULL_NONE;
     rasterizerDescription.DepthClipEnable = TRUE;
+    rasterizerDescription.ScissorEnable = TRUE;
 
     if (FAILED(device->CreateRasterizerState(
         &rasterizerDescription,
@@ -469,15 +523,15 @@ void AviUtlRenderBackend::DrawColorVertices(
 
     backendVertices.resize(count);
 
-    const float halfWidth = static_cast<float>(width) * 0.5f;
-    const float halfHeight = static_cast<float>(height) * 0.5f;
+    const float halfWidth = static_cast<float>(outputWidth) * 0.5f;
+    const float halfHeight = static_cast<float>(outputHeight) * 0.5f;
 
     for (int index = 0; index < vertexCount; ++index)
     {
         const VERTEX_COLOR& vertex = vertices[index];
         backendVertices[static_cast<size_t>(index)] = {
-            vertex.x / halfWidth,
-            -vertex.y / halfHeight,
+            TransformX(vertex.x) / halfWidth,
+            -TransformY(vertex.y) / halfHeight,
             0.0f,
             1.0f,
             vertex.r,
@@ -522,6 +576,24 @@ void AviUtlRenderBackend::DrawColorVertices(
     context->PSSetShader(pipeline->pixelShader.Get(), nullptr, 0);
     context->OMSetBlendState(pipeline->blendState.Get(), blendFactor, 0xffffffff);
     context->RSSetState(pipeline->rasterizerState.Get());
+    D3D11_RECT scissor{};
+    if (clipToTarget)
+    {
+        CompositeFormal::ElementViewport viewport;
+        viewport.outputX = targetX;
+        viewport.outputY = targetY;
+        viewport.outputWidth = targetWidth;
+        viewport.outputHeight = targetHeight;
+        const auto clip = CompositeFormal::CalculateClipRect(viewport,
+            outputWidth, outputHeight);
+        scissor = {clip.left, clip.top, clip.right, clip.bottom};
+    }
+    else
+    {
+        scissor.right = outputWidth;
+        scissor.bottom = outputHeight;
+    }
+    context->RSSetScissorRects(1, &scissor);
     context->OMSetDepthStencilState(pipeline->depthStencilState.Get(), 0);
     context->Draw(static_cast<UINT>(backendVertices.size()), 0);
 }

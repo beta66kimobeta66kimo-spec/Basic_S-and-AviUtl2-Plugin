@@ -16,7 +16,21 @@ class AviUtlRenderBackend : public IRenderBackend, public ITextRenderBackend
     , public IImageRenderBackend
 {
 public:
+    struct Viewport
+    {
+        int outputWidth = 0;
+        int outputHeight = 0;
+        double x = 0.0;
+        double y = 0.0;
+        double width = 0.0;
+        double height = 0.0;
+        bool initializeTarget = true;
+        bool clipToTarget = false;
+    };
+
     AviUtlRenderBackend(FILTER_PROC_VIDEO* video, int width, int height);
+    AviUtlRenderBackend(FILTER_PROC_VIDEO* video, int logicalWidth,
+        int logicalHeight, Viewport viewport);
     ~AviUtlRenderBackend();
 
     AviUtlRenderBackend(const AviUtlRenderBackend&) = delete;
@@ -61,6 +75,8 @@ private:
     static std::unordered_map<ID3D11Device*, std::shared_ptr<DevicePipeline>> pipelineCache;
 
     bool Initialize(int width, int height);
+    [[nodiscard]] float TransformX(float value) const noexcept;
+    [[nodiscard]] float TransformY(float value) const noexcept;
     bool EnsureVertexBuffer(size_t requiredVertexCount);
     void DrawColorVertices(
         const VERTEX_COLOR* vertices,
@@ -78,6 +94,14 @@ private:
     FILTER_PROC_VIDEO* video;
     int width = 0;
     int height = 0;
+    int outputWidth = 0;
+    int outputHeight = 0;
+    double targetX = 0.0;
+    double targetY = 0.0;
+    double targetWidth = 0.0;
+    double targetHeight = 0.0;
+    bool initializeTarget = true;
+    bool clipToTarget = false;
     bool ready = false;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device;

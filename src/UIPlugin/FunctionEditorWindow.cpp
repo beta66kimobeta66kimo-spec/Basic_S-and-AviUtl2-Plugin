@@ -479,17 +479,6 @@ void LayoutFunctionEditor(HWND window)
 #endif
 }
 
-struct PadButton { const wchar_t* label; MathPadActionKind kind; const wchar_t* token; };
-constexpr PadButton kPad[] = {
-    {L"7",MathPadActionKind::InsertToken,L"7"},{L"8",MathPadActionKind::InsertToken,L"8"},{L"9",MathPadActionKind::InsertToken,L"9"},{L"/",MathPadActionKind::InsertOperator,L"/"},{L"sin",MathPadActionKind::InsertFunction,L"sin"},{L"asin",MathPadActionKind::InsertFunction,L"asin"},
-    {L"4",MathPadActionKind::InsertToken,L"4"},{L"5",MathPadActionKind::InsertToken,L"5"},{L"6",MathPadActionKind::InsertToken,L"6"},{L"*",MathPadActionKind::InsertOperator,L"*"},{L"cos",MathPadActionKind::InsertFunction,L"cos"},{L"acos",MathPadActionKind::InsertFunction,L"acos"},
-    {L"1",MathPadActionKind::InsertToken,L"1"},{L"2",MathPadActionKind::InsertToken,L"2"},{L"3",MathPadActionKind::InsertToken,L"3"},{L"-",MathPadActionKind::InsertOperator,L"-"},{L"tan",MathPadActionKind::InsertFunction,L"tan"},{L"atan",MathPadActionKind::InsertFunction,L"atan"},
-    {L"0",MathPadActionKind::InsertToken,L"0"},{L".",MathPadActionKind::InsertToken,L"."},{L"x",MathPadActionKind::InsertToken,L"x"},{L"+",MathPadActionKind::InsertOperator,L"+"},{L"sqrt",MathPadActionKind::InsertFunction,L"sqrt"},{L"abs",MathPadActionKind::InsertFunction,L"abs"},
-    {L"(",MathPadActionKind::InsertToken,L"("},{L")",MathPadActionKind::InsertToken,L")"},{L"^",MathPadActionKind::InsertOperator,L"^"},{L"( )",MathPadActionKind::WrapParentheses,L""},{L"exp",MathPadActionKind::Exponential,L""},{L"ln",MathPadActionKind::InsertFunction,L"ln"},
-    {L"\u03c0",MathPadActionKind::InsertConstant,L"\u03c0"},{L"e",MathPadActionKind::InsertConstant,L"e"},{L"x^2",MathPadActionKind::Square,L""},{L"x^3",MathPadActionKind::Cube,L""},{L"a/b",MathPadActionKind::Fraction,L""},{L"log",MathPadActionKind::InsertFunction,L"log"},
-    {L"[ ]",MathPadActionKind::WrapBrackets,L""},{L"{ }",MathPadActionKind::WrapBraces,L""},{L"Smart",MathPadActionKind::SmartGroup,L""}
-};
-
 LRESULT CALLBACK ExpressionEditSubclass(HWND edit, UINT message, WPARAM wParam,
     LPARAM lParam, UINT_PTR, DWORD_PTR)
 {
@@ -556,7 +545,8 @@ void Localize(HWND window)
     SetWindowTextW(Item(window, Close), GetString(UIStringKey::Close).data());
     SetWindowTextW(Item(window, Coefficient), GetString(UIStringKey::Coefficient).data());
     SetWindowTextW(Item(window, Exponent), GetString(UIStringKey::Exponent).data());
-    SetWindowTextW(Item(window, MathFirst + static_cast<int>(std::size(kPad)) - 1),
+    SetWindowTextW(Item(window, MathFirst + static_cast<int>(
+        FunctionMathPadButtons().size()) - 1),
         GetString(UIStringKey::SmartGroup).data());
 }
 
@@ -589,9 +579,9 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         Add(window,L"BUTTON",MoveUp,WS_TABSTOP);
         Add(window,L"BUTTON",MoveDown,WS_TABSTOP);
         Add(window,L"STATIC",MathPadLabel,0);
-        for (std::size_t index=0; index<std::size(kPad); ++index)
+        for (std::size_t index=0; index<FunctionMathPadButtons().size(); ++index)
             Add(window,L"BUTTON",MathFirst+static_cast<int>(index),WS_TABSTOP,
-                kPad[index].label);
+                std::wstring(FunctionMathPadButtons()[index].label).c_str());
         Add(window,L"STATIC",SpecialConstantsLabel,SS_LEFT);
         Add(window,L"EDIT",ContextNumber,ES_AUTOHSCROLL|WS_TABSTOP,L"2");
         Add(window,L"BUTTON",Coefficient,WS_TABSTOP);
@@ -689,8 +679,8 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         if (id==HasLower||id==HasUpper) { EnableWindow(Item(window,id==HasLower?Lower:Upper),Checked(window,id)); EnableWindow(Item(window,id==HasLower?LowerInclusive:UpperInclusive),Checked(window,id)); return 0; }
         if (id==OutputEnabled||id==OutputHasMin||id==OutputHasMax)
         { UpdateOutputRangeControls(window); return 0; }
-        if (id>=MathFirst && id<MathFirst+static_cast<int>(std::size(kPad)))
-        { const auto& pad=kPad[id-MathFirst]; ApplyMath(window,{pad.kind,pad.token}); PublishExpressionDraft(window); return 0; }
+        if (id>=MathFirst && id<MathFirst+static_cast<int>(FunctionMathPadButtons().size()))
+        { const auto& pad=FunctionMathPadButtons()[id-MathFirst]; ApplyMath(window,{pad.kind,std::wstring(pad.token)}); PublishExpressionDraft(window); return 0; }
         if (id==Coefficient||id==Exponent)
         { ApplyMath(window,{id==Coefficient?MathPadActionKind::Coefficient:MathPadActionKind::Exponent,Text(Item(window,ContextNumber))}); PublishExpressionDraft(window); return 0; }
         if (id==ApplyEditing)

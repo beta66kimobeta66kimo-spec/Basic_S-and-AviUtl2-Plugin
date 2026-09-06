@@ -38,6 +38,7 @@
 #include "CurvePresentation.h"
 #include "Color.h"
 #include "AxisPresentationStyle.h"
+#include "Workflow/TemporalEvaluationContext.h"
 #include "DataPoint.h"
 #include "XYDataModel.h"
 #include "DataTransform.h"
@@ -50,6 +51,9 @@
 #include "AviUtlRenderBackend.h"
 #include "ImagePlacement.h"
 #include "ImageResource.h"
+#include "CompositeBoundedTransport.h"
+#include "CompositeFormalRenderer.h"
+#include "CompositeTransportStage.h"
 namespace
 {
 constexpr uint32_t kLegacyDataPalette[] =
@@ -77,6 +81,32 @@ std::vector<DataPoint> BuildLegacyDataset()
     result.reserve(static_cast<size_t>(count));
     for (int index = 0; index < count; ++index)
         result.push_back({ values[index], kLegacyDataPalette[index], 100 });
+    return result;
+}
+
+CompositeBoundedTransport::TransportSet ReadCompositeTransportSet()
+{
+    CompositeBoundedTransport::TransportSet result;
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    if (FilterItems::compositeHeader.value)
+        result.header = *FilterItems::compositeHeader.value;
+    for (std::size_t index = 0;
+         index < CompositeBoundedTransport::kMaximumElements; ++index)
+    {
+        if (FilterItems::compositePlacements[index].value)
+            result.placements[index] = *FilterItems::compositePlacements[index].value;
+        if (FilterItems::compositeData[index].value)
+            result.data[index] = *FilterItems::compositeData[index].value;
+        if (FilterItems::compositeXData[index].value)
+            result.xData[index] = *FilterItems::compositeXData[index].value;
+        if (FilterItems::compositePresentation[index].value)
+            result.presentation[index] = *FilterItems::compositePresentation[index].value;
+        if (FilterItems::compositeAnimation[index].value)
+            result.animation[index] = *FilterItems::compositeAnimation[index].value;
+        if (FilterItems::compositeHeatmap[index].value)
+            result.heatmap[index] = *FilterItems::compositeHeatmap[index].value;
+    }
+#endif
     return result;
 }
 
@@ -114,7 +144,37 @@ bool FrameProcessor::LoadImage(FILTER_PROC_VIDEO* video)
 
 bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
 {
-    AviUtlRenderBackend renderBackend(video, frame.width, frame.height);
+    const auto formalTemporalContext =
+        Workflow::TemporalEvaluationContext::FromHostRange(
+            static_cast<double>(FilterItems::displayProgress.value),
+            static_cast<double>(FilterItems::animationHostStart.value),
+            static_cast<double>(FilterItems::animationHostEnd.value));
+    // Invalid mapping has no temporal output, not an arbitrary endpoint.
+    if (!formalTemporalContext) return false;
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    const auto compositeDecode = CompositeBoundedTransport::Decode(
+        ReadCompositeTransportSet());
+    if (compositeDecode.IsAvailable())
+    {
+        return CompositeFormal::Render(video, compositeDecode.snapshot,
+            frame.width, frame.height,
+            static_cast<float>(formalTemporalContext
+                ? formalTemporalContext->normalizedProgress : 1.0));
+    }
+    if (compositeDecode.error !=
+        CompositeBoundedTransport::ValidationError::Unavailable)
+    {
+        // A committed but malformed Composite is authoritative and must fail
+        // closed. Never fall back to unrelated Host-global chart fields.
+        AviUtlRenderBackend emptyBackend(video, frame.width, frame.height);
+        return emptyBackend.IsReady();
+    }
+#endif
+
+    std::unique_ptr<AviUtlRenderBackend> backend =
+        std::make_unique<AviUtlRenderBackend>(
+        video, frame.width, frame.height);
+    AviUtlRenderBackend& renderBackend = *backend;
     if (!renderBackend.IsReady())
     {
         return false;
@@ -894,7 +954,8 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
     canvas.Add(chart.get());
 
     Animation::RuntimeSettings animationSettings;
-    animationSettings.enabled = FilterItems::animationEnabled.value;
+    animationSettings.enabled = FilterItems::animationEnabled.value &&
+        formalTemporalContext.has_value();
     animationSettings.mode = static_cast<int>(FilterItems::animationRevealMode.value);
     animationSettings.easing = static_cast<int>(FilterItems::animationEasing.value);
     animationSettings.revealMode = static_cast<int>(FilterItems::animationDataRevealMode.value);
@@ -904,7 +965,8 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
     // consumes the resulting RenderState directly.
     animationSettings.lineChart = chartType == ChartType::Line ||
         chartType == ChartType::NormalDistribution;
-    animationSettings.rawProgress = static_cast<float>(FilterItems::displayProgress.value) / 100.0f;
+    animationSettings.rawProgress = static_cast<float>(formalTemporalContext
+        ? formalTemporalContext->normalizedProgress : 1.0);
     animationSettings.startValue = static_cast<float>(FilterItems::animationStartValue.value);
     animationSettings.endValue = static_cast<float>(FilterItems::animationEndValue.value);
     animationSettings.curve = FilterItems::animationCurveData.value;

@@ -1,10 +1,53 @@
 #include "FunctionEditorCore.h"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace
 {
+constexpr std::array kFunctionMathPadButtons{
+    MathPadButtonDefinition{L"7",MathPadActionKind::InsertToken,L"7"},
+    MathPadButtonDefinition{L"8",MathPadActionKind::InsertToken,L"8"},
+    MathPadButtonDefinition{L"9",MathPadActionKind::InsertToken,L"9"},
+    MathPadButtonDefinition{L"/",MathPadActionKind::InsertOperator,L"/"},
+    MathPadButtonDefinition{L"sin",MathPadActionKind::InsertFunction,L"sin"},
+    MathPadButtonDefinition{L"asin",MathPadActionKind::InsertFunction,L"asin"},
+    MathPadButtonDefinition{L"4",MathPadActionKind::InsertToken,L"4"},
+    MathPadButtonDefinition{L"5",MathPadActionKind::InsertToken,L"5"},
+    MathPadButtonDefinition{L"6",MathPadActionKind::InsertToken,L"6"},
+    MathPadButtonDefinition{L"*",MathPadActionKind::InsertOperator,L"*"},
+    MathPadButtonDefinition{L"cos",MathPadActionKind::InsertFunction,L"cos"},
+    MathPadButtonDefinition{L"acos",MathPadActionKind::InsertFunction,L"acos"},
+    MathPadButtonDefinition{L"1",MathPadActionKind::InsertToken,L"1"},
+    MathPadButtonDefinition{L"2",MathPadActionKind::InsertToken,L"2"},
+    MathPadButtonDefinition{L"3",MathPadActionKind::InsertToken,L"3"},
+    MathPadButtonDefinition{L"-",MathPadActionKind::InsertOperator,L"-"},
+    MathPadButtonDefinition{L"tan",MathPadActionKind::InsertFunction,L"tan"},
+    MathPadButtonDefinition{L"atan",MathPadActionKind::InsertFunction,L"atan"},
+    MathPadButtonDefinition{L"0",MathPadActionKind::InsertToken,L"0"},
+    MathPadButtonDefinition{L".",MathPadActionKind::InsertToken,L"."},
+    MathPadButtonDefinition{L"x",MathPadActionKind::InsertToken,L"x"},
+    MathPadButtonDefinition{L"+",MathPadActionKind::InsertOperator,L"+"},
+    MathPadButtonDefinition{L"sqrt",MathPadActionKind::InsertFunction,L"sqrt"},
+    MathPadButtonDefinition{L"abs",MathPadActionKind::InsertFunction,L"abs"},
+    MathPadButtonDefinition{L"(",MathPadActionKind::InsertToken,L"("},
+    MathPadButtonDefinition{L")",MathPadActionKind::InsertToken,L")"},
+    MathPadButtonDefinition{L"^",MathPadActionKind::InsertOperator,L"^"},
+    MathPadButtonDefinition{L"( )",MathPadActionKind::WrapParentheses,L""},
+    MathPadButtonDefinition{L"exp",MathPadActionKind::Exponential,L""},
+    MathPadButtonDefinition{L"ln",MathPadActionKind::InsertFunction,L"ln"},
+    MathPadButtonDefinition{L"\u03c0",MathPadActionKind::InsertConstant,L"\u03c0"},
+    MathPadButtonDefinition{L"e",MathPadActionKind::InsertConstant,L"e"},
+    MathPadButtonDefinition{L"x^2",MathPadActionKind::Square,L""},
+    MathPadButtonDefinition{L"x^3",MathPadActionKind::Cube,L""},
+    MathPadButtonDefinition{L"a/b",MathPadActionKind::Fraction,L""},
+    MathPadButtonDefinition{L"log",MathPadActionKind::InsertFunction,L"log"},
+    MathPadButtonDefinition{L"[ ]",MathPadActionKind::WrapBrackets,L""},
+    MathPadButtonDefinition{L"{ }",MathPadActionKind::WrapBraces,L""},
+    MathPadButtonDefinition{L"Smart",MathPadActionKind::SmartGroup,L""}
+};
+
 MathPadEditResult Replace(const std::wstring& source, std::size_t begin,
     std::size_t end, const std::wstring& replacement, std::size_t caretOffset)
 {
@@ -16,6 +59,55 @@ MathPadEditResult Replace(const std::wstring& source, std::size_t begin,
         (std::min)(caretOffset, replacement.size());
     return result;
 }
+}
+
+std::span<const MathPadButtonDefinition> FunctionMathPadButtons() noexcept
+{
+    return kFunctionMathPadButtons;
+}
+
+MathPadPanelLayout CalculateMathPadPanelLayout(int availableWidth,
+    int dpi) noexcept
+{
+    const int safeDpi = dpi > 0 ? dpi : 96;
+    const auto scale = [safeDpi](int value)
+    {
+        return (value * safeDpi + 48) / 96;
+    };
+    const int width = (std::max)(availableWidth, 1);
+    const int gap = scale(6);
+    int columns = width >= scale(520) ? 6 : width >= scale(340) ? 5 : 4;
+    columns = (std::max)(columns, 1);
+    const int rows = static_cast<int>((kFunctionMathPadButtons.size() +
+        static_cast<std::size_t>(columns) - 1) /
+        static_cast<std::size_t>(columns));
+    const int buttonWidth = (std::max)(
+        (width - gap * (columns - 1)) / columns, 1);
+    const int buttonHeight = scale(30);
+    return {columns, rows, buttonWidth, buttonHeight, gap,
+        rows * buttonHeight + (std::max)(rows - 1, 0) * gap};
+}
+
+FunctionDefinitionPanelLayout CalculateFunctionDefinitionPanelLayout(
+    int availableWidth, int dpi) noexcept
+{
+    const int safeDpi = dpi > 0 ? dpi : 96;
+    const auto scale = [safeDpi](int value)
+    {
+        return (value * safeDpi + 48) / 96;
+    };
+    FunctionDefinitionPanelLayout result;
+    result.expressionLabelY = scale(30);
+    result.expressionY = result.expressionLabelY + scale(28);
+    result.mathPadLabelY = result.expressionY + scale(74);
+    result.mathPadY = result.mathPadLabelY + scale(30);
+    result.mathPad = CalculateMathPadPanelLayout(availableWidth, safeDpi);
+    result.helperY = result.mathPadY + result.mathPad.height + scale(8);
+    result.helperSingleRow = availableWidth >= scale(420);
+    result.helperButtonsY = result.helperSingleRow
+        ? result.helperY : result.helperY + scale(36);
+    result.contentHeight = result.helperButtonsY + scale(30);
+    return result;
 }
 
 MathPadEditResult ApplyMathPadAction(const std::wstring& currentText,

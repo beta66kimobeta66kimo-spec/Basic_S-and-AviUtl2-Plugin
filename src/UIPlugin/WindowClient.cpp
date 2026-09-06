@@ -15,8 +15,12 @@
 #include <cwctype>
 #include <cstdio>
 #include <initializer_list>
+#include <iomanip>
 #include <limits>
+#include <functional>
 #include <optional>
+#include <set>
+#include <sstream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +32,18 @@
 #include "ColorRule.h"
 #include "ObservationStyle.h"
 #include "UIStrings.h"
+#include "WorkflowWindow.h"
+#include "WorkflowProjectionPageWindow.h"
+#include "CompositeEditorWindow.h"
+#include "Workflow/WorkflowEditorBinding.h"
+#include "Workflow/WorkflowImportAdapter.h"
+#include "Workflow/VisualProjectionContextResolver.h"
+#include "Workflow/GeneratedVisualResolver.h"
+#include "Workflow/CrossVisualTransitionRuntime.h"
+#include "Workflow/LiquidTransitionAppearance.h"
+#include "Workflow/WorkflowLauncherUI.h"
+#include "PR61HotfixDiagnostics.h"
+#include "Workflow/VisualModifierDraft.h"
 #include "OpenEditorProtocol.h"
 #include "BezierCurve.h"
 #include "BoxPlotStats.h"
@@ -58,10 +74,13 @@
 #include "AxisTextLayout.h"
 #include "CurveLayer.h"
 #include "FunctionRuntime.h"
+#include "FunctionAnalysis.h"
+#include "FunctionTransition.h"
 #include "FunctionViewport.h"
 #include "CartesianNumericMapper.h"
 #include "FunctionEditorCore.h"
 #include "FunctionEditorWindow.h"
+#include "MatrixEditorWindow.h"
 #include "FunctionAsymptoteGeometry.h"
 #include "DashedLineGeometry.h"
 #include "CurvePresentation.h"
@@ -79,11 +98,25 @@
 #include "NormalDistributionPresentation.h"
 #include "DistributionCurve.h"
 #include "ChartType.h"
+#include "CompositeSnapshot.h"
+#include "CompositeBoundedTransport.h"
+#include "CompositeTransportStage.h"
+#include "Workflow/CompositeWorkflowNode.h"
 
 namespace
 {
 constexpr LPCWSTR kWindowClassName = kDataVisualizationEditorWindowClass;
 constexpr wchar_t kWindowTitle[] = L"DataVisualization";
+constexpr wchar_t kWorkflowLauncherClassName[] =
+    L"DataVisualizationWorkflowLauncher";
+constexpr wchar_t kWorkflowLauncherTitle[] = L"DataVisualization Workflow";
+constexpr int kOpenWorkflowButtonId = 1;
+constexpr wchar_t kWorkflowLauncherButtonProperty[] =
+    L"DataVisualization.WorkflowLauncher.OpenButton";
+constexpr Workflow::WindowClientRole kLegacyWindowClientRole =
+    Workflow::WindowClientRole::LegacyEditor;
+constexpr Workflow::WindowClientRole kWorkflowLauncherRole =
+    Workflow::WindowClientRole::WorkflowLauncher;
 constexpr wchar_t kBasicSEffectName[] = L"Data Visualization";
 constexpr wchar_t kTypeItemName[] = L"Type";
 constexpr wchar_t kWidthItemName[] = L"Width";
@@ -257,6 +290,7 @@ constexpr int kChartButtonId = 1103;
 constexpr int kStyleButtonId = 1104;
 constexpr int kAnimationButtonId = 1105;
 constexpr int kSettingsButtonId = 1106;
+constexpr int kWorkflowButtonId = 1107;
 constexpr int kPreviewLabelId = 1201;
 constexpr int kInspectorTitleId = 1301;
 constexpr int kConnectionLabelId = 1302;
@@ -546,7 +580,7 @@ COLORREF AdjustColorBrightness(COLORREF color, int percent)
 
 bool IsNavigationButton(int controlId)
 {
-    return controlId >= kDataButtonId && controlId <= kSettingsButtonId;
+    return controlId >= kDataButtonId && controlId <= kWorkflowButtonId;
 }
 
 bool IsSelectedNavigationButton(int controlId)
@@ -1040,8 +1074,17 @@ struct EditorState
         axisTitleColor = 0x00FFFFFF;
     int animationEnabled = 0, animationMode = 0, animationProgress = 100, animationEasing = 0, animationRevealMode = 0, animationGrowMode = 0;
     float animationStartValue = 0.0f, animationEndValue = 100.0f;
+    Workflow::TemporalSource animationTemporalSource =
+        Workflow::TemporalSource::InternalPlayback;
+    double animationPreviewDuration = 3.0;
+    double animationHostStart = 0.0, animationHostEnd = 100.0;
     SerializedAnimationCurve animationCurve = DefaultAnimationCurve();
 };
+bool ReadEditorState(EditorState& outState, std::wstring& status);
+bool WriteEditorState(const EditorState& state, std::wstring& status,
+    bool forceXDataRuntimeInvalidation = false,
+    Workflow::FormalApplyFailureReason* failureReason = nullptr);
+bool StrictWideToUtf8(std::wstring_view value, std::string& result);
 FunctionEditorDocument MakeFunctionEditorDocument(const EditorState& state);
 void ApplyFunctionEditorDocument(const FunctionEditorDocument& document, void* context);
 std::optional<DataModel::DataSeries> BuildCurrentDisplayDataSeries(const EditorState& state);
@@ -1059,6 +1102,7 @@ FunctionRuntimeCache g_previewFunctionCache;
 bool g_batchInspectorLayout = false;
 bool g_deferPageContainerShow = false;
 HWND g_rootWindow = nullptr;
+HWND g_workflowLauncherWindow = nullptr;
 std::unordered_map<int, HWND> g_uiControls;
 int g_settingsContentHeight = 810;
 int g_animationContentHeight = 1330;
@@ -1075,13 +1119,1346 @@ constexpr UINT kStartHostPreviewSynchronizationMessage = WM_APP + 1902;
 enum class PreviewTimeSource { ManualProgress, LocalPlayback };
 PreviewTimeSource g_previewTimeSource = PreviewTimeSource::ManualProgress;
 bool g_hasHostPreviewProgress = false;
-float g_hostPreviewProgress = 1.0f;
+double g_hostPreviewProgress = 100.0;
 int g_hostPreviewFrame = INT_MIN;
 bool g_pluginInitialized = false;
 bool g_hostPreviewPollingStarted = false;
+Workflow::WorkflowEditorBinding g_workflowBinding;
+Workflow::WorkflowRuntime* g_workflowRuntime = nullptr;
+std::wstring g_workflowActiveName;
+std::wstring g_workflowFormalName;
+std::optional<EditorState> g_workflowLegacySeed;
+std::optional<EditorState> g_lastWorkflowFormalProjection;
+std::optional<CompositeBoundedTransport::TransportSet>
+    g_pendingCompositeTransport;
+std::uint64_t g_nextCompositeTransportGeneration = 1;
+bool g_workflowSeedCaptureAttempted = false;
+Workflow::WorkflowLegacySeedPolicy g_workflowSeedPolicy;
 // Gate C handoff only. Import never mutates EditorState or Host state; Gate D
 // can explicitly consume this typed result after its separate approval.
 std::optional<DataImport::ImportDataset> g_pendingImportDataset;
+
+bool HasWorkflowDataBinding() noexcept
+{
+    return g_workflowBinding.Source() == Workflow::EditorStateSource::WorkflowData;
+}
+
+bool HasWorkflowVisualBinding() noexcept
+{
+    return g_workflowBinding.Source() == Workflow::EditorStateSource::WorkflowVisual;
+}
+
+bool HasWorkflowInstanceBinding() noexcept
+{
+    return HasWorkflowDataBinding() || HasWorkflowVisualBinding();
+}
+
+bool HasWorkflowContextMode() noexcept
+{
+    return g_workflowBinding.Store() != nullptr;
+}
+
+void ProjectDataSeries(EditorState& state,
+    const Workflow::DataResourceState& resource)
+{
+    const auto previous = state.data;
+    state.data.clear();
+    state.data.reserve(resource.series.points.size());
+    for (size_t index = 0; index < resource.series.points.size(); ++index)
+    {
+        const auto& point = resource.series.points[index];
+        const uint32_t color = index < previous.size()
+            ? previous[index].color : ColorRules::PaletteColor(0, index);
+        const int opacity = index < previous.size()
+            ? previous[index].opacity : 100;
+        state.data.push_back({static_cast<float>(point.y), color, opacity});
+        if (index < state.xData.values.size()) state.xData.values[index] = point.x;
+    }
+}
+
+std::optional<DataModel::DataSeries> BuildEditableDataSeries(
+    const EditorState& state)
+{
+    std::vector<double> y;
+    y.reserve(state.data.size());
+    for (const EditorDataPoint& point : state.data) y.push_back(point.value);
+    if (state.xData.mode == XData::Mode::Explicit &&
+        XData::ValidateActiveValues(state.xData, state.data.size()))
+        return DataModel::BuildXYDataSeries(std::span<const double>(
+            state.xData.values.data(), state.data.size()), y);
+    return DataModel::BuildOrdinalDataSeries(y);
+}
+
+void ProjectVisualCore(EditorState& state,
+    const Workflow::VisualNodeState& visual)
+{
+    state.chartType = static_cast<int>(visual.chart.chartType);
+    state.width = visual.chart.width;
+    state.height = visual.chart.height;
+    state.colorRule.unifiedColor = visual.style.primaryColor;
+    state.borderWidth = visual.style.borderWidth;
+    state.opacityRule.unifiedOpacity = static_cast<int>(std::lround(visual.style.opacity));
+    state.animationEnabled = visual.animation.enabled ? 1 : 0;
+    state.animationMode = visual.animation.mode;
+    state.animationEasing = visual.animation.easing;
+    state.animationRevealMode = visual.animation.revealMode;
+    state.animationGrowMode = visual.animation.growMode;
+    state.animationStartValue = visual.animation.startValue;
+    state.animationEndValue = visual.animation.endValue;
+    state.animationTemporalSource = visual.animation.previewTemporalSource;
+    state.animationPreviewDuration = visual.animation.previewDurationSeconds;
+    state.animationHostStart = visual.animation.hostRangeStart;
+    state.animationHostEnd = visual.animation.hostRangeEnd;
+    state.animationCurve = visual.animation.curve;
+}
+
+void CaptureVisualCore(const EditorState& state,
+    Workflow::ChartInstanceState& chart, Workflow::StyleInstanceState& style,
+    Workflow::AnimationInstanceState& animation)
+{
+    ChartType chartType = ChartType::Bar;
+    (void)TryGetSupportedChartType(state.chartType, chartType);
+    chart = {chartType, state.width, state.height};
+    style.primaryColor = state.colorRule.unifiedColor;
+    style.borderWidth = state.borderWidth;
+    style.opacity = state.opacityRule.unifiedOpacity;
+    animation.enabled = state.animationEnabled != 0;
+    animation.mode = state.animationMode;
+    animation.easing = state.animationEasing;
+    animation.revealMode = state.animationRevealMode;
+    animation.growMode = state.animationGrowMode;
+    animation.startValue = state.animationStartValue;
+    animation.endValue = state.animationEndValue;
+    animation.previewTemporalSource = state.animationTemporalSource;
+    animation.previewDurationSeconds = state.animationPreviewDuration;
+    animation.hostRangeStart = state.animationHostStart;
+    animation.hostRangeEnd = state.animationHostEnd;
+    animation.curve = state.animationCurve;
+}
+
+void ProjectWorkflowData(EditorState& state,
+    const Workflow::DataResourceState& resource)
+{
+    if (const auto* dataEditor = std::any_cast<EditorState>(
+        &resource.editorSnapshot))
+    {
+        state.data = dataEditor->data;
+        state.xData = dataEditor->xData;
+        state.valueMode = dataEditor->valueMode;
+    }
+    else ProjectDataSeries(state, resource);
+}
+
+void ProjectWorkflowMatrix(EditorState& state, const MatrixData& matrix)
+{
+    state.chartType = static_cast<int>(ChartType::Heatmap);
+    state.heatmapRows = static_cast<int>(matrix.Rows());
+    state.heatmapColumns = static_cast<int>(matrix.Columns());
+    state.data.clear();
+    state.data.reserve(matrix.ValueCount());
+    for (double value : matrix.Values())
+        state.data.push_back({static_cast<float>(value), 0x003769B9, 100});
+}
+
+bool SeedWorkflowDataFromLegacy(Workflow::DataResourceState const& resource)
+{
+    if (!g_workflowLegacySeed ||
+        !g_workflowBinding.Store()) return false;
+    if (!g_workflowSeedPolicy.TryClaimDataSeed()) return false;
+    EditorState seeded = *g_workflowLegacySeed;
+    const auto series = BuildEditableDataSeries(seeded);
+    if (!series) return false;
+    const bool stored = g_workflowBinding.Store()->SetData(
+            resource.resourceId, *series) == Workflow::InstanceStateError::None &&
+        g_workflowBinding.Store()->SetDataEditorSnapshot(
+            resource.resourceId, seeded) == Workflow::InstanceStateError::None;
+    return stored;
+}
+
+bool SeedWorkflowVisualFromLegacy(const Workflow::VisualNodeState& visual)
+{
+    if (!g_workflowLegacySeed ||
+        !g_workflowBinding.Store()) return false;
+    if (!g_workflowSeedPolicy.TryClaimVisualSeed()) return false;
+    EditorState seeded = *g_workflowLegacySeed;
+    Workflow::ChartInstanceState chart;
+    Workflow::StyleInstanceState style;
+    Workflow::AnimationInstanceState animation;
+    CaptureVisualCore(seeded, chart, style, animation);
+    if (visual.chart.chartType == ChartType::Heatmap)
+    {
+        seeded.chartType = static_cast<int>(ChartType::Heatmap);
+        chart.chartType = ChartType::Heatmap;
+    }
+    const bool stored = g_workflowBinding.Store()->SetChartState(
+            visual.nodeId, chart) == Workflow::InstanceStateError::None &&
+        g_workflowBinding.Store()->SetStyleState(
+            visual.nodeId, style) == Workflow::InstanceStateError::None &&
+        g_workflowBinding.Store()->SetAnimationState(
+            visual.nodeId, animation) == Workflow::InstanceStateError::None &&
+        g_workflowBinding.Store()->SetVisualEditorSnapshot(
+            visual.nodeId, seeded) == Workflow::InstanceStateError::None;
+    return stored;
+}
+
+bool IsFunctionVisualNode(const Workflow::NodeId& nodeId) noexcept
+{
+    if (!g_workflowRuntime) return false;
+    const Workflow::WorkflowNode* node =
+        g_workflowRuntime->Graph().FindNode(nodeId);
+    return node && node->TypeIdentity() == "function";
+}
+
+bool InitializeFunctionWorkflowState(const Workflow::VisualNodeState& visual)
+{
+    auto* store = g_workflowBinding.Store();
+    if (!store) return false;
+    EditorState state{};
+    state.chartType = static_cast<int>(ChartType::Line);
+    state.functionEnabled = 1;
+    state.functionViewportMode = FunctionViewportMode::FunctionOnly;
+    // Existing chart validation requires one observation. It is intentionally
+    // transparent and is not Function canonical state or sampled geometry.
+    state.data = {{0.0f, 0x00000000u, 0}};
+    Workflow::ChartInstanceState chart;
+    Workflow::StyleInstanceState style;
+    Workflow::AnimationInstanceState animation;
+    CaptureVisualCore(state, chart, style, animation);
+    return store->SetChartState(visual.nodeId, chart) ==
+            Workflow::InstanceStateError::None &&
+        store->SetStyleState(visual.nodeId, style) ==
+            Workflow::InstanceStateError::None &&
+        store->SetAnimationState(visual.nodeId, animation) ==
+            Workflow::InstanceStateError::None &&
+        store->SetVisualEditorSnapshot(visual.nodeId, state) ==
+            Workflow::InstanceStateError::None;
+}
+
+void CaptureWorkflowLegacySeedOnce()
+{
+    if (g_workflowSeedCaptureAttempted) return;
+    g_workflowSeedCaptureAttempted = true;
+    EditorState legacy;
+    std::wstring status;
+    if (ReadEditorState(legacy, status)) g_workflowLegacySeed = std::move(legacy);
+}
+
+bool BuildWorkflowFormalProjection(EditorState& projected)
+{
+    const auto* visual = g_workflowBinding.FormalVisual();
+    if (!visual) return false;
+    if (const auto* saved = std::any_cast<EditorState>(&visual->editorSnapshot))
+        projected = *saved;
+    else
+    {
+        projected = EditorState{};
+        ProjectVisualCore(projected, *visual);
+    }
+    if (const auto* matrix = g_workflowBinding.FormalMatrix())
+        ProjectWorkflowMatrix(projected, *matrix);
+    else if (const auto* resource = g_workflowBinding.FormalData())
+        ProjectWorkflowData(projected, *resource);
+    else if (!IsFunctionVisualNode(visual->nodeId)) projected.data.clear();
+    return true;
+}
+
+struct ResolvedWorkflowVisualProjection
+{
+    EditorState state;
+    std::optional<MathematicalAnalysisState> analysis;
+    std::optional<Workflow::CrossVisualTransitionFrame> transitionFrame;
+};
+
+std::optional<Workflow::TransitionGeometryInput>
+BuildTransitionGeometryInput(const EditorState& state);
+
+#if defined(_DEBUG)
+std::wstring DiagnosticNodeId(const Workflow::NodeId& id)
+{
+    const std::string& value = id.Value();
+    return std::wstring(value.begin(), value.end());
+}
+
+void LogTransitionCompatibility(const Workflow::NodeId& nodeId,
+    const EditorState* first, const EditorState* second,
+    std::wstring_view result, std::wstring_view reason)
+{
+    std::wostringstream fields;
+    fields << L"node=" << DiagnosticNodeId(nodeId)
+        << L" aType=" << (first ? first->chartType : -1)
+        << L" bType=" << (second ? second->chartType : -1)
+        << L" aCount=" << (first ? first->data.size() : 0)
+        << L" bCount=" << (second ? second->data.size() : 0)
+        << L" aXMode=" << (first ? static_cast<int>(first->xData.mode) : -1)
+        << L" bXMode=" << (second ? static_cast<int>(second->xData.mode) : -1)
+        << L" result=" << result << L" reason=" << reason;
+    LogPR61HotfixDiagnostic(L"TRANSITION_COMPAT", fields.str());
+}
+#endif
+
+std::uint32_t InterpolateWorkflowColor(std::uint32_t first,
+    std::uint32_t second, double progress) noexcept
+{
+    const auto channel = [progress](std::uint32_t a, std::uint32_t b)
+    {
+        return static_cast<std::uint32_t>(std::lround(
+            static_cast<double>(a) +
+            (static_cast<double>(b) - static_cast<double>(a)) * progress));
+    };
+    return (channel((first >> 16) & 0xffu, (second >> 16) & 0xffu) << 16) |
+        (channel((first >> 8) & 0xffu, (second >> 8) & 0xffu) << 8) |
+        channel(first & 0xffu, second & 0xffu);
+}
+
+std::optional<ResolvedWorkflowVisualProjection>
+BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId);
+
+std::optional<ResolvedWorkflowVisualProjection>
+BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
+    std::optional<Workflow::TemporalEvaluationContext> temporalContext,
+    std::wstring* failureReason)
+{
+    auto* store = g_workflowBinding.Store();
+    if (!store || !g_workflowRuntime) return std::nullopt;
+    const auto& graph = g_workflowRuntime->Graph();
+    std::set<Workflow::NodeId> active;
+    std::function<std::optional<ResolvedWorkflowVisualProjection>(
+        const Workflow::NodeId&)> build;
+    build = [&](const Workflow::NodeId& nodeId)
+        -> std::optional<ResolvedWorkflowVisualProjection>
+    {
+        if (!active.insert(nodeId).second) return std::nullopt;
+        struct ActiveGuard
+        {
+            std::set<Workflow::NodeId>& active;
+            Workflow::NodeId node;
+            ~ActiveGuard() { active.erase(node); }
+        } guard{active, nodeId};
+        const Workflow::WorkflowNode* node = graph.FindNode(nodeId);
+        if (!node) return std::nullopt;
+
+        if (node->TypeIdentity() == "transition")
+        {
+#if defined(_DEBUG)
+            for (const auto& [connectionId, connection] : graph.Connections())
+            {
+                (void)connectionId;
+                if (connection.targetNodeId != nodeId) continue;
+                const auto* source = graph.FindNode(connection.sourceNodeId);
+                std::wostringstream fields;
+                const std::string& port = connection.targetPortId.Value();
+                fields << L"transition=" << DiagnosticNodeId(nodeId)
+                    << L" port=" << std::wstring(port.begin(), port.end())
+                    << L" connected=" << DiagnosticNodeId(connection.sourceNodeId)
+                    << L" sourceType=";
+                if (source)
+                {
+                    const std::string& type = source->TypeIdentity();
+                    fields << std::wstring(type.begin(), type.end());
+                }
+                else fields << L"missing";
+                fields << L" valid=" << (source ? 1 : 0);
+                LogPR61HotfixDiagnostic(L"TRANSITION_INPUT_RESOLVE",
+                    fields.str());
+            }
+#endif
+            auto evaluationContext = temporalContext;
+            if (!evaluationContext)
+            {
+                const auto* transition = store->FindTransition(nodeId);
+                if (transition)
+                    evaluationContext = Workflow::TemporalEvaluationContext::FromUnit(
+                        transition->previewProgress);
+            }
+            if (!evaluationContext)
+            {
+                if (failureReason && failureReason->empty())
+                    *failureReason = L"Transition time is invalid.";
+                return std::nullopt;
+            }
+            const auto generated = Workflow::ResolveGeneratedVisual(
+                graph, *store, nodeId, *evaluationContext);
+            if (!generated.IsResolved())
+            {
+#if defined(_DEBUG)
+                std::wostringstream fields;
+                fields << L"transition=" << DiagnosticNodeId(nodeId)
+                    << L" status=" << static_cast<int>(generated.status)
+                    << L" valid=0";
+                LogPR61HotfixDiagnostic(L"TRANSITION_GENERATED", fields.str());
+#endif
+                return std::nullopt;
+            }
+            auto first = build(generated.result->inputA);
+            auto second = generated.result->inputB
+                ? build(*generated.result->inputB) : std::nullopt;
+            if (!first || (Workflow::RequiresSecondVisual(
+                    generated.result->kind) && !second))
+            {
+#if defined(_DEBUG)
+                std::wostringstream fields;
+                fields << L"transition=" << DiagnosticNodeId(nodeId)
+                    << L" mode=" << static_cast<int>(generated.result->kind)
+                    << L" valid=0 reason=upstream-projection"
+                    << L" aResolved=" << (first ? 1 : 0)
+                    << L" bResolved=" << (second ? 1 : 0);
+                LogPR61HotfixDiagnostic(L"TRANSITION_GENERATED", fields.str());
+#endif
+                return std::nullopt;
+            }
+            const auto kind = generated.result->kind;
+            const double t = generated.result->easedProgress;
+            if (kind == Workflow::GeneratedVisualKind::ChartTransition)
+            {
+                if (second && generated.result->universalTransition)
+                {
+                    const auto sourceGeometry =
+                        BuildTransitionGeometryInput(first->state);
+                    const auto targetGeometry =
+                        BuildTransitionGeometryInput(second->state);
+                    if (sourceGeometry && targetGeometry)
+                    {
+                        auto frame = Workflow::EvaluatePresentedTransition(
+                            *generated.result->universalTransition,
+                            *sourceGeometry, *targetGeometry, t,
+                            generated.result->strategySelection,
+                            generated.result->appearance);
+                        const bool requiresUniversalRuntime =
+                            first->state.functionEnabled ||
+                            second->state.functionEnabled ||
+                            first->state.chartType != second->state.chartType ||
+                            first->state.data.size() != second->state.data.size() ||
+                            generated.result->strategySelection !=
+                                Workflow::TransitionStrategySelection::Automatic ||
+                            generated.result->appearance.mode !=
+                                Workflow::TransitionAppearanceMode::Standard;
+                        if (requiresUniversalRuntime && frame.valid)
+                        {
+                            ResolvedWorkflowVisualProjection result{
+                                t < 0.5 ? first->state : second->state,
+                                std::nullopt, std::move(frame)};
+                            return result;
+                        }
+                    }
+                }
+                std::wstring_view incompatibility;
+                if (!second) incompatibility = L"missing-b";
+                else if (first->state.functionEnabled ||
+                    second->state.functionEnabled) incompatibility = L"function-input";
+                else if (first->state.chartType != second->state.chartType)
+                    incompatibility = L"chart-type";
+                else if (first->state.chartType != static_cast<int>(ChartType::Bar) &&
+                    first->state.chartType != static_cast<int>(ChartType::Line) &&
+                    first->state.chartType != static_cast<int>(ChartType::Scatter))
+                    incompatibility = L"unsupported-chart";
+                else if (first->state.data.size() != second->state.data.size())
+                    incompatibility = L"point-count";
+                else if (first->state.data.empty()) incompatibility = L"empty-data";
+                else if (first->state.xData.mode != second->state.xData.mode)
+                    incompatibility = L"x-mode";
+                if (!incompatibility.empty())
+                {
+                    if (failureReason && failureReason->empty())
+                        *failureReason = incompatibility == L"chart-type"
+                            ? L"Cross-chart morph is not available in the current transition implementation."
+                            : L"Chart Transition inputs are incompatible.";
+#if defined(_DEBUG)
+                    LogTransitionCompatibility(nodeId, &first->state,
+                        second ? &second->state : nullptr, L"fail",
+                        incompatibility);
+#endif
+                    return std::nullopt;
+                }
+#if defined(_DEBUG)
+                LogTransitionCompatibility(nodeId, &first->state,
+                    &second->state, L"pass", L"none");
+#endif
+                EditorState result = t < 0.5 ? first->state : second->state;
+                result.width = static_cast<int>(std::lround(first->state.width +
+                    (second->state.width - first->state.width) * t));
+                result.height = static_cast<int>(std::lround(first->state.height +
+                    (second->state.height - first->state.height) * t));
+                result.colorRule.unifiedColor = InterpolateWorkflowColor(
+                    first->state.colorRule.unifiedColor,
+                    second->state.colorRule.unifiedColor, t);
+                for (std::size_t index = 0; index < result.data.size(); ++index)
+                {
+                    if (!std::isfinite(first->state.data[index].value) ||
+                        !std::isfinite(second->state.data[index].value))
+                        return std::nullopt;
+                    result.data[index].value = static_cast<float>(
+                        first->state.data[index].value +
+                        (second->state.data[index].value -
+                            first->state.data[index].value) * t);
+                    result.data[index].color = InterpolateWorkflowColor(
+                        first->state.data[index].color,
+                        second->state.data[index].color, t);
+                    result.data[index].opacity = static_cast<int>(std::lround(
+                        first->state.data[index].opacity +
+                        (second->state.data[index].opacity -
+                            first->state.data[index].opacity) * t));
+                }
+                if (result.xData.mode == XData::Mode::Explicit)
+                {
+                    for (std::size_t index = 0;
+                         index < result.data.size(); ++index)
+                    {
+                        if (!std::isfinite(first->state.xData.values[index]) ||
+                            !std::isfinite(second->state.xData.values[index]))
+                            return std::nullopt;
+                        result.xData.values[index] =
+                            first->state.xData.values[index] +
+                            (second->state.xData.values[index] -
+                                first->state.xData.values[index]) * t;
+                    }
+                }
+#if defined(_DEBUG)
+                {
+                    std::wostringstream fields;
+                    fields << L"transition=" << DiagnosticNodeId(nodeId)
+                        << L" mode=" << static_cast<int>(kind)
+                        << L" t=" << generated.result->progress
+                        << L" eased=" << t << L" valid=1 generated=chart"
+                        << L" count=" << result.data.size();
+                    LogPR61HotfixDiagnostic(L"TRANSITION_GENERATED",
+                        fields.str());
+                }
+#endif
+                return ResolvedWorkflowVisualProjection{std::move(result),
+                    std::nullopt, std::nullopt};
+            }
+
+            if (!first->state.functionEnabled ||
+                (Workflow::RequiresSecondVisual(kind) &&
+                    (!second || !second->state.functionEnabled)))
+                return std::nullopt;
+            if (second)
+            {
+                const double domainScale = (std::max)({1.0,
+                    std::abs(first->state.functionXMin),
+                    std::abs(first->state.functionXMax),
+                    std::abs(second->state.functionXMin),
+                    std::abs(second->state.functionXMax)});
+                if (std::abs(first->state.functionXMin -
+                        second->state.functionXMin) > 1.0e-9 * domainScale ||
+                    std::abs(first->state.functionXMax -
+                        second->state.functionXMax) > 1.0e-9 * domainScale)
+                    return std::nullopt;
+            }
+            ResolvedWorkflowVisualProjection result = *first;
+            MathematicalAnalysisState analysis{};
+            const auto semantic =
+                Workflow::EvaluateFunctionGeneratedSemantic(*generated.result);
+            if (!semantic.valid) return std::nullopt;
+            if (semantic.morphFunction)
+            {
+                std::wostringstream weightStream;
+                weightStream << std::setprecision(17) << semantic.easedProgress;
+                const std::wstring weight = weightStream.str();
+                result.state.functionExpression = L"(1-(" + weight +
+                    L"))*(" + first->state.functionExpression + L")+(" +
+                    weight + L")*(" + second->state.functionExpression + L")";
+            }
+            if (semantic.showPointAndTangent)
+            {
+                analysis.pointEnabled = 1;
+                analysis.tangentEnabled = 1;
+                analysis.firstDerivativeEnabled = 1;
+                analysis.secondDerivativeEnabled = 0;
+                analysis.pointSource = AnalysisParameterSource::Transition;
+                analysis.pointX = semantic.pointX;
+            }
+            else if (semantic.showIntegral)
+            {
+                analysis.pointEnabled = 0;
+                analysis.tangentEnabled = 0;
+                analysis.firstDerivativeEnabled = 0;
+                analysis.secondDerivativeEnabled = 0;
+                analysis.integralEnabled = 1;
+                analysis.integralUpperSource = AnalysisParameterSource::Transition;
+                analysis.integralA = semantic.integralA;
+                analysis.integralB = semantic.integralB;
+            }
+            result.analysis = analysis;
+#if defined(_DEBUG)
+            {
+                std::wostringstream fields;
+                fields << L"transition=" << DiagnosticNodeId(nodeId)
+                    << L" mode=" << static_cast<int>(kind)
+                    << L" t=" << generated.result->progress
+                    << L" eased=" << t << L" valid=1 generated=function"
+                    << L" pointX=" << analysis.pointX
+                    << L" integralA=" << analysis.integralA
+                    << L" integralB=" << analysis.integralB;
+                LogPR61HotfixDiagnostic(L"TRANSITION_GENERATED", fields.str());
+            }
+#endif
+            return result;
+        }
+
+        if (node->TypeIdentity() == "style" ||
+            node->TypeIdentity() == "animation" ||
+            node->TypeIdentity() == "statistics")
+        {
+            const Workflow::WorkflowConnection* input = nullptr;
+            for (const auto& [id, connection] : graph.Connections())
+            {
+                (void)id;
+                if (connection.targetNodeId != nodeId ||
+                    connection.targetPortId.Value() != "visual.in") continue;
+                if (input) return std::nullopt;
+                input = &connection;
+            }
+            return input ? build(input->sourceNodeId) : std::nullopt;
+        }
+
+        const auto resolution = Workflow::ResolveVisualProjectionContext(
+            graph, nodeId);
+        if (!resolution.IsResolved()) return std::nullopt;
+        const Workflow::NodeId& ownerNodeId = *resolution.ownerNodeId;
+        const auto* visual = store->FindVisual(ownerNodeId);
+        if (!visual) return std::nullopt;
+        EditorState projected;
+        if (const auto* saved = std::any_cast<EditorState>(
+                &visual->editorSnapshot))
+            projected = *saved;
+        else ProjectVisualCore(projected, *visual);
+        if (visual->matrixBinding)
+        {
+            for (const auto& [id, connection] : graph.Connections())
+            {
+                (void)id;
+                if (connection.targetNodeId != ownerNodeId ||
+                    connection.targetPortId.Value() != "matrix.in") continue;
+                const auto* value = g_workflowRuntime->Output(
+                    connection.sourceNodeId, connection.sourcePortId);
+                if (value && value->AsMatrix())
+                    ProjectWorkflowMatrix(projected, *value->AsMatrix());
+                break;
+            }
+        }
+        else if (visual->dataBinding)
+        {
+            if (const auto* data = store->FindData(
+                    visual->dataBinding->resourceId))
+                ProjectWorkflowData(projected, *data);
+        }
+        return ResolvedWorkflowVisualProjection{std::move(projected),
+            std::nullopt, std::nullopt};
+    };
+    return build(requestedNodeId);
+}
+
+std::optional<ResolvedWorkflowVisualProjection>
+BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId)
+{
+    return BuildWorkflowResolvedVisualProjection(requestedNodeId,
+        std::nullopt, nullptr);
+}
+
+std::optional<EditorState> BuildWorkflowVisualProjection(
+    const Workflow::NodeId& nodeId)
+{
+    auto result = BuildWorkflowResolvedVisualProjection(nodeId);
+    return result ? std::optional<EditorState>{std::move(result->state)}
+                  : std::nullopt;
+}
+
+CompositeTransport::VisualSnapshot BuildCompositeVisualTransport(
+    const EditorState& state, CompositeBoundedTransport::ValidationError& error)
+{
+    error = CompositeBoundedTransport::ValidationError::None;
+    CompositeTransport::VisualSnapshot result;
+    result.chartType = state.chartType;
+    result.width = state.width;
+    result.height = state.height;
+    if (state.data.size() > CompositeTransport::kMaximumValues)
+    {
+        error = CompositeBoundedTransport::ValidationError::ExcessiveValueCount;
+        return result;
+    }
+    result.valueCount = static_cast<std::uint32_t>(state.data.size());
+    result.colorMode = static_cast<std::uint32_t>(state.colorRule.mode);
+    result.unifiedColor = state.colorRule.unifiedColor;
+    result.palette = state.colorRule.palette;
+    result.gradientStartColor = state.colorRule.gradientStartColor;
+    result.gradientEndColor = state.colorRule.gradientEndColor;
+    result.opacityMode = static_cast<std::uint32_t>(state.opacityRule.mode);
+    result.unifiedOpacity = state.opacityRule.unifiedOpacity;
+    result.indexStartOpacity = state.opacityRule.indexStartOpacity;
+    result.indexEndOpacity = state.opacityRule.indexEndOpacity;
+    result.valueMinOpacity = state.opacityRule.valueMinOpacity;
+    result.valueMaxOpacity = state.opacityRule.valueMaxOpacity;
+    result.centerOpacity = state.opacityRule.centerOpacity;
+    result.edgeOpacity = state.opacityRule.edgeOpacity;
+    for (std::size_t index = 0; index < result.valueCount; ++index)
+        result.values[index] = {state.data[index].value,
+            ColorRules::PackColorOpacity(state.data[index].color,
+                state.data[index].opacity)};
+    result.xMode = static_cast<int>(state.xData.mode);
+    result.xData.count = result.valueCount;
+    for (std::size_t index = 0; index < XData::kCapacity; ++index)
+        result.xData.values[index] = state.xData.values[index];
+    result.valueMode = static_cast<int>(state.valueMode);
+    result.seriesColor = state.colorRule.unifiedColor;
+    result.seriesWidth = state.borderThickness;
+    result.markerVisible = 1;
+    result.markerShape = state.markerShape;
+    result.markerSize = state.markerSize;
+    result.markerColor = state.colorRule.unifiedColor;
+    result.backgroundOpacity = 100.0;
+    result.gridVisible = 1;
+    result.gridRows = state.rows;
+    result.gridColumns = state.columns;
+    result.gridThickness = state.borderThickness;
+    result.animationEnabled = state.animationEnabled;
+    result.animationMode = state.animationMode;
+    result.animationEasing = state.animationEasing;
+    result.animationRevealMode = state.animationRevealMode;
+    result.animationGrowMode = state.animationGrowMode;
+    result.animationStart = state.animationStartValue;
+    result.animationEnd = state.animationEndValue;
+    result.animationCurve = state.animationCurve;
+    result.heatmapRows = state.heatmapRows;
+    result.heatmapColumns = state.heatmapColumns;
+    result.heatmapLowColor = state.heatmapLowColor;
+    result.heatmapHighColor = state.heatmapHighColor;
+    result.heatmapCellSpacing = state.heatmapCellSpacing;
+    result.heatmapDefaultValue = state.heatmapDefaultValue;
+    result.heatmapRevealPattern = state.heatmapRevealPattern;
+    result.heatmapRevealTiming = state.heatmapRevealTiming;
+    result.heatmapValueLabelsEnabled = state.heatmapValueLabelsEnabled;
+    result.heatmapValueLabelColor = state.heatmapValueLabelColor;
+    result.heatmapValueLabelSize = state.heatmapValueLabelSize;
+    result.heatmapCategoryLabelsEnabled = state.heatmapCategoryLabelsEnabled;
+    result.heatmapLegendEnabled = state.heatmapLegendEnabled;
+    result.heatmapLabelTiming = state.heatmapLabelTiming;
+
+    result.axis.showXAxis = state.showXAxis;
+    result.axis.showYAxis = state.showYAxis;
+    result.axis.showXAxisTicks = state.showXAxisTicks;
+    result.axis.showYAxisTicks = state.showYAxisTicks;
+    result.axis.showXAxisLabels = state.showXAxisLabels;
+    result.axis.showYAxisLabels = state.showYAxisLabels;
+    result.axis.labelColorMode = state.axisLabelColorMode;
+    result.axis.titleColorMode = state.axisTitleColorMode;
+    result.axis.xTitleEnabled = state.xAxisTitleEnabled;
+    result.axis.yTitleEnabled = state.yAxisTitleEnabled;
+    result.axis.axisColor = state.axisColor;
+    result.axis.labelColor = state.axisLabelColor;
+    result.axis.titleColor = state.axisTitleColor;
+    result.axis.width = state.axisWidth;
+    result.axis.opacity = state.axisOpacity;
+    result.axis.tickLength = state.axisTickLength;
+    result.axis.labelSize = state.axisLabelSize;
+    result.axis.titleSize = state.axisTitleSize;
+    std::string firstUtf8, secondUtf8;
+    if (!StrictWideToUtf8(state.xAxisTitleText, firstUtf8) ||
+        !StrictWideToUtf8(state.yAxisTitleText, secondUtf8))
+        error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    else if (CompositeSemanticState::EncodeBoundedUtf8(firstUtf8, secondUtf8,
+        result.axisTitles) == CompositeSemanticState::TextError::TooLong)
+        error = CompositeBoundedTransport::ValidationError::AxisTitleTooLong;
+    else if (CompositeSemanticState::DecodeValidatedUtf8(result.axisTitles,
+        firstUtf8, secondUtf8) != CompositeSemanticState::TextError::None)
+        error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+
+    auto copyMean = [&](CompositeSemanticState::MeanState& mean)
+    {
+        mean.enabled = state.meanLineEnabled; mean.style = state.meanLineStyle;
+        mean.color = state.meanLineColor; mean.width = state.meanLineWidth;
+        mean.opacity = state.meanLineOpacity;
+        mean.aboveBelowEnabled = state.aboveBelowMeanEnabled;
+        mean.aboveColor = state.aboveMeanColor; mean.belowColor = state.belowMeanColor;
+        mean.areaEnabled = state.meanDifferenceAreaFillEnabled;
+        mean.areaOpacity = state.meanAreaOpacity;
+    };
+    auto copyCurve = [&](CompositeSemanticState::CurveState& curve)
+    {
+        curve.enabled = state.curveEnabled; curve.model = state.curveModel;
+        curve.fitMode = state.curveFitMode; curve.polynomialDegree = state.polynomialDegree;
+        curve.movingAverageWindow = state.movingAverageWindow;
+        std::copy(std::begin(state.manualCurveCoefficients),
+            std::end(state.manualCurveCoefficients), curve.coefficients.begin());
+        curve.color = state.curveColor; curve.width = state.curveWidth;
+        curve.opacity = state.curveOpacity; curve.showEquation = state.showCurveEquation;
+        curve.showRSquared = state.showCurveRSquared;
+        curve.showAdjustedRSquared = state.showAdjustedCurveRSquared;
+        curve.infoPosition = state.curveInfoPosition; curve.infoSize = state.curveInfoSize;
+    };
+    switch (static_cast<ChartType>(state.chartType))
+    {
+    case ChartType::Bar:
+        result.chartState.bar.baselineMode = static_cast<int>(state.barBaselineMode);
+        result.chartState.bar.customBaseline = state.customBarBaseline;
+        result.chartState.bar.colorMode = static_cast<int>(state.barColorMode);
+        result.chartState.bar.positiveColor = state.positiveBarColor;
+        result.chartState.bar.negativeColor = state.negativeBarColor;
+        result.chartState.bar.spacing = state.spacing;
+        result.chartState.bar.width = state.borderThickness;
+        result.chartState.bar.revealMode = state.animationRevealMode;
+        copyMean(result.chartState.bar.mean);
+        break;
+    case ChartType::Line:
+        result.chartState.line = {};
+        result.chartState.line.lineStyle = state.lineStyle;
+        copyMean(result.chartState.line.mean);
+        result.chartState.line.sdEnabled = state.sdBandEnabled;
+        result.chartState.line.sdMode = state.sdMode;
+        result.chartState.line.sdBoundaryEnabled = state.sdBoundaryLinesEnabled;
+        result.chartState.line.sdBoundaryStyle = state.sdBoundaryLineStyle;
+        result.chartState.line.sdMultiplier = state.sdMultiplier;
+        result.chartState.line.sdBandOpacity = state.sdBandOpacity;
+        result.chartState.line.sdBoundaryWidth = state.sdBoundaryLineWidth;
+        result.chartState.line.sdBandColor = state.sdBandColor;
+        result.chartState.line.sdBoundaryColor = state.sdBoundaryLineColor;
+        copyCurve(result.chartState.line.curve);
+        break;
+    case ChartType::Scatter:
+        result.chartState.scatter = {};
+        copyMean(result.chartState.scatter.mean);
+        result.chartState.scatter.regressionEnabled = state.regressionEnabled;
+        result.chartState.scatter.regressionStyle = state.regressionStyle;
+        result.chartState.scatter.residualEnabled = state.residualLinesEnabled;
+        result.chartState.scatter.residualStyle = state.residualLineStyle;
+        result.chartState.scatter.outlierMode = state.outlierDetectionMode;
+        result.chartState.scatter.formulaEnabled = state.regressionFormulaEnabled;
+        result.chartState.scatter.rSquaredEnabled = state.regressionRSquaredEnabled;
+        result.chartState.scatter.residualBandEnabled = state.regressionResidualBandEnabled;
+        result.chartState.scatter.residualOutlierEnabled = state.regressionResidualOutlierHighlightEnabled;
+        result.chartState.scatter.regressionWidth = state.regressionWidth;
+        result.chartState.scatter.regressionOpacity = state.regressionOpacity;
+        result.chartState.scatter.residualWidth = state.residualLineWidth;
+        result.chartState.scatter.residualOpacity = state.residualLineOpacity;
+        result.chartState.scatter.iqrThreshold = state.outlierIqrThreshold;
+        result.chartState.scatter.zThreshold = state.outlierZThreshold;
+        result.chartState.scatter.outlierSize = state.outlierSize;
+        result.chartState.scatter.residualThreshold = state.regressionResidualThresholdMultiplier;
+        result.chartState.scatter.residualBandOpacity = state.regressionResidualBandOpacity;
+        result.chartState.scatter.regressionColor = state.regressionColor;
+        result.chartState.scatter.residualColor = state.residualLineColor;
+        result.chartState.scatter.outlierColor = state.outlierColor;
+        result.chartState.scatter.residualBandColor = state.regressionResidualBandColor;
+        copyCurve(result.chartState.scatter.curve);
+        break;
+    case ChartType::Polar:
+        result.chartState.polar = {};
+        result.chartState.polar.style = state.polarStyle;
+        result.chartState.polar.direction = state.direction;
+        result.chartState.polar.innerRadius = state.innerRadius;
+        result.chartState.polar.borderEnabled = state.sliceBorder;
+        result.chartState.polar.startAngle = state.startAngle;
+        result.chartState.polar.borderWidth = state.borderWidth;
+        result.chartState.polar.borderColor = state.colorRule.unifiedColor;
+        break;
+    case ChartType::BoxPlot:
+        result.chartState.boxPlot = {};
+        result.chartState.boxPlot.orientation = state.boxOrientation;
+        result.chartState.boxPlot.whiskerMode = state.boxWhiskerMode;
+        result.chartState.boxPlot.boxWidth = state.boxWidth;
+        result.chartState.boxPlot.fillOpacity = state.boxFillOpacity;
+        result.chartState.boxPlot.borderWidth = state.boxBorderWidth;
+        result.chartState.boxPlot.medianWidth = state.boxMedianWidth;
+        result.chartState.boxPlot.whiskerWidth = state.boxWhiskerWidth;
+        result.chartState.boxPlot.capSize = state.boxWhiskerCapSize;
+        result.chartState.boxPlot.fillColor = state.boxFillColor;
+        result.chartState.boxPlot.borderColor = state.boxBorderColor;
+        result.chartState.boxPlot.medianColor = state.boxMedianColor;
+        result.chartState.boxPlot.whiskerColor = state.boxWhiskerColor;
+        break;
+    case ChartType::NormalDistribution:
+        result.chartState.distribution = {};
+        result.chartState.distribution.extent = state.distributionExtent;
+        result.chartState.distribution.curveWidth = state.distributionCurveWidth;
+        result.chartState.distribution.baselineWidth = state.distributionBaselineWidth;
+        result.chartState.distribution.meanWidth = state.distributionMeanWidth;
+        result.chartState.distribution.sigmaWidth = state.distributionSigmaWidth;
+        result.chartState.distribution.fillOpacity = state.distributionFillOpacity;
+        result.chartState.distribution.kdeBandwidth = state.kdeManualBandwidth;
+        result.chartState.distribution.kdeCurveWidth = state.kdeCurveWidth;
+        result.chartState.distribution.kdeRegionOpacity = state.kdeRegionOpacity;
+        result.chartState.distribution.curveColor = state.distributionCurveColor;
+        result.chartState.distribution.baselineColor = state.distributionBaselineColor;
+        result.chartState.distribution.meanColor = state.distributionMeanColor;
+        result.chartState.distribution.sigmaColor = state.distributionSigmaColor;
+        result.chartState.distribution.fillColor = state.distributionFillColor;
+        result.chartState.distribution.kdeCurveColor = state.kdeCurveColor;
+        result.chartState.distribution.kdeRegionColor = state.kdeRegionColor;
+        result.chartState.distribution.standardDeviationMode = state.sdMode;
+        result.chartState.distribution.baselineEnabled = state.distributionBaselineEnabled;
+        result.chartState.distribution.meanEnabled = state.distributionMeanEnabled;
+        result.chartState.distribution.sigmaEnabled = state.distributionSigmaEnabled;
+        result.chartState.distribution.fillEnabled = state.distributionFillEnabled;
+        result.chartState.distribution.sigmaLabels = state.distributionSigmaLabels;
+        result.chartState.distribution.percentageLabels = state.distributionPercentageLabels;
+        result.chartState.distribution.percentageMode = state.distributionPercentageMode;
+        result.chartState.distribution.fitMode = state.distributionFitMode;
+        result.chartState.distribution.kdeBandwidthMode = state.kdeBandwidthMode;
+        result.chartState.distribution.kdeRegionsEnabled = state.kdeRegionsEnabled;
+        result.chartState.distribution.kdeRegionSelection = state.kdeRegionSelection;
+        result.chartState.distribution.kdeBoundariesEnabled = state.kdeBoundariesEnabled;
+        result.chartState.distribution.kdeLabelsEnabled = state.kdeLabelsEnabled;
+        break;
+    default: break;
+    }
+
+    result.function.enabled = state.functionEnabled;
+    result.function.inputMode = static_cast<int>(state.functionInputMode);
+    result.function.viewportMode = static_cast<int>(state.functionViewportMode);
+    result.function.outputRangeEnabled = state.functionOutputRange.enabled;
+    result.function.outputHasMinimum = state.functionOutputRange.hasMinimum;
+    result.function.outputMinimumInclusive = state.functionOutputRange.minimumInclusive;
+    result.function.outputHasMaximum = state.functionOutputRange.hasMaximum;
+    result.function.outputMaximumInclusive = state.functionOutputRange.maximumInclusive;
+    result.function.showAsymptotes = state.showAsymptotes;
+    result.function.xMin = state.functionXMin; result.function.xMax = state.functionXMax;
+    result.function.viewportYMin = state.functionViewportYMin;
+    result.function.viewportYMax = state.functionViewportYMax;
+    result.function.outputMin = state.functionOutputRange.minimum;
+    result.function.outputMax = state.functionOutputRange.maximum;
+    result.function.color = state.functionColor;
+    result.function.asymptoteColor = state.asymptoteColor;
+    result.function.width = state.functionWidth; result.function.opacity = state.functionOpacity;
+    result.function.asymptoteWidth = state.asymptoteWidth;
+    result.function.asymptoteOpacity = state.asymptoteOpacity;
+    const std::wstring functionDefinition = state.functionInputMode == FunctionInputMode::Piecewise
+        ? SerializePiecewiseDefinition(state.piecewiseFunction) : state.functionExpression;
+    if (!StrictWideToUtf8(functionDefinition, firstUtf8))
+        error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    else
+    {
+        const auto textError = CompositeSemanticState::EncodeBoundedUtf8(
+            firstUtf8, result.functionDefinition);
+        if (textError == CompositeSemanticState::TextError::TooLong)
+            error = CompositeBoundedTransport::ValidationError::FunctionDefinitionTooLong;
+        else if (textError != CompositeSemanticState::TextError::None)
+            error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    }
+
+    result.backgroundImage.enabled = state.backgroundImageEnabled;
+    result.backgroundImage.fitMode = static_cast<int>(state.backgroundImageFitMode);
+    result.backgroundImage.opacity = state.backgroundImageOpacity;
+    result.backgroundImage.scale = state.backgroundImageScale;
+    if (!StrictWideToUtf8(state.backgroundImagePath, firstUtf8))
+        error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    else
+    {
+        const auto textError = CompositeSemanticState::EncodeBoundedUtf8(
+            firstUtf8, result.backgroundPath);
+        if (textError == CompositeSemanticState::TextError::TooLong)
+            error = CompositeBoundedTransport::ValidationError::BackgroundPathTooLong;
+        else if (textError != CompositeSemanticState::TextError::None)
+            error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    }
+    const std::wstring rowLabels = SerializeHeatmapCategoryLabels(state.heatmapRowLabels);
+    const std::wstring columnLabels = SerializeHeatmapCategoryLabels(state.heatmapColumnLabels);
+    if (!StrictWideToUtf8(rowLabels, firstUtf8) ||
+        !StrictWideToUtf8(columnLabels, secondUtf8))
+        error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    else
+    {
+        const auto textError = CompositeSemanticState::EncodeBoundedUtf8(
+            firstUtf8, secondUtf8, result.heatmapLabels);
+        if (textError == CompositeSemanticState::TextError::TooLong)
+            error = CompositeBoundedTransport::ValidationError::HeatmapLabelsTooLong;
+        else if (textError != CompositeSemanticState::TextError::None)
+            error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
+    }
+    return result;
+}
+
+std::uint64_t StableCompositeElementId(const Workflow::ConnectionId& id) noexcept
+{
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char byte : id.Value())
+    {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+bool BuildCompositeTransport(CompositeTransport::Snapshot& result,
+    CompositeBoundedTransport::ValidationError& validationError,
+    std::size_t& failingElement)
+{
+    validationError = CompositeBoundedTransport::ValidationError::None;
+    failingElement = static_cast<std::size_t>(-1);
+    static_assert(Workflow::kMaximumCompositeElements ==
+        CompositeTransport::kMaximumElements);
+    const auto* composite = g_workflowBinding.FormalComposite();
+    if (!composite) return false;
+    if (composite->elements.size() >
+        CompositeBoundedTransport::kMaximumElements)
+    {
+        validationError = CompositeBoundedTransport::ValidationError::ExcessiveElementCount;
+        return false;
+    }
+    result = {};
+    result.canvasWidth = composite->canvasWidth;
+    result.canvasHeight = composite->canvasHeight;
+    std::vector<Workflow::CompositeElementState> ordered = composite->elements;
+    std::sort(ordered.begin(), ordered.end(), [](const auto& left, const auto& right)
+    {
+        return left.zOrder < right.zOrder ||
+            (left.zOrder == right.zOrder && left.connectionId < right.connectionId);
+    });
+    for (std::size_t elementIndex = 0; elementIndex < ordered.size();
+         ++elementIndex)
+    {
+        const auto& element = ordered[elementIndex];
+        const auto visual = BuildWorkflowVisualProjection(element.sourceVisualNodeId);
+        if (!visual)
+        {
+            validationError = CompositeBoundedTransport::ValidationError::MissingDescriptor;
+            failingElement = elementIndex;
+            return false;
+        }
+        auto& output = result.elements[result.elementCount++];
+        output.stableId = StableCompositeElementId(element.connectionId);
+        output.x = element.x; output.y = element.y;
+        output.width = element.width; output.height = element.height;
+        output.zOrder = element.zOrder;
+        output.visible = element.visible ? 1u : 0u;
+        output.visual = BuildCompositeVisualTransport(*visual, validationError);
+        // The bounded schema already transports the effective background-fill
+        // opacity. Override only that field; the source VisualNodeState and
+        // background-image opacity remain unchanged.
+        output.visual.backgroundOpacity = element.backgroundOpacity;
+        if (validationError != CompositeBoundedTransport::ValidationError::None)
+        {
+            failingElement = elementIndex;
+            return false;
+        }
+    }
+    const auto snapshotError = CompositeTransport::Validate(result);
+    if (snapshotError != CompositeTransport::ValidationError::None)
+    {
+        validationError = snapshotError == CompositeTransport::ValidationError::ExcessiveElementCount
+            ? CompositeBoundedTransport::ValidationError::ExcessiveElementCount
+            : snapshotError == CompositeTransport::ValidationError::InvalidVisual
+                ? CompositeBoundedTransport::ValidationError::InvalidVisualKind
+                : CompositeBoundedTransport::ValidationError::InvalidData;
+        return false;
+    }
+    return true;
+}
+
+std::uint64_t NextCompositeTransportGeneration() noexcept
+{
+    const std::uint64_t result = g_nextCompositeTransportGeneration++;
+    if (g_nextCompositeTransportGeneration == 0)
+        g_nextCompositeTransportGeneration = 1;
+    return result == 0 ? NextCompositeTransportGeneration() : result;
+}
+
+bool BuildBoundedCompositeTransport(
+    CompositeBoundedTransport::TransportSet& result, std::wstring& status,
+    Workflow::FormalApplyFailureReason& failureReason)
+{
+    CompositeTransport::Snapshot sessionSnapshot;
+    CompositeBoundedTransport::ValidationError buildError{};
+    std::size_t failingElement = static_cast<std::size_t>(-1);
+    if (!BuildCompositeTransport(sessionSnapshot, buildError, failingElement))
+    {
+        const auto* composite = g_workflowBinding.FormalComposite();
+        switch (buildError)
+        {
+        case CompositeBoundedTransport::ValidationError::AxisTitleTooLong:
+            failureReason = Workflow::FormalApplyFailureReason::AxisTitleLimitExceeded;
+            status = std::wstring(GetString(UIStringKey::CompositeAxisTitlesTooLong)); break;
+        case CompositeBoundedTransport::ValidationError::FunctionDefinitionTooLong:
+            failureReason = Workflow::FormalApplyFailureReason::FunctionLimitExceeded;
+            status = std::wstring(GetString(UIStringKey::CompositeFunctionTooLong)); break;
+        case CompositeBoundedTransport::ValidationError::HeatmapLabelsTooLong:
+            failureReason = Workflow::FormalApplyFailureReason::HeatmapLabelsLimitExceeded;
+            status = std::wstring(GetString(UIStringKey::CompositeHeatmapLabelsTooLong)); break;
+        case CompositeBoundedTransport::ValidationError::BackgroundPathTooLong:
+            failureReason = Workflow::FormalApplyFailureReason::BackgroundPathLimitExceeded;
+            status = std::wstring(GetString(UIStringKey::CompositeBackgroundPathTooLong)); break;
+        case CompositeBoundedTransport::ValidationError::ExcessiveValueCount:
+            failureReason = Workflow::FormalApplyFailureReason::TooManyValues;
+            status = std::wstring(GetString(UIStringKey::CompositeTooManyValues)); break;
+        case CompositeBoundedTransport::ValidationError::ExcessiveElementCount:
+            failureReason = Workflow::FormalApplyFailureReason::TooManyElements;
+            status = L"Composite Formal transport supports at most 4 elements"; break;
+        case CompositeBoundedTransport::ValidationError::InvalidVisualKind:
+            failureReason = Workflow::FormalApplyFailureReason::UnsupportedVisual;
+            status = L"Composite contains an unsupported visual"; break;
+        case CompositeBoundedTransport::ValidationError::MissingDescriptor:
+            failureReason = Workflow::FormalApplyFailureReason::CompositeResolutionFailed;
+            status = L"Composite element " + std::to_wstring(failingElement + 1) +
+                L" could not be resolved"; break;
+        default:
+            failureReason = composite
+                ? Workflow::FormalApplyFailureReason::CompositeStateBuildFailed
+                : Workflow::FormalApplyFailureReason::CompositeResolutionFailed;
+            status = composite && composite->elements.size() >
+                CompositeBoundedTransport::kMaximumElements
+                ? L"Composite Formal transport supports at most 4 elements"
+                : L"Workflow Composite is invalid"; break;
+        }
+        return false;
+    }
+    const auto error = CompositeBoundedTransport::Encode(sessionSnapshot,
+        NextCompositeTransportGeneration(), result);
+    if (error != CompositeBoundedTransport::ValidationError::None)
+    {
+        failureReason = error == CompositeBoundedTransport::ValidationError::ExcessiveElementCount
+            ? Workflow::FormalApplyFailureReason::TooManyElements
+            : Workflow::FormalApplyFailureReason::DescriptorEncodeFailed;
+        status = error == CompositeBoundedTransport::ValidationError::ExcessiveElementCount
+            ? L"Composite Formal transport supports at most 4 elements"
+            : L"Workflow Composite transport is invalid";
+        return false;
+    }
+    return true;
+}
+
+bool ProjectWorkflowFormalState(std::wstring& status,
+    Workflow::FormalApplyFailureReason& failureReason)
+{
+    failureReason = Workflow::FormalApplyFailureReason::None;
+    std::optional<Workflow::FormalOutputResolution> formalAuthority;
+    // This is called only by the explicit Output Inspector apply command. It
+    // resolves and evaluates the Output dependency closure before committing
+    // the resulting projection to Host-backed Formal state.
+    if (g_workflowRuntime)
+    {
+        const auto synchronization = Workflow::SynchronizeFormalOutput(
+            *g_workflowRuntime);
+        formalAuthority = synchronization.authority;
+        if (!synchronization.authority.IsResolved())
+        {
+            failureReason = synchronization.authority.status ==
+                Workflow::FormalOutputStatus::MissingOutputNode
+                ? Workflow::FormalApplyFailureReason::OutputMissing
+                : Workflow::FormalApplyFailureReason::OutputSourceMissing;
+            status = L"Workflow Formal Output is unresolved";
+            return false;
+        }
+        if (!synchronization.execution.IsSuccess())
+        {
+            failureReason = Workflow::FormalApplyFailureReason::DependencyEvaluationFailed;
+            status = L"Workflow Formal dependency evaluation failed";
+            return false;
+        }
+    }
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE < 0
+    if (g_workflowBinding.FormalComposite())
+    {
+        failureReason = Workflow::FormalApplyFailureReason::CompositeResolutionFailed;
+        status = L"Composite Host transport registration is disabled";
+        return false;
+    }
+#else
+    if (g_workflowBinding.FormalComposite())
+    {
+        CompositeBoundedTransport::TransportSet transport;
+        if (!BuildBoundedCompositeTransport(transport, status, failureReason))
+            return false;
+        g_pendingCompositeTransport = transport;
+        EditorState transportState = g_lastWorkflowFormalProjection.value_or(
+            EditorState{});
+        transportState.width = transport.header.canvasWidth;
+        transportState.height = transport.header.canvasHeight;
+        const bool written = WriteEditorState(transportState, status, false,
+            &failureReason);
+        g_pendingCompositeTransport.reset();
+        if (!written) return false;
+        g_lastWorkflowFormalProjection = std::move(transportState);
+        status = L"Composite Formal output updated";
+        return true;
+    }
+    g_pendingCompositeTransport = CompositeBoundedTransport::MakeUnavailable(
+        NextCompositeTransportGeneration());
+#endif
+    EditorState projected;
+    const auto generatedProjection = formalAuthority &&
+        formalAuthority->producerNodeId
+        ? BuildWorkflowResolvedVisualProjection(
+            *formalAuthority->producerNodeId)
+        : std::nullopt;
+    if (generatedProjection && generatedProjection->transitionFrame)
+    {
+        // Host Formal state can serialize EditorState, but it has no bounded
+        // transport for an immutable cross-visual geometry frame. Never drop
+        // the frame and silently choose one endpoint as the Formal output.
+        failureReason = Workflow::FormalApplyFailureReason::UnsupportedVisual;
+        status = L"Cross-visual temporal geometry is not available for Formal output.";
+        return false;
+    }
+    if (generatedProjection)
+        projected = generatedProjection->state;
+    else if (!BuildWorkflowFormalProjection(projected))
+    {
+        failureReason = Workflow::FormalApplyFailureReason::CompositeResolutionFailed;
+        status = L"Workflow Formal Visual is unavailable";
+        return false;
+    }
+    if (!WriteEditorState(projected, status, false, &failureReason))
+    {
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+        g_pendingCompositeTransport.reset();
+#endif
+        return false;
+    }
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    g_pendingCompositeTransport.reset();
+#endif
+    g_lastWorkflowFormalProjection = std::move(projected);
+    return true;
+}
+
+bool ClearWorkflowFormalOutput(std::wstring& status)
+{
+    EditorState empty = g_lastWorkflowFormalProjection.value_or(EditorState{});
+    empty.data.clear();
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    CompositeTransport::Snapshot emptyComposite;
+    CompositeBoundedTransport::TransportSet emptyTransport;
+    const auto emptyError = CompositeBoundedTransport::Encode(emptyComposite,
+        NextCompositeTransportGeneration(), emptyTransport);
+    g_pendingCompositeTransport = emptyError ==
+        CompositeBoundedTransport::ValidationError::None
+        ? std::optional<CompositeBoundedTransport::TransportSet>(emptyTransport)
+        : std::nullopt;
+#endif
+    const bool written = WriteEditorState(empty, status);
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    g_pendingCompositeTransport.reset();
+#endif
+    if (!written) return false;
+    g_lastWorkflowFormalProjection.reset();
+    return true;
+}
+
+bool LoadWorkflowEditorState(EditorState& state)
+{
+    if (HasWorkflowDataBinding())
+    {
+        const auto* resource = g_workflowBinding.ActiveData();
+        if (!resource) return false;
+        if (!resource->editorSnapshot.has_value())
+        {
+            (void)SeedWorkflowDataFromLegacy(*resource);
+            resource = g_workflowBinding.ActiveData();
+            if (!resource) return false;
+        }
+        if (const auto* saved = std::any_cast<EditorState>(
+            &resource->editorSnapshot)) state = *saved;
+        else
+        {
+            state = EditorState{};
+            ProjectDataSeries(state, *resource);
+            (void)g_workflowBinding.Store()->SetDataEditorSnapshot(
+                resource->resourceId, state);
+        }
+        return true;
+    }
+    if (HasWorkflowVisualBinding())
+    {
+        const auto* visual = g_workflowBinding.ActiveVisual();
+        if (!visual) return false;
+        if (!visual->editorSnapshot.has_value())
+        {
+            if (IsFunctionVisualNode(visual->nodeId))
+                (void)InitializeFunctionWorkflowState(*visual);
+            else (void)SeedWorkflowVisualFromLegacy(*visual);
+            visual = g_workflowBinding.ActiveVisual();
+            if (!visual) return false;
+            if (visual->dataBinding)
+            {
+                if (const auto* resource = g_workflowBinding.Store()->FindData(
+                    visual->dataBinding->resourceId))
+                    (void)SeedWorkflowDataFromLegacy(*resource);
+            }
+        }
+        if (const auto* saved = std::any_cast<EditorState>(
+            &visual->editorSnapshot)) state = *saved;
+        else
+        {
+            state = EditorState{};
+            ProjectVisualCore(state, *visual);
+            (void)g_workflowBinding.Store()->SetVisualEditorSnapshot(
+                visual->nodeId, state);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool CommitWorkflowEditorState(const EditorState& state)
+{
+    if (HasWorkflowDataBinding())
+    {
+        const auto series = BuildEditableDataSeries(state);
+        if (!series) return false;
+        const Workflow::ResourceId resourceId =
+            *g_workflowBinding.Context().activeResourceId;
+        const bool committed = g_workflowBinding.Store()->SetData(resourceId, *series) ==
+                Workflow::InstanceStateError::None &&
+            g_workflowBinding.Store()->SetDataEditorSnapshot(resourceId, state) ==
+                Workflow::InstanceStateError::None;
+        if (committed && g_workflowRuntime)
+            (void)g_workflowRuntime->MarkResourceDirty(resourceId);
+        return committed;
+    }
+    if (HasWorkflowVisualBinding())
+    {
+        const Workflow::VisualNodeState* activeVisual =
+            g_workflowBinding.ActiveVisual();
+        if (!activeVisual) return false;
+        // A Style/Animation modifier owns graph identity only. Projection
+        // commits always target the resolver-selected canonical Visual owner.
+        const Workflow::NodeId nodeId = activeVisual->nodeId;
+        Workflow::ChartInstanceState chart;
+        Workflow::StyleInstanceState style;
+        Workflow::AnimationInstanceState animation;
+        CaptureVisualCore(state, chart, style, animation);
+        const bool committed = g_workflowBinding.Store()->SetChartState(nodeId, chart) ==
+                Workflow::InstanceStateError::None &&
+            g_workflowBinding.Store()->SetStyleState(nodeId, style) ==
+                Workflow::InstanceStateError::None &&
+            g_workflowBinding.Store()->SetAnimationState(nodeId, animation) ==
+                Workflow::InstanceStateError::None &&
+            g_workflowBinding.Store()->SetVisualEditorSnapshot(nodeId, state) ==
+                Workflow::InstanceStateError::None;
+        if (committed && g_workflowRuntime)
+            (void)g_workflowRuntime->MarkNodeDirty(nodeId);
+        return committed;
+    }
+    return false;
+}
+
+EditorState BuildWorkflowPreviewState()
+{
+    EditorState preview = g_editingState;
+    if (!HasWorkflowContextMode()) return preview;
+    // Editor Preview follows the active editor context. Formal projection is
+    // independently resolved from the graph's Output node.
+    const auto* visual = g_workflowBinding.ActiveVisual();
+    if (!visual) return preview;
+    if (const auto* matrix = g_workflowBinding.PreviewMatrix())
+    {
+        ProjectWorkflowMatrix(preview, *matrix);
+        return preview;
+    }
+    if (!visual || !visual->dataBinding)
+    {
+        if (!visual || !IsFunctionVisualNode(visual->nodeId))
+            preview.data.clear();
+        return preview;
+    }
+    const auto* resource = g_workflowBinding.PreviewData();
+    if (!resource)
+    {
+        preview.data.clear();
+        return preview;
+    }
+    ProjectWorkflowData(preview, *resource);
+    return preview;
+}
 
 // Temporary PR #23 closure trace.  It is deliberately limited to Apply and
 // statistical color picker events; no paint/timer path writes this file.
@@ -1104,10 +2481,14 @@ void TraceApplyResult(const wchar_t* stage, const std::wstring& status)
     WritePr23RuntimeAudit(line);
 }
 
-// The Host Progress track is authoritative whenever it can be read.  Local
-// preview controls remain a safe fallback only when no selected Host object is
-// available; they never write or advance the formal track.
-double GetCurrentPreviewTime(const EditorState&) { return g_hasHostPreviewProgress ? g_hostPreviewProgress : (g_previewTimeSource == PreviewTimeSource::LocalPlayback ? g_previewPlaybackTime : g_manualPreviewPosition / 100.0); }
+// Editor Preview is internal by default and never silently adopts the Host
+// clock. The hosted Animation page explicitly maps Host Progress into the
+// same manual normalized position when AviUtl2 is selected as its source.
+double GetCurrentPreviewTime(const EditorState&)
+{
+    return g_previewTimeSource == PreviewTimeSource::LocalPlayback
+        ? g_previewPlaybackTime : g_manualPreviewPosition / 100.0;
+}
 struct DataRowControls { HWND xLabel{}; HWND xEdit{}; HWND indexLabel{}; HWND valueEdit{}; HWND colorSwatch{}; HWND colorButton{}; HWND opacityEdit{}; HWND removeButton{}; };
 std::vector<DataRowControls> g_dataRows;
 
@@ -1539,6 +2920,20 @@ std::string WideToUtf8(std::wstring_view value)
     WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
         result.data(), length, nullptr, nullptr);
     return result;
+}
+
+bool StrictWideToUtf8(std::wstring_view value, std::string& result)
+{
+    result.clear();
+    if (value.empty()) return true;
+    if (value.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+        return false;
+    const int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+        value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    if (length <= 0) return false;
+    result.resize(static_cast<std::size_t>(length));
+    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+        static_cast<int>(value.size()), result.data(), length, nullptr, nullptr) == length;
 }
 
 struct DataImportDialogSession
@@ -2121,7 +3516,7 @@ struct HostPreviewProgressReadContext
 {
     bool succeeded = false;
     int frame = INT_MIN;
-    float progress = 1.0f;
+    double progress = 100.0;
 };
 
 void ReadHostPreviewProgress(void* parameter, EDIT_SECTION* edit)
@@ -2142,7 +3537,9 @@ void ReadHostPreviewProgress(void* parameter, EDIT_SECTION* edit)
     }
     context.succeeded = true;
     context.frame = edit->info->frame;
-    context.progress = static_cast<float>((std::clamp)(value / 100.0, 0.0, 1.0));
+    // Keep the Host value raw. The selected Animation page maps it through
+    // its explicit Host Start/End range into the shared normalized context.
+    context.progress = value;
 }
 
 bool UpdateHostPreviewProgress(HWND window)
@@ -2154,20 +3551,17 @@ bool UpdateHostPreviewProgress(HWND window)
     HostPreviewProgressReadContext context;
     const bool read = g_editHandle->call_read_section_param(&context, ReadHostPreviewProgress);
     const bool changed = read && context.succeeded &&
-        (!g_hasHostPreviewProgress || context.frame != g_hostPreviewFrame || std::abs(context.progress - g_hostPreviewProgress) > 1.0e-6f);
+        (!g_hasHostPreviewProgress || context.frame != g_hostPreviewFrame ||
+            std::abs(context.progress - g_hostPreviewProgress) > 1.0e-9);
     g_hasHostPreviewProgress = read && context.succeeded;
     if (!g_hasHostPreviewProgress)
     {
+        UpdateWorkflowProjectionHostProgress(0.0, false);
         return false;
     }
     g_hostPreviewFrame = context.frame;
     g_hostPreviewProgress = context.progress;
-    if (changed)
-    {
-        UpdatePreview(window);
-        const HWND curveEditor = GetDlgItem(window, kCurveEditorId);
-        if (curveEditor != nullptr) InvalidateRect(curveEditor, nullptr, FALSE);
-    }
+    UpdateWorkflowProjectionHostProgress(context.progress, true);
     return changed;
 }
 
@@ -2583,7 +3977,22 @@ bool ValidateEditorState(const EditorState& state, std::wstring& error)
         !validFlag(state.kdeBoundariesEnabled) || !validFlag(state.kdeLabelsEnabled))
     { error = L"Invalid normal distribution presentation"; return false; }
     if (state.animationEnabled < 0 || state.animationEnabled > 1 || (state.animationMode != 0 && state.animationMode != 3 && state.animationMode != 4 && state.animationMode != 5 && state.animationMode != 7) || state.animationProgress < 0 || state.animationProgress > 100 || state.animationEasing < 0 || state.animationEasing > 3 || state.animationRevealMode < 0 || state.animationRevealMode > 1 || state.animationGrowMode < 0 || state.animationGrowMode > 1) { error = L"Invalid animation setting"; return false; }
-    if (state.animationStartValue < 0 || state.animationStartValue > 100 || state.animationEndValue < 0 || state.animationEndValue > 100 || !IsValidAnimationCurve(state.animationCurve)) { error = L"Invalid animation curve"; return false; }
+    if (state.animationStartValue < 0 || state.animationStartValue > 100 ||
+        state.animationEndValue < 0 || state.animationEndValue > 100 ||
+        !std::isfinite(state.animationHostStart) ||
+        !std::isfinite(state.animationHostEnd) ||
+        state.animationHostStart < -1000000.0 ||
+        state.animationHostStart > 1000000.0 ||
+        state.animationHostEnd < -1000000.0 ||
+        state.animationHostEnd > 1000000.0 ||
+        state.animationHostStart == state.animationHostEnd ||
+        !std::isfinite(state.animationPreviewDuration) ||
+        state.animationPreviewDuration < 0.1 ||
+        state.animationPreviewDuration > 3600.0 ||
+        (state.animationTemporalSource != Workflow::TemporalSource::InternalPlayback &&
+         state.animationTemporalSource != Workflow::TemporalSource::AviUtlHost) ||
+        !IsValidAnimationCurve(state.animationCurve))
+    { error = L"Invalid animation timing or curve"; return false; }
     return true;
 }
 
@@ -3043,6 +4452,18 @@ void ReadEditorStateCallback(void* parameter, EDIT_SECTION* edit)
     readOptionalAnimation(L"Progress", 0, 100, 100, state.animationProgress);
     { int value = 0; readOptionalAnimation(L"Animation Start", 0, 100, 0, value); state.animationStartValue = static_cast<float>(value); }
     { int value = 100; readOptionalAnimation(L"Animation End", 0, 100, 100, value); state.animationEndValue = static_cast<float>(value); }
+    {
+        std::wstring ignoredStatus;
+        if (!ReadStateNumber(edit, object, L"Animation Host Start",
+                -1000000.0, 1000000.0, state.animationHostStart,
+                ignoredStatus)) state.animationHostStart = 0.0;
+    }
+    {
+        std::wstring ignoredStatus;
+        if (!ReadStateNumber(edit, object, L"Animation Host End",
+                -1000000.0, 1000000.0, state.animationHostEnd,
+                ignoredStatus)) state.animationHostEnd = 100.0;
+    }
     { std::wstring ignoredStatus; if (!ReadStateSelect(edit, object, L"Easing", kEasingAliases, state.animationEasing, ignoredStatus)) state.animationEasing = 0; }
     { std::wstring ignoredStatus; if (!ReadStateSelect(edit, object, L"Reveal Mode", kRevealModeAliases, state.animationRevealMode, ignoredStatus)) state.animationRevealMode = 0; }
     { std::wstring ignoredStatus; if (!ReadStateSelect(edit, object, L"Grow Mode", kGrowModeAliases, state.animationGrowMode, ignoredStatus)) state.animationGrowMode = 0; }
@@ -3069,6 +4490,11 @@ struct EditorStateWriteContext
     size_t nextFormattedValue = 0;
     bool formattedValueOverflow = false;
     std::string overflowValue;
+    std::optional<CompositeBoundedTransport::TransportSet> compositeTransport;
+    std::array<std::string, 25> encodedCompositeTransport;
+    Workflow::FormalApplyFailureReason failureReason =
+        Workflow::FormalApplyFailureReason::None;
+
 };
 
 // Heatmap adds its persisted presentation fields to the complete transaction.
@@ -3116,6 +4542,97 @@ bool VerifyWrittenItem(EDIT_SECTION* edit, OBJECT_HANDLE object, LPCWSTR key, co
     if (raw != nullptr && actual == expected) return true;
     status = L"Failed to confirm " + std::wstring(key);
     return false;
+}
+
+template<typename T>
+bool VerifyWrittenCompositeDescriptor(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    LPCWSTR key, const T& expected, std::wstring& status)
+{
+    const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName, key);
+    if (raw != nullptr && CompositeBoundedTransport::HostDataReadbackMatches(
+            std::string_view(raw), expected)) return true;
+    status = L"Failed to confirm " + std::wstring(key);
+    return false;
+}
+
+template<typename T>
+bool WriteCompositeDescriptor(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    LPCWSTR key, const T& value, EditorStateWriteContext& context,
+    std::size_t& encodedIndex, std::size_t elementIndex,
+    bool header = false)
+{
+    if (encodedIndex >= context.encodedCompositeTransport.size())
+    {
+        context.status = L"Composite transport descriptor count exceeded";
+        return false;
+    }
+    auto& encoded = context.encodedCompositeTransport[encodedIndex++];
+    encoded = CompositeBoundedTransport::EncodeHostDataHex(value);
+    if (!WriteStateItem(edit, object, key, encoded, context.status))
+    {
+        context.failureReason = header
+            ? Workflow::FormalApplyFailureReason::HeaderCommitFailed
+            : Workflow::FormalApplyFailureReason::DescriptorWriteFailed;
+        if (!header)
+            context.status += L" (Composite element " +
+                std::to_wstring(elementIndex + 1) + L")";
+        return false;
+    }
+    if (!VerifyWrittenCompositeDescriptor(edit, object, key, value,
+            context.status))
+    {
+        context.failureReason = header
+            ? Workflow::FormalApplyFailureReason::HeaderCommitFailed
+            : Workflow::FormalApplyFailureReason::DescriptorReadbackFailed;
+        if (!header)
+            context.status += L" (Composite element " +
+                std::to_wstring(elementIndex + 1) + L")";
+        return false;
+    }
+    return true;
+}
+
+bool WriteCompositeTransport(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    const CompositeBoundedTransport::TransportSet& transport,
+    EditorStateWriteContext& context)
+{
+    std::size_t encodedIndex = 0;
+    for (std::size_t index = 0;
+         index < CompositeBoundedTransport::kMaximumElements; ++index)
+    {
+        // Atomic contract: every element payload is written and confirmed
+        // before the single header commit marker is updated.
+        if (!WriteCompositeDescriptor(edit, object,
+                CompositeBoundedTransport::kPlacementItemNames[index],
+                transport.placements[index], context, encodedIndex, index) ||
+            !WriteCompositeDescriptor(edit, object,
+                CompositeBoundedTransport::kDataItemNames[index],
+                transport.data[index], context, encodedIndex, index) ||
+            !WriteCompositeDescriptor(edit, object,
+                CompositeBoundedTransport::kXDataItemNames[index],
+                transport.xData[index], context, encodedIndex, index) ||
+            !WriteCompositeDescriptor(edit, object,
+                CompositeBoundedTransport::kPresentationItemNames[index],
+                transport.presentation[index], context, encodedIndex, index) ||
+            !WriteCompositeDescriptor(edit, object,
+                CompositeBoundedTransport::kAnimationItemNames[index],
+                transport.animation[index], context, encodedIndex, index) ||
+            !WriteCompositeDescriptor(edit, object,
+                CompositeBoundedTransport::kHeatmapItemNames[index],
+                transport.heatmap[index], context, encodedIndex, index))
+            return false;
+    }
+    if (!WriteCompositeDescriptor(edit, object,
+            CompositeBoundedTransport::kHeaderItemName,
+            transport.header, context, encodedIndex, 0, true)) return false;
+    if (encodedIndex != context.encodedCompositeTransport.size())
+    {
+        context.status = L"Composite transport descriptor count mismatch";
+        context.failureReason =
+            Workflow::FormalApplyFailureReason::DescriptorEncodeFailed;
+        return false;
+    }
+    return true;
 }
 
 bool VerifyWrittenColorItem(EDIT_SECTION* edit, OBJECT_HANDLE object, LPCWSTR key, uint32_t expected, std::wstring& status)
@@ -3450,21 +4967,51 @@ void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
         !WriteColorItem(edit, object, L"Asymptote Color", state.asymptoteColor, context.status) ||
         !WriteStateItem(edit, object, L"Asymptote Width", number(state.asymptoteWidth), context.status) ||
         !WriteStateItem(edit, object, L"Asymptote Opacity", number(state.asymptoteOpacity), context.status)) return;
-    if (!WriteStateItem(edit, object, L"Animation Enabled", integer(state.animationEnabled), context.status) || !WriteStateItem(edit, object, L"Animation", select(kAnimationAliases, std::size(kAnimationAliases), state.animationMode), context.status) || !WriteStateItem(edit, object, L"Animation Start", number(state.animationStartValue), context.status) || !WriteStateItem(edit, object, L"Animation End", number(state.animationEndValue), context.status) || !WriteStateItem(edit, object, L"Easing", select(kEasingAliases, std::size(kEasingAliases), state.animationEasing), context.status) || !WriteStateItem(edit, object, L"Reveal Mode", select(kRevealModeAliases, std::size(kRevealModeAliases), state.animationRevealMode), context.status) || !WriteStateItem(edit, object, L"Grow Mode", select(kGrowModeAliases, std::size(kGrowModeAliases), state.animationGrowMode), context.status)) return;
+    if (!WriteStateItem(edit, object, L"Animation Enabled", integer(state.animationEnabled), context.status) || !WriteStateItem(edit, object, L"Animation", select(kAnimationAliases, std::size(kAnimationAliases), state.animationMode), context.status) || !WriteStateItem(edit, object, L"Animation Start", number(state.animationStartValue), context.status) || !WriteStateItem(edit, object, L"Animation End", number(state.animationEndValue), context.status) || !WriteStateItem(edit, object, L"Animation Host Start", number(state.animationHostStart), context.status) || !WriteStateItem(edit, object, L"Animation Host End", number(state.animationHostEnd), context.status) || !WriteStateItem(edit, object, L"Easing", select(kEasingAliases, std::size(kEasingAliases), state.animationEasing), context.status) || !WriteStateItem(edit, object, L"Reveal Mode", select(kRevealModeAliases, std::size(kRevealModeAliases), state.animationRevealMode), context.status) || !WriteStateItem(edit, object, L"Grow Mode", select(kGrowModeAliases, std::size(kGrowModeAliases), state.animationGrowMode), context.status)) return;
+
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    if (context.compositeTransport && !WriteCompositeTransport(edit, object,
+            *context.compositeTransport, context)) return;
+#endif
+
     context.succeeded = true; context.status = L"Applied";
 }
 
 bool WriteEditorState(const EditorState& state, std::wstring& status,
-    bool forceXDataRuntimeInvalidation = false)
+    bool forceXDataRuntimeInvalidation,
+    Workflow::FormalApplyFailureReason* failureReason)
 {
-    if (!ValidateEditorState(state, status)) return false;
-    if (g_editHandle == nullptr) { status = L"Editing is unavailable"; return false; }
+    if (!ValidateEditorState(state, status))
+    {
+        if (failureReason) *failureReason =
+            Workflow::FormalApplyFailureReason::CompositeStateBuildFailed;
+        return false;
+    }
+    if (g_editHandle == nullptr)
+    {
+        status = L"Editing is unavailable";
+        if (failureReason) *failureReason =
+            Workflow::FormalApplyFailureReason::HostRefreshFailed;
+        return false;
+    }
     EditorStateWriteContext context;
     context.state = &state;
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    context.compositeTransport = g_pendingCompositeTransport;
+#endif
     context.forceXDataRuntimeInvalidation = forceXDataRuntimeInvalidation;
     const bool callResult = g_editHandle->call_edit_section_param(
         &context, WriteEditorStateCallback);
-    if (!callResult || !context.succeeded) { status = context.status.empty() ? L"Failed to apply editor state" : context.status; return false; }
+    if (!callResult || !context.succeeded)
+    {
+        status = context.status.empty() ? L"Failed to apply editor state" : context.status;
+        if (failureReason) *failureReason = context.failureReason ==
+            Workflow::FormalApplyFailureReason::None
+            ? Workflow::FormalApplyFailureReason::HostRefreshFailed
+            : context.failureReason;
+        return false;
+    }
+    if (failureReason) *failureReason = Workflow::FormalApplyFailureReason::None;
     status = context.status; return true;
 }
 
@@ -3636,12 +5183,6 @@ bool CommitImportedDataset(HWND window, const DataImport::ImportDataset& dataset
             : std::wstring(GetString(UIStringKey::InvalidImportData));
         return false;
     }
-    if (!HasSelectedBasicSObject(status))
-    {
-        status = GetString(UIStringKey::NoBasicSObjectSelected);
-        return false;
-    }
-
     EditorState candidate = g_editingState;
     const std::vector<EditorDataPoint> previousData = candidate.data;
     candidate.data.clear();
@@ -3656,6 +5197,36 @@ bool CommitImportedDataset(HWND window, const DataImport::ImportDataset& dataset
     }
     candidate.xData = prepared.commit.xState;
     if (!ValidateEditorState(candidate, status)) return false;
+
+    if (HasWorkflowDataBinding())
+    {
+        const Workflow::ResourceId resourceId =
+            *g_workflowBinding.Context().activeResourceId;
+        if (Workflow::CommitWorkflowImport(prepared.commit, resourceId,
+                *g_workflowBinding.Store()) != Workflow::WorkflowImportError::None ||
+            g_workflowBinding.Store()->SetDataEditorSnapshot(resourceId, candidate) !=
+                Workflow::InstanceStateError::None)
+        {
+            status = GetString(UIStringKey::ImportFailed);
+            return false;
+        }
+        if (g_workflowRuntime)
+            (void)g_workflowRuntime->MarkResourceDirty(resourceId);
+        g_committedState = candidate;
+        g_editingState = candidate;
+        g_hasCommittedObjectState = true;
+        g_editorDirty = false;
+        RefreshEditorUIFromState(window, L"Workflow Import");
+        status = FormatImportedRowsStatus(candidate.data.size());
+        SetStatusMinimal(window, status);
+        return true;
+    }
+
+    if (!HasSelectedBasicSObject(status))
+    {
+        status = GetString(UIStringKey::NoBasicSObjectSelected);
+        return false;
+    }
 
     std::vector<float> previousY;
     const EditorState& runtimeBefore = g_hasCommittedObjectState
@@ -3775,6 +5346,155 @@ const FunctionRuntimeResult& ResolvePreviewFunction(const EditorState& state)
     request.sampling.xMin = state.functionXMin;
     request.sampling.xMax = state.functionXMax;
     return g_previewFunctionCache.Resolve(request);
+}
+
+std::optional<Workflow::TransitionGeometryInput>
+BuildTransitionGeometryInput(const EditorState& state)
+{
+    using Workflow::TransitionElementGeometry;
+    using Workflow::TransitionGeometryInput;
+    using Workflow::TransitionPoint2D;
+    using Workflow::VisualEndpointKind;
+
+    TransitionGeometryInput result;
+    if (state.functionEnabled != 0)
+    {
+        const FunctionRuntimeResult& runtime = ResolvePreviewFunction(state);
+        if (runtime.status != FunctionRuntimeStatus::Ready) return std::nullopt;
+        const FunctionSampling::FunctionCurveSegment* longest = nullptr;
+        for (const auto& segment : runtime.sample.geometry.segments)
+            if (!longest || segment.points.size() > longest->points.size())
+                longest = &segment;
+        if (!longest || longest->points.size() < 2) return std::nullopt;
+        double minimumY = std::numeric_limits<double>::infinity();
+        double maximumY = -std::numeric_limits<double>::infinity();
+        for (const CurvePoint& point : longest->points)
+        {
+            if (!std::isfinite(point.x) || !std::isfinite(point.y))
+                return std::nullopt;
+            minimumY = (std::min)(minimumY, point.y);
+            maximumY = (std::max)(maximumY, point.y);
+        }
+        const double xSpan = state.functionXMax - state.functionXMin;
+        const double ySpan = maximumY - minimumY;
+        result.curve.reserve(longest->points.size());
+        for (const CurvePoint& point : longest->points)
+            result.curve.push_back({
+                xSpan > 1.0e-12 ? (point.x - state.functionXMin) / xSpan : .5,
+                ySpan > 1.0e-12 ? 1.0 - (point.y - minimumY) / ySpan : .5});
+        result.elements.push_back({{}, result.curve.front(),
+            state.functionColor});
+        result.capabilities = Workflow::DescribeVisualEndpoint(
+            VisualEndpointKind::Function, 1);
+        return result.IsValid() ? std::optional{std::move(result)} : std::nullopt;
+    }
+
+    if (state.data.empty()) return std::nullopt;
+    std::vector<double> xValues(state.data.size());
+    std::vector<double> yValues(state.data.size());
+    const bool explicitX = state.xData.mode == XData::Mode::Explicit &&
+        XData::ValidateActiveValues(state.xData, state.data.size());
+    for (std::size_t index = 0; index < state.data.size(); ++index)
+    {
+        xValues[index] = explicitX ? state.xData.values[index]
+                                   : static_cast<double>(index);
+        yValues[index] = state.data[index].value;
+        if (!std::isfinite(xValues[index]) || !std::isfinite(yValues[index]))
+            return std::nullopt;
+    }
+    const auto [minimumXIt, maximumXIt] = std::minmax_element(
+        xValues.begin(), xValues.end());
+    const auto [minimumYIt, maximumYIt] = std::minmax_element(
+        yValues.begin(), yValues.end());
+    double minimumY = (std::min)(*minimumYIt, 0.0);
+    double maximumY = (std::max)(*maximumYIt, 0.0);
+    if (maximumY - minimumY <= 1.0e-12)
+    {
+        minimumY -= .5;
+        maximumY += .5;
+    }
+    const double xSpan = *maximumXIt - *minimumXIt;
+    const double ySpan = maximumY - minimumY;
+    const auto normalizedX = [&](std::size_t index)
+    {
+        return xSpan > 1.0e-12
+            ? (xValues[index] - *minimumXIt) / xSpan : .5;
+    };
+    const auto normalizedY = [&](double value)
+    {
+        return 1.0 - (value - minimumY) / ySpan;
+    };
+    const auto colorAt = [&](std::size_t index)
+    {
+        return ResolveEditorColor(state, index);
+    };
+
+    if (state.chartType == static_cast<int>(ChartType::Polar) &&
+        state.polarStyle == 0)
+    {
+        double total = 0.0;
+        for (double value : yValues) total += (std::max)(value, 0.0);
+        if (total <= 1.0e-12) return std::nullopt;
+        constexpr double kTwoPi = 6.28318530717958647692;
+        double angle = -1.57079632679489661923;
+        for (std::size_t index = 0; index < yValues.size(); ++index)
+        {
+            const double sweep = kTwoPi * (std::max)(yValues[index], 0.0) / total;
+            const int arcSamples = (std::max)(2,
+                static_cast<int>(std::ceil(sweep / (kTwoPi / 48.0))));
+            TransitionElementGeometry element;
+            element.anchor = {.5 + .30 * std::cos(angle + sweep * .5),
+                .5 + .30 * std::sin(angle + sweep * .5)};
+            element.color = colorAt(index);
+            element.boundary.push_back({.5, .5});
+            for (int sample = 0; sample <= arcSamples; ++sample)
+            {
+                const double theta = angle + sweep * sample / arcSamples;
+                element.boundary.push_back({.5 + .45 * std::cos(theta),
+                    .5 + .45 * std::sin(theta)});
+            }
+            result.elements.push_back(std::move(element));
+            angle += sweep;
+        }
+        result.capabilities = Workflow::DescribeVisualEndpoint(
+            VisualEndpointKind::Pie, result.elements.size());
+    }
+    else if (state.chartType == static_cast<int>(ChartType::Bar))
+    {
+        const double step = state.data.size() > 1
+            ? 1.0 / static_cast<double>(state.data.size() - 1) : 1.0;
+        const double halfWidth = (std::min)(.40 * step, .20);
+        const double baseline = normalizedY(0.0);
+        for (std::size_t index = 0; index < state.data.size(); ++index)
+        {
+            const double x = normalizedX(index);
+            const double y = normalizedY(yValues[index]);
+            const double left = (std::clamp)(x - halfWidth, 0.0, 1.0);
+            const double right = (std::clamp)(x + halfWidth, 0.0, 1.0);
+            result.elements.push_back({{{left, baseline},
+                {left, y}, {right, y}, {right, baseline}},
+                {x, y}, colorAt(index)});
+        }
+        result.capabilities = Workflow::DescribeVisualEndpoint(
+            VisualEndpointKind::Bar, result.elements.size());
+    }
+    else if (state.chartType == static_cast<int>(ChartType::Line) ||
+        state.chartType == static_cast<int>(ChartType::Scatter))
+    {
+        const bool line = state.chartType == static_cast<int>(ChartType::Line);
+        for (std::size_t index = 0; index < state.data.size(); ++index)
+        {
+            const TransitionPoint2D anchor{normalizedX(index),
+                normalizedY(yValues[index])};
+            result.elements.push_back({{}, anchor, colorAt(index)});
+            if (line) result.curve.push_back(anchor);
+        }
+        result.capabilities = Workflow::DescribeVisualEndpoint(line
+            ? VisualEndpointKind::Line : VisualEndpointKind::Scatter,
+            result.elements.size());
+    }
+    else return std::nullopt;
+    return result.IsValid() ? std::optional{std::move(result)} : std::nullopt;
 }
 
 void UpdateFunctionStatus(const EditorState& state)
@@ -4778,6 +6498,27 @@ bool UpdateStateFromControls(HWND window, EditorState& state, std::wstring& erro
 
 void RefreshEditingState(HWND window)
 {
+    if (HasWorkflowContextMode())
+    {
+        if (!HasWorkflowInstanceBinding())
+        {
+            SetStatusMinimal(window, L"Workflow instance is unavailable");
+            return;
+        }
+        EditorState instanceState;
+        if (!LoadWorkflowEditorState(instanceState))
+        {
+            SetStatusMinimal(window, L"Workflow instance is unavailable");
+            return;
+        }
+        g_committedState = instanceState;
+        g_editingState = instanceState;
+        g_hasCommittedObjectState = true;
+        g_editorDirty = false;
+        RefreshEditorUIFromState(window, L"Workflow Refresh");
+        SetStatusMinimal(window, L"Ready");
+        return;
+    }
     std::wstring status;
     if (!HasSelectedBasicSObject(status))
     {
@@ -4805,6 +6546,38 @@ void ApplyEditingState(HWND window)
     g_activeApplySequence = ++g_applySequence;
     TraceStatisticalColorState(L"BEGIN_EDITING", g_editingState);
     std::wstring status;
+    if (HasWorkflowContextMode())
+    {
+        if (!HasWorkflowInstanceBinding())
+        {
+            SetStatusMinimal(window, L"Workflow instance is unavailable");
+            return;
+        }
+        EditorState candidate = g_editingState;
+        if (!UpdateStateFromControls(window, candidate, status) ||
+            !ValidateEditorState(candidate, status))
+        {
+            g_editorDirty = true;
+            SetStatusMinimal(window, status.empty()
+                ? L"Invalid editor state" : status);
+            return;
+        }
+        if (!CommitWorkflowEditorState(candidate))
+        {
+            g_editorDirty = true;
+            SetStatusMinimal(window, L"Failed to update Workflow instance");
+            return;
+        }
+        g_editingState = candidate;
+        g_committedState = candidate;
+        g_hasCommittedObjectState = true;
+        g_editorDirty = false;
+        UpdateControlsFromState(window, g_editingState, false);
+        RefreshInspectorLayout(window);
+        UpdatePreview(window);
+        SetStatusMinimal(window, L"Applied to Workflow Draft");
+        return;
+    }
     if (!HasSelectedBasicSObject(status))
     {
         TraceApplyResult(L"EMPTY_OBJECT", status);
@@ -4878,6 +6651,24 @@ void ApplyEditingState(HWND window)
 
 void CancelEditingState(HWND window)
 {
+    if (HasWorkflowContextMode())
+    {
+        if (!HasWorkflowInstanceBinding())
+        {
+            SetStatusMinimal(window, L"Workflow instance is unavailable");
+            return;
+        }
+        if (!g_hasCommittedObjectState)
+        {
+            SetStatusMinimal(window, L"No committed Workflow state");
+            return;
+        }
+        g_editingState = g_committedState;
+        g_editorDirty = false;
+        RefreshEditorUIFromState(window, L"Workflow Cancel");
+        SetStatusMinimal(window, L"Cancelled");
+        return;
+    }
     std::wstring status;
     if (!HasSelectedBasicSObject(status))
     {
@@ -5070,6 +6861,8 @@ void CreateNavigationPanel(HWND window, HINSTANCE instance)
         0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAnimationButtonId)), instance, nullptr);
     CreateWindowExW(0, L"BUTTON", L"Settings", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSettingsButtonId)), instance, nullptr);
+    CreateWindowExW(0, L"BUTTON", L"Workflow", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kWorkflowButtonId)), instance, nullptr);
 }
 
 void CreatePreviewPanel(HWND window, HINSTANCE instance)
@@ -5278,7 +7071,13 @@ void UpdateFormalProgressTrackStatus(HWND window)
 void ApplyLocalizedStrings(HWND window)
 {
     const auto set = [window](int id, UIStringKey key) { (void)window; SetWindowTextW(GetUIControl(id), GetString(key).data()); };
-    set(kNavigationTitleId, UIStringKey::Navigation); set(kDataButtonId, UIStringKey::Data); set(kChartButtonId, UIStringKey::Chart); set(kStyleButtonId, UIStringKey::Style); set(kAnimationButtonId, UIStringKey::Animation); set(kSettingsButtonId, UIStringKey::Settings);
+    set(kNavigationTitleId, UIStringKey::Navigation); set(kDataButtonId, UIStringKey::Data); set(kChartButtonId, UIStringKey::Chart); set(kStyleButtonId, UIStringKey::Style); set(kAnimationButtonId, UIStringKey::Animation); set(kSettingsButtonId, UIStringKey::Settings); set(kWorkflowButtonId, UIStringKey::Workflow);
+    if (g_workflowLauncherWindow && IsWindow(g_workflowLauncherWindow))
+        SetWindowTextW(GetDlgItem(g_workflowLauncherWindow,
+            kOpenWorkflowButtonId), GetString(UIStringKey::OpenWorkflow).data());
+    RefreshWorkflowWindowLocalization();
+    RefreshCompositeEditorLocalization();
+    RelocalizeMatrixEditor();
     set(kInspectorTitleId, UIStringKey::Inspector); set(kConnectionLabelId, UIStringKey::BasicSConnected); set(kStatusLabelId, UIStringKey::Status); set(kStatusValueId, UIStringKey::SelectBasicSObject);
     set(kDataRefreshButtonId, UIStringKey::Refresh); set(kDataAddButtonId, UIStringKey::AddRow); set(kDataApplyButtonId, UIStringKey::Apply); set(kDataImportButtonId, UIStringKey::ImportData); set(kCancelButtonId, UIStringKey::Cancel); set(kRefreshButtonId, UIStringKey::Refresh); set(kApplyButtonId, UIStringKey::Apply);
     set(kValueModeLabelId, UIStringKey::ValueMode);
@@ -6264,7 +8063,16 @@ void UpdateInspector(HWND window)
     const bool animation = g_currentPage == EditorPage::Animation;
     const bool settings = g_currentPage == EditorPage::Settings;
     SetWindowTextW(GetDlgItem(window, kInspectorTitleId), PageTitle(g_currentPage));
-    SetWindowTextW(GetDlgItem(window, kConnectionLabelId), PageMessage(g_currentPage));
+    if (HasWorkflowInstanceBinding() && !settings)
+    {
+        std::wstring context(GetString(UIStringKey::Workflow));
+        context += L" > " + g_workflowActiveName + L" > ";
+        context += PageTitle(g_currentPage);
+        if (!g_workflowFormalName.empty())
+            context += L" | Formal: " + g_workflowFormalName;
+        SetWindowTextW(GetDlgItem(window, kConnectionLabelId), context.c_str());
+    }
+    else SetWindowTextW(GetDlgItem(window, kConnectionLabelId), PageMessage(g_currentPage));
     if (settings)
     {
         SetWindowTextW(GetDlgItem(window, kButtonCornerRadiusEditId), std::to_wstring(g_theme.buttonCornerRadius).c_str());
@@ -6279,6 +8087,7 @@ void UpdateInspector(HWND window)
     for (const int id : { kChartTypeLabelId, kChartTypeComboId, kWidthLabelId, kWidthEditId, kHeightLabelId, kHeightEditId }) ShowWindow(GetUIControl(id), chart ? SW_SHOW : SW_HIDE);
     for (const int id : kBoxChartControlIds) ShowWindow(GetUIControl(id), chart && g_editingState.chartType == 4 ? SW_SHOW : SW_HIDE);
     for (const int id : { kDataRefreshButtonId, kDataApplyButtonId, kDataAddButtonId, kDataImportButtonId }) ShowWindow(GetDlgItem(window, id), data ? SW_SHOW : SW_HIDE);
+    EnableWindow(GetUIControl(kDataImportButtonId), data);
     for (const int id : { kPaletteLabelId, kPaletteComboId, kApplyPaletteButtonId, kResetPaletteButtonId }) ShowWindow(GetUIControl(id), style ? SW_SHOW : SW_HIDE);
     ShowWindow(GetUIControl(kStyleApplyChangesButtonId), style ? SW_SHOW : SW_HIDE);
     for (const int id : { kColorModeLabelId, kColorModeComboId }) ShowWindow(GetDlgItem(window, id), style ? SW_SHOW : SW_HIDE);
@@ -6361,6 +8170,1379 @@ void SetCurrentPage(HWND window, EditorPage page)
     if (const HWND targetPage = GetUIControl(pageId))
         InvalidateRect(targetPage, nullptr, FALSE);
 }
+
+void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
+    double backgroundFillOpacity = 100.0, bool useOuterPreviewMargin = true,
+    const MathematicalAnalysisState* functionAnalysis = nullptr,
+    WorkflowProjectionPageValues* projectionValues = nullptr,
+    std::wstring_view diagnosticPath = L"Preview",
+    const Workflow::CrossVisualTransitionFrame* transitionFrame = nullptr);
+
+std::optional<std::vector<Workflow::NodeId>> ResolveProjectionTargets(
+    const Workflow::WorkflowEditorContext& context)
+{
+    if (!g_workflowRuntime || !g_workflowBinding.Store() ||
+        !context.activeNodeId) return std::nullopt;
+    const auto resolved = Workflow::ResolveVisualTargetSet(
+        g_workflowRuntime->Graph(), *context.activeNodeId);
+    if (!resolved.IsResolved()) return std::nullopt;
+    for (const Workflow::NodeId& target : resolved.ownerNodeIds)
+        if (!g_workflowBinding.Store()->FindVisual(target)) return std::nullopt;
+    return resolved.ownerNodeIds;
+}
+
+std::optional<std::vector<Workflow::NodeId>> ResolveSelectedProjectionTargets(
+    const Workflow::WorkflowEditorContext& context,
+    const WorkflowProjectionPageValues& values)
+{
+    const auto candidates = ResolveProjectionTargets(context);
+    if (!candidates) return std::nullopt;
+    if (candidates->size() <= 1) return candidates;
+    std::vector<Workflow::NodeId> selected;
+    selected.reserve(values.selectedTargetNodeIds.size());
+    for (const Workflow::NodeId& candidate : *candidates)
+        if (std::find(values.selectedTargetNodeIds.begin(),
+            values.selectedTargetNodeIds.end(), candidate) !=
+            values.selectedTargetNodeIds.end())
+            selected.push_back(candidate);
+    return selected;
+}
+
+void PatchStyleProjection(EditorState& state,
+    const WorkflowProjectionPageValues& values)
+{
+    if (values.styleDirtyMask & WorkflowPropertyBit(
+        WorkflowStyleProperty::PrimaryColor))
+        state.colorRule.unifiedColor = values.primaryColor;
+    if (values.styleDirtyMask & WorkflowPropertyBit(
+        WorkflowStyleProperty::BorderColor))
+    {
+        // The full EditorState has no separate generic border-color member;
+        // canonical StyleInstanceState carries this property.
+    }
+    if (values.styleDirtyMask & WorkflowPropertyBit(
+        WorkflowStyleProperty::BorderWidth))
+        state.borderWidth = values.borderWidth;
+    if (values.styleDirtyMask & WorkflowPropertyBit(
+        WorkflowStyleProperty::Opacity))
+        state.opacityRule.unifiedOpacity = static_cast<int>(
+            std::lround(values.opacity));
+}
+
+void PatchAnimationProjection(EditorState& state,
+    const WorkflowProjectionPageValues& values)
+{
+    state.animationTemporalSource = values.animationTemporalSource;
+    state.animationPreviewDuration = values.animationPreviewDuration;
+    state.animationHostStart = values.animationHostStart;
+    state.animationHostEnd = values.animationHostEnd;
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::Enabled))
+        state.animationEnabled = values.animationEnabled;
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::Mode))
+        state.animationMode = values.animationMode;
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::Easing))
+        state.animationEasing = values.animationEasing;
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::RevealMode))
+        state.animationRevealMode = values.animationRevealMode;
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::GrowMode))
+        state.animationGrowMode = values.animationGrowMode;
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::StartValue))
+        state.animationStartValue = static_cast<float>(values.animationStartValue);
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::EndValue))
+        state.animationEndValue = static_cast<float>(values.animationEndValue);
+    if (values.animationDirtyMask & WorkflowPropertyBit(
+        WorkflowAnimationProperty::Curve))
+        state.animationCurve = g_editingState.animationCurve;
+}
+
+bool RenderMultiTargetProjectionPreview(HDC hdc, const RECT& bounds,
+    const Workflow::WorkflowEditorContext& context,
+    const WorkflowProjectionPageValues& values)
+{
+    const auto targets = ResolveSelectedProjectionTargets(context, values);
+    if (!targets) return false;
+    if (targets->empty()) return true;
+    const int columns = static_cast<int>(std::ceil(std::sqrt(
+        static_cast<double>(targets->size()))));
+    const int rows = static_cast<int>((targets->size() + columns - 1) / columns);
+    const int width = (std::max)(1L, bounds.right - bounds.left) / columns;
+    const int height = (std::max)(1L, bounds.bottom - bounds.top) / rows;
+    for (std::size_t index = 0; index < targets->size(); ++index)
+    {
+        auto projected = BuildWorkflowVisualProjection((*targets)[index]);
+        if (!projected) return false;
+        if (context.editorTarget == Workflow::EditorTarget::Style)
+            PatchStyleProjection(*projected, values);
+        else if (context.editorTarget == Workflow::EditorTarget::Animation)
+            PatchAnimationProjection(*projected, values);
+        const int column = static_cast<int>(index) % columns;
+        const int row = static_cast<int>(index) / columns;
+        RECT tile{bounds.left + column * width, bounds.top + row * height,
+            column + 1 == columns ? bounds.right : bounds.left + (column + 1) * width,
+            row + 1 == rows ? bounds.bottom : bounds.top + (row + 1) * height};
+        InflateRect(&tile, -2, -2);
+        RenderPreview(hdc, tile, *projected, 100.0, true);
+    }
+    return true;
+}
+
+bool ApplyMultiTargetProjection(
+    const Workflow::WorkflowEditorContext& context,
+    const WorkflowProjectionPageValues& values, std::wstring& status)
+{
+    const auto targets = ResolveSelectedProjectionTargets(context, values);
+    auto* store = g_workflowBinding.Store();
+    if (!targets || !store) return false;
+    if (targets->empty())
+    {
+        status = L"Select at least one visual target";
+        return false;
+    }
+
+    std::vector<std::pair<Workflow::NodeId, EditorState>> candidates;
+    candidates.reserve(targets->size());
+    for (const Workflow::NodeId& target : *targets)
+    {
+        auto candidate = BuildWorkflowVisualProjection(target);
+        if (!candidate)
+        {
+            status = L"A visual target disappeared";
+            return false;
+        }
+        if (context.editorTarget == Workflow::EditorTarget::Style)
+            PatchStyleProjection(*candidate, values);
+        else PatchAnimationProjection(*candidate, values);
+        std::wstring validation;
+        if (!ValidateEditorState(*candidate, validation))
+        {
+            status = validation.empty() ? L"A visual target is invalid" : validation;
+            return false;
+        }
+        candidates.emplace_back(target, std::move(*candidate));
+    }
+
+    // All nodes and candidates are validated before the deterministic commit.
+    // WorkflowInstanceStore is single-threaded here; its setters cannot fail
+    // after the node-existence preflight above.
+    for (auto& [target, candidate] : candidates)
+    {
+        const Workflow::VisualNodeState* visual = store->FindVisual(target);
+        if (!visual) return false;
+        if (context.editorTarget == Workflow::EditorTarget::Style)
+        {
+            Workflow::StyleInstanceState style = visual->style;
+            if (values.styleDirtyMask & WorkflowPropertyBit(
+                WorkflowStyleProperty::PrimaryColor))
+                style.primaryColor = values.primaryColor;
+            if (values.styleDirtyMask & WorkflowPropertyBit(
+                WorkflowStyleProperty::BorderColor))
+                style.borderColor = values.borderColor;
+            if (values.styleDirtyMask & WorkflowPropertyBit(
+                WorkflowStyleProperty::BorderWidth))
+                style.borderWidth = values.borderWidth;
+            if (values.styleDirtyMask & WorkflowPropertyBit(
+                WorkflowStyleProperty::Opacity))
+                style.opacity = values.opacity;
+            if (store->SetStyleState(target, style) !=
+                Workflow::InstanceStateError::None) return false;
+        }
+        else
+        {
+            Workflow::AnimationInstanceState animation = visual->animation;
+            animation.previewTemporalSource = values.animationTemporalSource;
+            animation.previewDurationSeconds = values.animationPreviewDuration;
+            animation.hostRangeStart = values.animationHostStart;
+            animation.hostRangeEnd = values.animationHostEnd;
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::Enabled))
+                animation.enabled = values.animationEnabled != 0;
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::Mode)) animation.mode = values.animationMode;
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::Easing)) animation.easing = values.animationEasing;
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::RevealMode)) animation.revealMode = values.animationRevealMode;
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::GrowMode)) animation.growMode = values.animationGrowMode;
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::StartValue)) animation.startValue = static_cast<float>(values.animationStartValue);
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::EndValue)) animation.endValue = static_cast<float>(values.animationEndValue);
+            if (values.animationDirtyMask & WorkflowPropertyBit(
+                WorkflowAnimationProperty::Curve)) animation.curve = g_editingState.animationCurve;
+            if (store->SetAnimationState(target, animation) !=
+                Workflow::InstanceStateError::None) return false;
+        }
+        if (store->SetVisualEditorSnapshot(target, candidate) !=
+            Workflow::InstanceStateError::None) return false;
+        if (g_workflowRuntime) (void)g_workflowRuntime->MarkNodeDirty(target);
+    }
+    g_editingState = candidates.front().second;
+    g_committedState = g_editingState;
+    g_hasCommittedObjectState = true;
+    g_editorDirty = false;
+    status = L"Applied to selected Workflow targets";
+    return true;
+}
+
+bool BuildTransitionPreviewProjection(
+    const Workflow::WorkflowEditorContext& context,
+    const WorkflowProjectionPageValues& values, EditorState& projected,
+    MathematicalAnalysisState& analysis,
+    std::optional<Workflow::CrossVisualTransitionFrame>& transitionFrame,
+    std::wstring& status)
+{
+    if (!g_workflowRuntime || !context.activeNodeId)
+        return status = L"Transition context is unavailable", false;
+    // The page values are the typed draft. Synchronize them into the one
+    // Transition state consumed by the shared generated-visual resolver before
+    // evaluating the Preview frame.
+    auto* store = g_workflowBinding.Store();
+    auto* current = store ? store->FindTransition(*context.activeNodeId) : nullptr;
+    if (!current) return status = L"Transition state is unavailable", false;
+    Workflow::TransitionNodeState draft = *current;
+    draft.mode = static_cast<Workflow::TransitionMode>((std::clamp)(
+        values.transitionMode, 0, 5));
+    draft.previewProgress = NormalizedProgress::FromPercent(
+        values.transitionProgress).value;
+    draft.easing = static_cast<Animation::AnimationCurve>((std::clamp)(
+        values.transitionEasing, 0, 3));
+    draft.pointStart = values.transitionPointStart;
+    draft.pointEnd = values.transitionPointEnd;
+    draft.integralUpperStart = values.transitionIntegralUpperStart;
+    draft.integralUpperEnd = values.transitionIntegralUpperEnd;
+    draft.previewDurationSeconds = values.transitionPreviewDuration;
+    draft.strategySelection = static_cast<
+        Workflow::TransitionStrategySelection>((std::clamp)(
+            values.transitionStrategySelection, 0, 9));
+    draft.appearance.mode = static_cast<Workflow::TransitionAppearanceMode>(
+        (std::clamp)(values.transitionAppearanceMode, 0, 1));
+    draft.appearance.fluidity = values.transitionFluidity / 100.0;
+    draft.appearance.quality = static_cast<Workflow::LiquidQuality>(
+        (std::clamp)(values.transitionLiquidQuality, 0, 3));
+    draft.appearance.splitMergeEventProgress =
+        values.transitionSplitMergeEvent / 100.0;
+    if (!store->SetTransitionState(*context.activeNodeId, draft))
+        return status = L"Transition draft is unavailable", false;
+    const auto temporalContext = Workflow::TemporalEvaluationContext::FromPercent(
+        values.transitionProgress);
+    if (!temporalContext)
+        return status = L"Transition time is invalid.", false;
+    std::wstring failure;
+    const auto resolved = BuildWorkflowResolvedVisualProjection(
+        *context.activeNodeId, *temporalContext, &failure);
+    if (!resolved)
+        return status = failure.empty()
+            ? L"Transition inputs are incompatible or unavailable" : failure,
+            false;
+    projected = resolved->state;
+    analysis = resolved->analysis.value_or(MathematicalAnalysisState{});
+    transitionFrame = resolved->transitionFrame;
+    status = L"Editor-local generated Visual Preview";
+    return true;
+}
+
+void PopulateTransitionEditorMetadata(
+    const Workflow::WorkflowEditorContext& context,
+    const Workflow::TransitionNodeState& transition,
+    WorkflowProjectionPageValues& values)
+{
+    values.transitionPlan.reset();
+    values.transitionModeOptions.clear();
+    values.transitionStrategyOptions = {
+        Workflow::TransitionStrategySelection::Automatic};
+    values.transitionResolvedStrategy.reset();
+    values.transitionSourceName.clear();
+    values.transitionTargetName.clear();
+    values.transitionSourceDetail.clear();
+    values.transitionTargetDetail.clear();
+    if (!g_workflowRuntime || !context.activeNodeId) return;
+    auto* store = g_workflowBinding.Store();
+    if (!store) return;
+    const auto temporal = Workflow::TemporalEvaluationContext::FromUnit(
+        transition.previewProgress);
+    if (!temporal) return;
+    const auto generated = Workflow::ResolveGeneratedVisual(
+        g_workflowRuntime->Graph(), *store, *context.activeNodeId, *temporal);
+    if (!generated.IsResolved()) return;
+    const auto& graph = g_workflowRuntime->Graph();
+    if (const auto* source = graph.FindNode(generated.result->inputA))
+        values.transitionSourceName = Utf8ToWide(source->Name().c_str());
+    if (generated.result->inputB)
+        if (const auto* target = graph.FindNode(*generated.result->inputB))
+            values.transitionTargetName = Utf8ToWide(target->Name().c_str());
+    const auto functionDetail = [](const Workflow::NodeId& nodeId)
+    {
+        const auto projection = BuildWorkflowVisualProjection(nodeId);
+        if (!projection || !projection->functionEnabled) return std::wstring{};
+        std::wostringstream text;
+        text << L"f(x)=" << projection->functionExpression << L"  ["
+            << projection->functionXMin << L", "
+            << projection->functionXMax << L"]";
+        return text.str();
+    };
+    values.transitionSourceDetail = functionDetail(generated.result->inputA);
+    if (generated.result->inputB)
+        values.transitionTargetDetail = functionDetail(*generated.result->inputB);
+    if (generated.result->universalTransition)
+    {
+        values.transitionPlan = generated.result->universalTransition;
+        values.transitionModeOptions = Workflow::BuildCompatibleTransitionModes(
+            *generated.result->universalTransition);
+        values.transitionMode = static_cast<int>(
+            Workflow::ResolveContextualTransitionMode(
+                *generated.result->universalTransition, transition.mode));
+        values.transitionStrategyOptions =
+            Workflow::BuildCompatibleStrategySelections(
+                *generated.result->universalTransition);
+        values.transitionResolvedStrategy = Workflow::ResolveTransitionStrategy(
+            *generated.result->universalTransition,
+            transition.strategySelection);
+    }
+}
+
+bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
+    const Workflow::WorkflowEditorContext& context,
+    WorkflowProjectionPageValues& values, std::wstring& status, void* callbackContext)
+{
+    const HWND window = reinterpret_cast<HWND>(callbackContext);
+    if (!window || !IsWindow(window) || !context.IsActive() ||
+        g_workflowBinding.Context().activeNodeId != context.activeNodeId ||
+        g_workflowBinding.Context().editorTarget != context.editorTarget)
+    {
+        status = L"Workflow projection context is no longer active";
+        return false;
+    }
+
+    if (event == WorkflowProjectionPageEvent::RenderPreview)
+    {
+        if (!values.previewHdc || IsRectEmpty(&values.previewRect)) return false;
+        if (context.editorTarget == Workflow::EditorTarget::Transition)
+        {
+            EditorState projected;
+            MathematicalAnalysisState analysis;
+            std::optional<Workflow::CrossVisualTransitionFrame> transitionFrame;
+            if (!BuildTransitionPreviewProjection(context, values, projected,
+                    analysis, transitionFrame, status))
+            {
+#if defined(_DEBUG)
+                std::wostringstream fields;
+                fields << L"node=" << DiagnosticNodeId(*context.activeNodeId)
+                    << L" valid=0 draw=skipped reason=" << status;
+                LogPR61HotfixDiagnostic(L"TRANSITION_PREVIEW_DRAW", fields.str());
+#endif
+                return false;
+            }
+#if defined(_DEBUG)
+            {
+                std::wostringstream fields;
+                fields << L"node=" << DiagnosticNodeId(*context.activeNodeId)
+                    << L" valid=1 draw=entered chartType="
+                    << projected.chartType << L" function="
+                    << projected.functionEnabled << L" dataCount="
+                    << projected.data.size() << L" point="
+                    << analysis.pointEnabled << L" tangent="
+                    << analysis.tangentEnabled;
+                LogPR61HotfixDiagnostic(L"TRANSITION_PREVIEW_DRAW", fields.str());
+            }
+#endif
+            RenderPreview(values.previewHdc, values.previewRect, projected,
+                100.0, true, &analysis, nullptr, L"Transition",
+                transitionFrame ? &*transitionFrame : nullptr);
+            return true;
+        }
+        if ((context.editorTarget == Workflow::EditorTarget::Style ||
+             context.editorTarget == Workflow::EditorTarget::Animation) &&
+            values.candidateTargetCount > 1)
+            return RenderMultiTargetProjectionPreview(values.previewHdc,
+                values.previewRect, context, values);
+        RenderPreview(values.previewHdc, values.previewRect, g_editingState,
+            100.0, true,
+            context.editorTarget == Workflow::EditorTarget::Function
+                ? &values.functionAnalysis : nullptr,
+            context.editorTarget == Workflow::EditorTarget::Function
+                ? &values : nullptr,
+            context.editorTarget == Workflow::EditorTarget::Function
+                ? L"Function" : L"Projection");
+        return true;
+    }
+
+    if (context.editorTarget == Workflow::EditorTarget::Transition)
+    {
+        auto* store = g_workflowBinding.Store();
+        auto* transition = store && context.activeNodeId
+            ? store->FindTransition(*context.activeNodeId) : nullptr;
+        if (!transition)
+            return status = L"Transition state is unavailable", false;
+        if (event == WorkflowProjectionPageEvent::Load)
+        {
+            values.transitionMode = static_cast<int>(transition->mode);
+            values.transitionProgress = NormalizedProgress::FromUnit(
+                transition->previewProgress).value * 100.0;
+            values.transitionEasing = static_cast<int>(transition->easing);
+            values.transitionPointStart = transition->pointStart;
+            values.transitionPointEnd = transition->pointEnd;
+            values.transitionIntegralUpperStart =
+                transition->integralUpperStart;
+            values.transitionIntegralUpperEnd = transition->integralUpperEnd;
+            values.transitionPreviewDuration =
+                transition->previewDurationSeconds;
+            values.transitionStrategySelection = static_cast<int>(
+                transition->strategySelection);
+            values.transitionAppearanceMode = static_cast<int>(
+                transition->appearance.mode);
+            values.transitionFluidity = transition->appearance.fluidity * 100.0;
+            values.transitionLiquidQuality = static_cast<int>(
+                transition->appearance.quality);
+            values.transitionSplitMergeEvent =
+                transition->appearance.splitMergeEventProgress * 100.0;
+            PopulateTransitionEditorMetadata(context, *transition, values);
+            status = L"Transition uses shared normalized time for Preview and Formal projection";
+            return true;
+        }
+        if (event == WorkflowProjectionPageEvent::PreviewStateChanged ||
+            event == WorkflowProjectionPageEvent::Apply)
+        {
+            Workflow::TransitionNodeState next = *transition;
+            next.mode = static_cast<Workflow::TransitionMode>(
+                (std::clamp)(values.transitionMode, 0, 5));
+            next.previewProgress = NormalizedProgress::FromPercent(
+                values.transitionProgress).value;
+            next.easing = static_cast<Animation::AnimationCurve>(
+                (std::clamp)(values.transitionEasing, 0, 3));
+            next.pointStart = values.transitionPointStart;
+            next.pointEnd = values.transitionPointEnd;
+            next.integralUpperStart = values.transitionIntegralUpperStart;
+            next.integralUpperEnd = values.transitionIntegralUpperEnd;
+            next.previewDurationSeconds = values.transitionPreviewDuration;
+            next.strategySelection = static_cast<
+                Workflow::TransitionStrategySelection>((std::clamp)(
+                    values.transitionStrategySelection, 0, 9));
+            next.appearance.mode = static_cast<
+                Workflow::TransitionAppearanceMode>((std::clamp)(
+                    values.transitionAppearanceMode, 0, 1));
+            next.appearance.fluidity = values.transitionFluidity / 100.0;
+            next.appearance.quality = static_cast<Workflow::LiquidQuality>(
+                (std::clamp)(values.transitionLiquidQuality, 0, 3));
+            next.appearance.splitMergeEventProgress =
+                values.transitionSplitMergeEvent / 100.0;
+            if (!store->SetTransitionState(*context.activeNodeId,
+                    std::move(next)))
+                return status = L"Failed to update Transition state", false;
+            status = event == WorkflowProjectionPageEvent::Apply
+                ? L"Applied to Workflow Draft"
+                : L"Editor-local Transition Preview";
+            return true;
+        }
+        return false;
+    }
+
+    const auto candidateTargets = (context.editorTarget ==
+            Workflow::EditorTarget::Style || context.editorTarget ==
+            Workflow::EditorTarget::Animation)
+        ? ResolveProjectionTargets(context) : std::nullopt;
+    const bool targetSelector = candidateTargets && candidateTargets->size() > 1;
+    const auto projectionTargets = candidateTargets
+        ? ResolveSelectedProjectionTargets(context, values) : std::nullopt;
+    const bool mixedTargets = projectionTargets && projectionTargets->size() > 1;
+    EditorState state;
+    if (targetSelector)
+    {
+        const auto& representativeTargets = projectionTargets &&
+            !projectionTargets->empty() ? *projectionTargets : *candidateTargets;
+        const auto first = BuildWorkflowVisualProjection(
+            representativeTargets.front());
+        if (first) state = *first;
+        else
+        {
+            status = L"Workflow canonical state is unavailable";
+            return false;
+        }
+    }
+    else if (!LoadWorkflowEditorState(state))
+    {
+        status = L"Workflow canonical state is unavailable";
+        return false;
+    }
+    if (event == WorkflowProjectionPageEvent::ImportData)
+    {
+        OpenDataImportWorkflow(window);
+        status = L"Data Import closed";
+        return true;
+    }
+    if (event == WorkflowProjectionPageEvent::Load)
+    {
+        values.candidateTargetCount = candidateTargets
+            ? candidateTargets->size() : 1;
+        values.targetCount = projectionTargets ? projectionTargets->size() : 1;
+        values.dataValues.reserve(state.data.size());
+        for (const EditorDataPoint& point : state.data)
+            values.dataValues.push_back(point.value);
+        values.xMode = static_cast<int>(state.xData.mode);
+        values.valueMode = DataTransform::ValueModeToHostValue(state.valueMode);
+        values.explicitXValues.assign(state.xData.values.begin(),
+            state.xData.values.begin() + (std::min)(state.data.size(),
+                state.xData.values.size()));
+        values.chartType = state.chartType;
+        values.width = state.width;
+        values.height = state.height;
+        values.barBaselineMode = static_cast<int>(state.barBaselineMode);
+        values.customBarBaseline = state.customBarBaseline;
+        values.barSpacing = state.spacing;
+        values.polarStyle = state.polarStyle;
+        values.polarDirection = state.direction;
+        values.polarStartAngle = state.startAngle;
+        values.polarInnerRadius = state.innerRadius;
+        values.boxOrientation = state.boxOrientation;
+        values.boxWhiskerMode = state.boxWhiskerMode;
+        values.boxWidth = state.boxWidth;
+        values.heatmapRows = state.heatmapRows;
+        values.heatmapColumns = state.heatmapColumns;
+        values.heatmapCellSpacing = state.heatmapCellSpacing;
+        values.heatmapDefaultValue = state.heatmapDefaultValue;
+        values.distributionFitMode = state.distributionFitMode;
+        values.kdeBandwidthMode = state.kdeBandwidthMode;
+        values.distributionExtent = state.distributionExtent;
+        values.kdeManualBandwidth = state.kdeManualBandwidth;
+        values.primaryColor = state.colorRule.unifiedColor;
+        const Workflow::VisualNodeState* firstVisual = projectionTargets &&
+            !projectionTargets->empty() && g_workflowBinding.Store()
+            ? g_workflowBinding.Store()->FindVisual(projectionTargets->front())
+            : g_workflowBinding.ActiveVisual();
+        values.borderColor = firstVisual
+            ? firstVisual->style.borderColor : state.colorRule.unifiedColor;
+        values.borderWidth = state.borderWidth;
+        values.opacity = state.opacityRule.unifiedOpacity;
+        values.lineStyle = state.lineStyle;
+        values.markerShape = state.markerShape;
+        values.markerSize = state.markerSize;
+        values.axisColor = state.axisColor;
+        values.axisWidth = state.axisWidth;
+        values.axisOpacity = state.axisOpacity;
+        values.showXAxis = state.showXAxis;
+        values.showYAxis = state.showYAxis;
+        values.showXAxisTicks = state.showXAxisTicks;
+        values.showYAxisTicks = state.showYAxisTicks;
+        values.showXAxisLabels = state.showXAxisLabels;
+        values.showYAxisLabels = state.showYAxisLabels;
+        values.axisTickLength = state.axisTickLength;
+        values.axisLabelSize = state.axisLabelSize;
+        values.axisLabelColorMode = state.axisLabelColorMode;
+        values.axisLabelColor = state.axisLabelColor;
+        values.xAxisTitleEnabled = state.xAxisTitleEnabled;
+        values.xAxisTitleText = state.xAxisTitleText;
+        values.yAxisTitleEnabled = state.yAxisTitleEnabled;
+        values.yAxisTitleText = state.yAxisTitleText;
+        values.axisTitleSize = state.axisTitleSize;
+        values.axisTitleColorMode = state.axisTitleColorMode;
+        values.axisTitleColor = state.axisTitleColor;
+        values.backgroundImageEnabled = state.backgroundImageEnabled;
+        values.backgroundImagePath = state.backgroundImagePath;
+        values.backgroundImageFitMode = static_cast<int>(state.backgroundImageFitMode);
+        values.backgroundImageOpacity = state.backgroundImageOpacity;
+        values.backgroundImageScale = state.backgroundImageScale;
+        values.barColorMode = static_cast<int>(state.barColorMode);
+        values.positiveBarColor = state.positiveBarColor;
+        values.negativeBarColor = state.negativeBarColor;
+        values.polarSliceBorderEnabled = state.sliceBorder;
+        values.boxFillColor = state.boxFillColor;
+        values.boxFillOpacity = state.boxFillOpacity;
+        values.boxBorderColor = state.boxBorderColor;
+        values.boxBorderWidth = state.boxBorderWidth;
+        values.boxMedianColor = state.boxMedianColor;
+        values.boxMedianWidth = state.boxMedianWidth;
+        values.boxWhiskerColor = state.boxWhiskerColor;
+        values.boxWhiskerWidth = state.boxWhiskerWidth;
+        values.boxWhiskerCapSize = state.boxWhiskerCapSize;
+        values.heatmapLowColor = state.heatmapLowColor;
+        values.heatmapHighColor = state.heatmapHighColor;
+        values.heatmapValueLabelsEnabled = state.heatmapValueLabelsEnabled;
+        values.heatmapValueLabelColor = state.heatmapValueLabelColor;
+        values.heatmapValueLabelSize = state.heatmapValueLabelSize;
+        values.heatmapCategoryLabelsEnabled = state.heatmapCategoryLabelsEnabled;
+        values.heatmapLegendEnabled = state.heatmapLegendEnabled;
+        values.distributionCurveColor = state.distributionCurveColor;
+        values.distributionCurveWidth = state.distributionCurveWidth;
+        values.kdeCurveColor = state.kdeCurveColor;
+        values.kdeCurveWidth = state.kdeCurveWidth;
+        values.kdeRegionOpacity = state.kdeRegionOpacity;
+        values.meanLineEnabled = state.meanLineEnabled;
+        values.aboveBelowMeanEnabled = state.aboveBelowMeanEnabled;
+        values.meanDifferenceAreaFillEnabled =
+            state.meanDifferenceAreaFillEnabled;
+        values.meanAreaOpacity = state.meanAreaOpacity;
+        values.sdBandEnabled = state.sdBandEnabled;
+        values.sdMultiplier = state.sdMultiplier;
+        values.regressionEnabled = state.regressionEnabled;
+        values.residualLinesEnabled = state.residualLinesEnabled;
+        values.outlierDetectionMode = state.outlierDetectionMode;
+        values.outlierIqrThreshold = state.outlierIqrThreshold;
+        values.outlierZThreshold = state.outlierZThreshold;
+        values.outlierSize = state.outlierSize;
+        values.animationEnabled = state.animationEnabled;
+        values.animationMode = state.animationMode;
+        values.animationEasing = state.animationEasing;
+        values.animationRevealMode = state.animationRevealMode;
+        values.animationGrowMode = state.animationGrowMode;
+        values.animationStartValue = state.animationStartValue;
+        values.animationEndValue = state.animationEndValue;
+        values.previewProgress = g_manualPreviewPosition;
+        values.previewTemporalContext = Workflow::TemporalEvaluationContext{
+            GetCurrentPreviewTime(state)};
+        values.animationTemporalSource = state.animationTemporalSource;
+        values.animationPreviewDuration = state.animationPreviewDuration;
+        values.animationHostStart = state.animationHostStart;
+        values.animationHostEnd = state.animationHostEnd;
+        values.observedHostProgress = g_hostPreviewProgress;
+        values.hostProgressAvailable = g_hasHostPreviewProgress;
+        values.animationCurve = state.animationCurve;
+        values.functionExpression = state.functionExpression;
+        values.functionXMin = state.functionXMin;
+        values.functionXMax = state.functionXMax;
+        values.functionViewportMode = static_cast<int>(state.functionViewportMode);
+        values.functionViewportYMin = state.functionViewportYMin;
+        values.functionViewportYMax = state.functionViewportYMax;
+        values.functionColor = state.functionColor;
+        values.functionWidth = state.functionWidth;
+        values.functionOpacity = state.functionOpacity;
+        values.functionShowAsymptotes = state.showAsymptotes;
+        if (mixedTargets)
+        {
+            std::vector<const Workflow::VisualNodeState*> visuals;
+            visuals.reserve(projectionTargets->size());
+            for (const auto& target : *projectionTargets)
+                visuals.push_back(g_workflowBinding.Store()->FindVisual(target));
+            if (context.editorTarget == Workflow::EditorTarget::Style)
+            {
+                const auto draft = Workflow::BuildStyleModifierDraft(visuals);
+                if (!draft) return false;
+                values.primaryColor = draft->primaryColor.value;
+                values.borderColor = draft->borderColor.value;
+                values.borderWidth = draft->borderWidth.value;
+                values.opacity = draft->opacity.value;
+                if (draft->primaryColor.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::PrimaryColor);
+                if (draft->borderColor.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::BorderColor);
+                if (draft->borderWidth.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::BorderWidth);
+                if (draft->opacity.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::Opacity);
+            }
+            else
+            {
+                const auto draft = Workflow::BuildAnimationModifierDraft(visuals);
+                if (!draft) return false;
+                values.animationEnabled = draft->enabled.value ? 1 : 0;
+                values.animationMode = draft->mode.value;
+                values.animationEasing = draft->easing.value;
+                values.animationRevealMode = draft->revealMode.value;
+                values.animationGrowMode = draft->growMode.value;
+                values.animationStartValue = draft->startValue.value;
+                values.animationEndValue = draft->endValue.value;
+                values.animationCurve = draft->curve.value;
+                if (draft->enabled.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::Enabled);
+                if (draft->mode.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::Mode);
+                if (draft->easing.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::Easing);
+                if (draft->revealMode.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::RevealMode);
+                if (draft->growMode.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::GrowMode);
+                if (draft->startValue.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::StartValue);
+                if (draft->endValue.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::EndValue);
+                if (draft->curve.mixed) values.animationMixedMask |= WorkflowPropertyBit(WorkflowAnimationProperty::Curve);
+            }
+        }
+        // The projection is the active editor view, but the value authority is
+        // still the canonical workflow snapshot. Keeping the shared preview
+        // projection current is state-to-view synchronization, not HWND copying.
+        g_editingState = state;
+        g_committedState = state;
+        g_hasCommittedObjectState = true;
+        g_editorDirty = false;
+        UpdatePreview(window);
+        status = L"Ready";
+        return true;
+    }
+
+    if (targetSelector && event == WorkflowProjectionPageEvent::Apply)
+        return ApplyMultiTargetProjection(context, values, status);
+
+    if (targetSelector && event ==
+        WorkflowProjectionPageEvent::PreviewStateChanged)
+    {
+        if (context.editorTarget == Workflow::EditorTarget::Animation)
+        {
+            g_previewPlaybackTime = values.previewTemporalContext.normalizedProgress;
+            g_previewTimeSource = PreviewTimeSource::LocalPlayback;
+            g_previewPlaying = false;
+            g_manualPreviewPosition = values.previewProgress;
+        }
+        UpdatePreview(window);
+        return true;
+    }
+
+    if (event == WorkflowProjectionPageEvent::PreviewStateChanged)
+    {
+        // The Workflow preview edits the same draft authority as the classic
+        // editor, but does not invoke CommitWorkflowEditorState or Host writes.
+        // Preserve curve edits made by the shared CurveEditor child surface.
+        state = g_editingState;
+        if (context.editorTarget == Workflow::EditorTarget::Chart)
+        {
+            state.chartType = values.chartType;
+            state.width = values.width;
+            state.height = values.height;
+            state.barBaselineMode = static_cast<BarPresentation::BaselineMode>(
+                values.barBaselineMode);
+            state.customBarBaseline = values.customBarBaseline;
+            state.spacing = values.barSpacing;
+            state.polarStyle = values.polarStyle;
+            state.direction = values.polarDirection;
+            state.startAngle = values.polarStartAngle;
+            state.innerRadius = values.polarInnerRadius;
+            state.boxOrientation = values.boxOrientation;
+            state.boxWhiskerMode = values.boxWhiskerMode;
+            state.boxWidth = values.boxWidth;
+            state.heatmapRows = values.heatmapRows;
+            state.heatmapColumns = values.heatmapColumns;
+            state.heatmapCellSpacing = values.heatmapCellSpacing;
+            state.heatmapDefaultValue = values.heatmapDefaultValue;
+            state.distributionFitMode = values.distributionFitMode;
+            state.kdeBandwidthMode = values.kdeBandwidthMode;
+            state.distributionExtent = values.distributionExtent;
+            state.kdeManualBandwidth = values.kdeManualBandwidth;
+            g_editingState = state;
+#if defined(_DEBUG)
+            if (state.chartType == static_cast<int>(ChartType::Bar))
+            {
+                std::wostringstream fields;
+                fields << L"node=" << DiagnosticNodeId(*context.activeNodeId)
+                    << L" mode=" << static_cast<int>(state.barBaselineMode)
+                    << L" value=" << state.customBarBaseline
+                    << L" editingMode="
+                    << static_cast<int>(g_editingState.barBaselineMode)
+                    << L" editingValue=" << g_editingState.customBarBaseline;
+                LogPR61HotfixDiagnostic(L"BASELINE_PREVIEW_CANDIDATE",
+                    fields.str());
+            }
+#endif
+            UpdatePreview(window);
+            return true;
+        }
+        if (context.editorTarget == Workflow::EditorTarget::Style)
+        {
+            state.colorRule.unifiedColor = values.primaryColor;
+            state.borderWidth = values.borderWidth;
+            state.opacityRule.unifiedOpacity = static_cast<int>(
+                std::lround(values.opacity));
+            state.lineStyle = values.lineStyle;
+            state.markerShape = values.markerShape;
+            state.markerSize = values.markerSize;
+            state.axisColor = values.axisColor;
+            state.axisWidth = values.axisWidth;
+            state.axisOpacity = values.axisOpacity;
+            state.showXAxis = values.showXAxis;
+            state.showYAxis = values.showYAxis;
+            state.showXAxisTicks = values.showXAxisTicks;
+            state.showYAxisTicks = values.showYAxisTicks;
+            state.showXAxisLabels = values.showXAxisLabels;
+            state.showYAxisLabels = values.showYAxisLabels;
+            state.axisTickLength = values.axisTickLength;
+            state.axisLabelSize = values.axisLabelSize;
+            state.axisLabelColorMode = values.axisLabelColorMode;
+            state.axisLabelColor = values.axisLabelColor;
+            state.xAxisTitleEnabled = values.xAxisTitleEnabled;
+            state.xAxisTitleText = values.xAxisTitleText;
+            state.yAxisTitleEnabled = values.yAxisTitleEnabled;
+            state.yAxisTitleText = values.yAxisTitleText;
+            state.axisTitleSize = values.axisTitleSize;
+            state.axisTitleColorMode = values.axisTitleColorMode;
+            state.axisTitleColor = values.axisTitleColor;
+            state.backgroundImageEnabled = values.backgroundImageEnabled;
+            state.backgroundImagePath = values.backgroundImagePath;
+            state.backgroundImageFitMode = static_cast<BackgroundImageFitMode>(values.backgroundImageFitMode);
+            state.backgroundImageOpacity = values.backgroundImageOpacity;
+            state.backgroundImageScale = values.backgroundImageScale;
+            state.barColorMode = static_cast<BarPresentation::BarColorMode>(values.barColorMode);
+            state.positiveBarColor = values.positiveBarColor;
+            state.negativeBarColor = values.negativeBarColor;
+            state.sliceBorder = values.polarSliceBorderEnabled;
+            state.boxFillColor = values.boxFillColor;
+            state.boxFillOpacity = values.boxFillOpacity;
+            state.boxBorderColor = values.boxBorderColor;
+            state.boxBorderWidth = values.boxBorderWidth;
+            state.boxMedianColor = values.boxMedianColor;
+            state.boxMedianWidth = values.boxMedianWidth;
+            state.boxWhiskerColor = values.boxWhiskerColor;
+            state.boxWhiskerWidth = values.boxWhiskerWidth;
+            state.boxWhiskerCapSize = values.boxWhiskerCapSize;
+            state.heatmapLowColor = values.heatmapLowColor;
+            state.heatmapHighColor = values.heatmapHighColor;
+            state.heatmapValueLabelsEnabled = values.heatmapValueLabelsEnabled;
+            state.heatmapValueLabelColor = values.heatmapValueLabelColor;
+            state.heatmapValueLabelSize = values.heatmapValueLabelSize;
+            state.heatmapCategoryLabelsEnabled = values.heatmapCategoryLabelsEnabled;
+            state.heatmapLegendEnabled = values.heatmapLegendEnabled;
+            state.distributionCurveColor = values.distributionCurveColor;
+            state.distributionCurveWidth = values.distributionCurveWidth;
+            state.kdeCurveColor = values.kdeCurveColor;
+            state.kdeCurveWidth = values.kdeCurveWidth;
+            state.kdeRegionOpacity = values.kdeRegionOpacity;
+            g_editingState = state;
+            UpdatePreview(window);
+            return true;
+        }
+        if (context.editorTarget == Workflow::EditorTarget::Animation)
+        {
+            state.animationEnabled = values.animationEnabled;
+            state.animationMode = values.animationMode;
+            state.animationEasing = values.animationEasing;
+            state.animationRevealMode = values.animationRevealMode;
+            state.animationGrowMode = values.animationGrowMode;
+            state.animationStartValue = static_cast<float>(values.animationStartValue);
+            state.animationEndValue = static_cast<float>(values.animationEndValue);
+            state.animationTemporalSource = values.animationTemporalSource;
+            state.animationPreviewDuration = values.animationPreviewDuration;
+            state.animationHostStart = values.animationHostStart;
+            state.animationHostEnd = values.animationHostEnd;
+            g_manualPreviewPosition = Workflow::ClampProjectionPreviewPosition(
+                values.previewProgress);
+            g_previewPlaybackTime = values.previewTemporalContext.normalizedProgress;
+            g_previewTimeSource = PreviewTimeSource::LocalPlayback;
+            g_previewPlaying = false;
+            g_editorDirty = true;
+            g_editingState = state;
+            UpdatePreview(window);
+            return true;
+        }
+        if (context.editorTarget == Workflow::EditorTarget::Function)
+        {
+            state.functionEnabled = 1;
+            state.functionInputMode = FunctionInputMode::Expression;
+            state.functionExpression = values.functionExpression;
+            state.functionXMin = values.functionXMin;
+            state.functionXMax = values.functionXMax;
+            state.functionViewportMode = static_cast<FunctionViewportMode>(
+                values.functionViewportMode);
+            state.functionViewportYMin = values.functionViewportYMin;
+            state.functionViewportYMax = values.functionViewportYMax;
+            state.functionColor = values.functionColor;
+            state.functionWidth = values.functionWidth;
+            state.functionOpacity = values.functionOpacity;
+            state.showAsymptotes = values.functionShowAsymptotes;
+            std::wstring validation;
+            if (!ValidateEditorState(state, validation))
+            {
+                status = validation;
+                return false;
+            }
+            g_editorDirty = true;
+            g_editingState = state;
+            UpdatePreview(window);
+            return true;
+        }
+        if (context.editorTarget == Workflow::EditorTarget::Analysis)
+        {
+            state.meanLineEnabled = values.meanLineEnabled;
+            state.aboveBelowMeanEnabled = values.aboveBelowMeanEnabled;
+            state.meanDifferenceAreaFillEnabled =
+                values.meanDifferenceAreaFillEnabled;
+            state.meanAreaOpacity = values.meanAreaOpacity;
+            state.sdBandEnabled = values.sdBandEnabled;
+            state.sdMultiplier = values.sdMultiplier;
+            state.regressionEnabled = values.regressionEnabled;
+            state.residualLinesEnabled = values.residualLinesEnabled;
+            state.outlierDetectionMode = values.outlierDetectionMode;
+            state.outlierIqrThreshold = values.outlierIqrThreshold;
+            state.outlierZThreshold = values.outlierZThreshold;
+            state.outlierSize = values.outlierSize;
+            g_editorDirty = true;
+            g_editingState = state;
+            UpdatePreview(window);
+            return true;
+        }
+        return false;
+    }
+
+    switch (context.editorTarget)
+    {
+    case Workflow::EditorTarget::Data:
+        if (values.dataValues.empty() || values.dataValues.size() > XData::kCapacity)
+        {
+            status = L"Data requires 1-100 values";
+            return false;
+        }
+        {
+            const auto previous = state.data;
+            state.data.clear();
+            state.data.reserve(values.dataValues.size());
+            for (std::size_t index = 0; index < values.dataValues.size(); ++index)
+            {
+                const std::uint32_t color = index < previous.size()
+                    ? previous[index].color : ColorRules::PaletteColor(0, index);
+                const int opacity = index < previous.size()
+                    ? previous[index].opacity : 100;
+                state.data.push_back({static_cast<float>(values.dataValues[index]),
+                    color, opacity});
+            }
+            if (state.xData.mode == XData::Mode::Explicit &&
+                previous.size() != state.data.size())
+                state.xData = XData::State{};
+            state.xData.mode = values.xMode == 1
+                ? XData::Mode::Explicit : XData::Mode::Ordinal;
+            if (state.xData.mode == XData::Mode::Explicit)
+                for (std::size_t index = 0; index < values.explicitXValues.size(); ++index)
+                    state.xData.values[index] = values.explicitXValues[index];
+            state.valueMode = DataTransform::ValueModeFromHostValue(values.valueMode);
+        }
+        break;
+    case Workflow::EditorTarget::Chart:
+        state.chartType = values.chartType;
+        state.width = values.width;
+        state.height = values.height;
+        state.barBaselineMode = static_cast<BarPresentation::BaselineMode>(
+            values.barBaselineMode);
+        state.customBarBaseline = values.customBarBaseline;
+        state.spacing = values.barSpacing;
+        state.polarStyle = values.polarStyle;
+        state.direction = values.polarDirection;
+        state.startAngle = values.polarStartAngle;
+        state.innerRadius = values.polarInnerRadius;
+        state.boxOrientation = values.boxOrientation;
+        state.boxWhiskerMode = values.boxWhiskerMode;
+        state.boxWidth = values.boxWidth;
+        state.heatmapRows = values.heatmapRows;
+        state.heatmapColumns = values.heatmapColumns;
+        state.heatmapCellSpacing = values.heatmapCellSpacing;
+        state.heatmapDefaultValue = values.heatmapDefaultValue;
+        state.distributionFitMode = values.distributionFitMode;
+        state.kdeBandwidthMode = values.kdeBandwidthMode;
+        state.distributionExtent = values.distributionExtent;
+        state.kdeManualBandwidth = values.kdeManualBandwidth;
+        break;
+    case Workflow::EditorTarget::Style:
+        state.colorRule.unifiedColor = values.primaryColor;
+        state.borderWidth = values.borderWidth;
+        state.opacityRule.unifiedOpacity = static_cast<int>(std::lround(values.opacity));
+        state.lineStyle = values.lineStyle;
+        state.markerShape = values.markerShape;
+        state.markerSize = values.markerSize;
+        state.axisColor = values.axisColor;
+        state.axisWidth = values.axisWidth;
+        state.axisOpacity = values.axisOpacity;
+        state.showXAxis = values.showXAxis;
+        state.showYAxis = values.showYAxis;
+        state.showXAxisTicks = values.showXAxisTicks;
+        state.showYAxisTicks = values.showYAxisTicks;
+        state.showXAxisLabels = values.showXAxisLabels;
+        state.showYAxisLabels = values.showYAxisLabels;
+        state.axisTickLength = values.axisTickLength;
+        state.axisLabelSize = values.axisLabelSize;
+        state.axisLabelColorMode = values.axisLabelColorMode;
+        state.axisLabelColor = values.axisLabelColor;
+        state.xAxisTitleEnabled = values.xAxisTitleEnabled;
+        state.xAxisTitleText = values.xAxisTitleText;
+        state.yAxisTitleEnabled = values.yAxisTitleEnabled;
+        state.yAxisTitleText = values.yAxisTitleText;
+        state.axisTitleSize = values.axisTitleSize;
+        state.axisTitleColorMode = values.axisTitleColorMode;
+        state.axisTitleColor = values.axisTitleColor;
+        state.backgroundImageEnabled = values.backgroundImageEnabled;
+        state.backgroundImagePath = values.backgroundImagePath;
+        state.backgroundImageFitMode = static_cast<BackgroundImageFitMode>(values.backgroundImageFitMode);
+        state.backgroundImageOpacity = values.backgroundImageOpacity;
+        state.backgroundImageScale = values.backgroundImageScale;
+        state.barColorMode = static_cast<BarPresentation::BarColorMode>(values.barColorMode);
+        state.positiveBarColor = values.positiveBarColor;
+        state.negativeBarColor = values.negativeBarColor;
+        state.sliceBorder = values.polarSliceBorderEnabled;
+        state.boxFillColor = values.boxFillColor;
+        state.boxFillOpacity = values.boxFillOpacity;
+        state.boxBorderColor = values.boxBorderColor;
+        state.boxBorderWidth = values.boxBorderWidth;
+        state.boxMedianColor = values.boxMedianColor;
+        state.boxMedianWidth = values.boxMedianWidth;
+        state.boxWhiskerColor = values.boxWhiskerColor;
+        state.boxWhiskerWidth = values.boxWhiskerWidth;
+        state.boxWhiskerCapSize = values.boxWhiskerCapSize;
+        state.heatmapLowColor = values.heatmapLowColor;
+        state.heatmapHighColor = values.heatmapHighColor;
+        state.heatmapValueLabelsEnabled = values.heatmapValueLabelsEnabled;
+        state.heatmapValueLabelColor = values.heatmapValueLabelColor;
+        state.heatmapValueLabelSize = values.heatmapValueLabelSize;
+        state.heatmapCategoryLabelsEnabled = values.heatmapCategoryLabelsEnabled;
+        state.heatmapLegendEnabled = values.heatmapLegendEnabled;
+        state.distributionCurveColor = values.distributionCurveColor;
+        state.distributionCurveWidth = values.distributionCurveWidth;
+        state.kdeCurveColor = values.kdeCurveColor;
+        state.kdeCurveWidth = values.kdeCurveWidth;
+        state.kdeRegionOpacity = values.kdeRegionOpacity;
+        break;
+    case Workflow::EditorTarget::Animation:
+        state.animationEnabled = values.animationEnabled;
+        state.animationMode = values.animationMode;
+        state.animationEasing = values.animationEasing;
+        state.animationRevealMode = values.animationRevealMode;
+        state.animationGrowMode = values.animationGrowMode;
+        state.animationStartValue = static_cast<float>(values.animationStartValue);
+        state.animationEndValue = static_cast<float>(values.animationEndValue);
+        state.animationTemporalSource = values.animationTemporalSource;
+        state.animationPreviewDuration = values.animationPreviewDuration;
+        state.animationHostStart = values.animationHostStart;
+        state.animationHostEnd = values.animationHostEnd;
+        // The shared CurveEditor surface edits the existing editor Draft.
+        // Carry that authoritative draft curve into the explicit Apply only.
+        state.animationCurve = g_editingState.animationCurve;
+        // This is the established editor-local preview clock. It is deliberately
+        // not captured by VisualNodeState and never writes Host Progress.
+        g_manualPreviewPosition = values.previewProgress;
+        g_previewPlaybackTime = values.previewTemporalContext.normalizedProgress;
+        g_previewTimeSource = PreviewTimeSource::LocalPlayback;
+        g_previewPlaying = false;
+        break;
+    case Workflow::EditorTarget::Function:
+        state.functionEnabled = 1;
+        state.functionInputMode = FunctionInputMode::Expression;
+        state.functionExpression = values.functionExpression;
+        state.functionXMin = values.functionXMin;
+        state.functionXMax = values.functionXMax;
+        state.functionViewportMode = static_cast<FunctionViewportMode>(
+            values.functionViewportMode);
+        state.functionViewportYMin = values.functionViewportYMin;
+        state.functionViewportYMax = values.functionViewportYMax;
+        state.functionColor = values.functionColor;
+        state.functionWidth = values.functionWidth;
+        state.functionOpacity = values.functionOpacity;
+        state.showAsymptotes = values.functionShowAsymptotes;
+        break;
+    case Workflow::EditorTarget::Analysis:
+        state.meanLineEnabled = values.meanLineEnabled;
+        state.aboveBelowMeanEnabled = values.aboveBelowMeanEnabled;
+        state.meanDifferenceAreaFillEnabled =
+            values.meanDifferenceAreaFillEnabled;
+        state.meanAreaOpacity = values.meanAreaOpacity;
+        state.sdBandEnabled = values.sdBandEnabled;
+        state.sdMultiplier = values.sdMultiplier;
+        state.regressionEnabled = values.regressionEnabled;
+        state.residualLinesEnabled = values.residualLinesEnabled;
+        state.outlierDetectionMode = values.outlierDetectionMode;
+        state.outlierIqrThreshold = values.outlierIqrThreshold;
+        state.outlierZThreshold = values.outlierZThreshold;
+        state.outlierSize = values.outlierSize;
+        break;
+    default:
+        status = L"Unsupported Workflow projection page";
+        return false;
+    }
+    if (!ValidateEditorState(state, status) || !CommitWorkflowEditorState(state))
+    {
+        if (status.empty()) status = L"Failed to update Workflow instance";
+        return false;
+    }
+    if (context.editorTarget == Workflow::EditorTarget::Style)
+    {
+        const Workflow::VisualNodeState* visual = g_workflowBinding.ActiveVisual();
+        if (!visual)
+        {
+            status = L"Resolved visual owner disappeared";
+            return false;
+        }
+        Workflow::StyleInstanceState canonicalStyle = visual->style;
+        canonicalStyle.borderColor = values.borderColor;
+        if (g_workflowBinding.Store()->SetStyleState(
+            visual->nodeId, canonicalStyle) != Workflow::InstanceStateError::None)
+        {
+            status = L"Failed to update Workflow style";
+            return false;
+        }
+    }
+    g_editingState = state;
+    g_committedState = state;
+    g_hasCommittedObjectState = true;
+    g_editorDirty = false;
+    UpdateControlsFromState(window, state, false);
+    UpdatePreview(window);
+    status = L"Applied to Workflow Draft";
+    return true;
+}
+
+void NavigateFromWorkflow(WorkflowWindowEvent event,
+    const Workflow::WorkflowEditorContext& workflowContext,
+    Workflow::WorkflowInstanceStore& store, Workflow::WorkflowRuntime& runtime,
+    const Workflow::NodeId* affectedNode,
+    const char* nodeName, void* context)
+{
+    const HWND window = reinterpret_cast<HWND>(context);
+    if (!window || !IsWindow(window)) return;
+    g_workflowRuntime = &runtime;
+    if (event != WorkflowWindowEvent::Navigate)
+    {
+        if (g_workflowBinding.Store() != &store)
+            g_workflowBinding.Activate(g_workflowBinding.Context(), store, &runtime);
+        if (event == WorkflowWindowEvent::ApplyFormalOutput)
+        {
+            std::wstring status;
+            Workflow::FormalApplyFailureReason failureReason =
+                Workflow::FormalApplyFailureReason::None;
+            if (ProjectWorkflowFormalState(status, failureReason))
+            {
+                runtime.FormalApplication().MarkApplied();
+                SetStatusMinimal(window,
+                    std::wstring(GetString(UIStringKey::FormalApplied)));
+            }
+            else
+            {
+                runtime.FormalApplication().MarkApplyFailed(
+                    failureReason, status);
+                std::wstring message(GetString(UIStringKey::FormalApplyFailed));
+                if (!status.empty()) message += L" " + status;
+                SetStatusMinimal(window, message);
+            }
+            UpdatePreview(window);
+            UpdateInspector(window);
+            return;
+        }
+        if (event == WorkflowWindowEvent::ClearFormalOutput ||
+            event == WorkflowWindowEvent::OutputDeleted)
+        {
+            std::wstring status;
+            if (ClearWorkflowFormalOutput(status))
+            {
+                runtime.FormalApplication().MarkCleared();
+                SetStatusMinimal(window,
+                    std::wstring(GetString(UIStringKey::FormalOutputCleared)));
+            }
+            else
+            {
+                runtime.FormalApplication().MarkApplyFailed();
+                std::wstring message(GetString(UIStringKey::FormalApplyFailed));
+                if (!status.empty()) message += L" " + status;
+                SetStatusMinimal(window, message);
+            }
+            if (event == WorkflowWindowEvent::OutputDeleted)
+                g_workflowFormalName.clear();
+            UpdatePreview(window);
+            UpdateInspector(window);
+            return;
+        }
+        if (event == WorkflowWindowEvent::NodeRenamed && affectedNode)
+        {
+            if (g_workflowBinding.Context().activeNodeId ==
+                std::optional<Workflow::NodeId>{*affectedNode})
+                g_workflowActiveName = Utf8ToWide(nodeName);
+            if (g_workflowBinding.Context().activeNodeId ==
+                    std::optional<Workflow::NodeId>{*affectedNode} &&
+                g_workflowBinding.Context().activeNodeKind == Workflow::NodeKind::Matrix)
+            {
+                HWND host = nullptr;
+                RECT bounds{};
+                if (TryGetWorkflowHostedEditorBounds(*affectedNode,
+                    Workflow::EditorTarget::Matrix, host, bounds))
+                    ShowMatrixEditorHosted(host, bounds,
+                        g_workflowBinding.Context(), store, runtime,
+                        g_workflowActiveName);
+                else ShowMatrixEditor(window, g_workflowBinding.Context(), store,
+                    runtime, g_workflowActiveName);
+            }
+            if (g_workflowBinding.FormalVisualId() ==
+                std::optional<Workflow::NodeId>{*affectedNode})
+                g_workflowFormalName = Utf8ToWide(nodeName);
+            if (g_workflowBinding.Context().activeNodeId ==
+                    std::optional<Workflow::NodeId>{*affectedNode} &&
+                Workflow::IsWorkflowProjectionEditorTarget(
+                    g_workflowBinding.Context().editorTarget))
+            {
+                HWND host = nullptr;
+                RECT bounds{};
+                if (TryGetWorkflowHostedEditorBounds(*affectedNode,
+                    g_workflowBinding.Context().editorTarget, host, bounds))
+                    ShowWorkflowProjectionPageHosted(host, bounds,
+                        g_workflowBinding.Context(), store, runtime,
+                        g_workflowActiveName, HandleWorkflowProjectionPage, window);
+            }
+            UpdateInspector(window);
+            return;
+        }
+        if (event == WorkflowWindowEvent::NodeDeleted && affectedNode)
+        {
+            const bool deletedEditor = g_workflowBinding.Context().activeNodeId ==
+                std::optional<Workflow::NodeId>{*affectedNode};
+            if (deletedEditor)
+            {
+                g_workflowBinding.Activate(workflowContext, store, &runtime);
+                g_workflowActiveName.clear();
+                CloseMatrixEditor();
+                CloseCompositeEditor();
+                CloseWorkflowProjectionPage();
+            }
+            (void)g_workflowBinding.ReconcileFormalVisual();
+            if (const auto formalId = g_workflowBinding.FormalVisualId())
+            {
+                const auto* formalNode = runtime.Graph().FindNode(*formalId);
+                g_workflowFormalName = formalNode
+                    ? Utf8ToWide(formalNode->Name().c_str()) : L"";
+            }
+            else g_workflowFormalName.clear();
+            UpdatePreview(window);
+            UpdateInspector(window);
+            SetStatusMinimal(window, deletedEditor
+                ? L"Workflow instance was deleted" : L"Ready");
+            return;
+        }
+        if (event == WorkflowWindowEvent::GraphBindingChanged)
+        {
+            if (const auto formalId = g_workflowBinding.FormalVisualId())
+            {
+                const auto* formalNode = runtime.Graph().FindNode(*formalId);
+                g_workflowFormalName = formalNode
+                    ? Utf8ToWide(formalNode->Name().c_str()) : L"";
+            }
+            else g_workflowFormalName.clear();
+            UpdatePreview(window);
+            SynchronizeMatrixEditor();
+            SynchronizeCompositeEditor();
+            SynchronizeWorkflowProjectionPage();
+            return;
+        }
+        return;
+    }
+    g_workflowBinding.Activate(workflowContext, store, &runtime);
+    g_workflowActiveName = Utf8ToWide(nodeName);
+    if (workflowContext.editorTarget == Workflow::EditorTarget::Matrix)
+    {
+        HWND host = nullptr;
+        RECT bounds{};
+        if (TryGetWorkflowHostedEditorBounds(*workflowContext.activeNodeId,
+            Workflow::EditorTarget::Matrix, host, bounds))
+            ShowMatrixEditorHosted(host, bounds, workflowContext, store, runtime,
+                g_workflowActiveName);
+        else ShowMatrixEditor(window, workflowContext, store, runtime,
+            g_workflowActiveName);
+        return;
+    }
+    if (workflowContext.editorTarget == Workflow::EditorTarget::Composite)
+    {
+        const EditorState& outputGeometry = g_lastWorkflowFormalProjection
+            ? *g_lastWorkflowFormalProjection : g_editingState;
+        (void)store.SetCompositeCanvasSize(*workflowContext.activeNodeId,
+            outputGeometry.width, outputGeometry.height);
+        HWND host = nullptr;
+        RECT bounds{};
+        const bool hosted = TryGetWorkflowHostedEditorBounds(
+            *workflowContext.activeNodeId, Workflow::EditorTarget::Composite,
+            host, bounds);
+        const auto showComposite = [&](CompositeEditorCallback callback,
+            CompositePreviewCallback preview)
+        {
+            if (hosted)
+                ShowCompositeEditorHosted(host, bounds, workflowContext,
+                    store, runtime, callback, preview, window);
+            else ShowCompositeEditor(window, workflowContext, store, runtime,
+                callback, preview, window);
+        };
+        showComposite(
+            [](CompositeEditorEvent compositeEvent,
+                const Workflow::NodeId& nodeId, void* callbackContext)
+            {
+                const HWND editor = reinterpret_cast<HWND>(callbackContext);
+                if (!editor || !IsWindow(editor)) return;
+                if (compositeEvent == CompositeEditorEvent::Changed)
+                {
+                    if (g_workflowRuntime)
+                        (void)g_workflowRuntime->MarkNodeDirty(nodeId);
+                    UpdatePreview(editor);
+                    SynchronizeCompositeEditor();
+                    return;
+                }
+                auto* activeStore = g_workflowBinding.Store();
+                if (!activeStore || !g_workflowRuntime) return;
+                const auto* node = g_workflowRuntime->Graph().FindNode(nodeId);
+                const auto* visual = activeStore->FindVisual(nodeId);
+                if (!node || !visual) return;
+                Workflow::WorkflowEditorContext child;
+                child.workflowId = g_workflowBinding.Context().workflowId;
+                child.activeNodeId = nodeId;
+                child.activeNodeKind = Workflow::NodeKind::Visual;
+                child.activeResourceId.reset();
+                child.editorTarget = Workflow::EditorTarget::Chart;
+                child.status = Workflow::EditorContextStatus::Active;
+                NavigateFromWorkflow(WorkflowWindowEvent::Navigate, child,
+                    *activeStore, *g_workflowRuntime, &nodeId,
+                    node->Name().c_str(), callbackContext);
+            },
+            [](HDC hdc, const RECT& rectangle,
+                const Workflow::NodeId& nodeId,
+                Workflow::WorkflowInstanceStore&,
+                Workflow::WorkflowRuntime&, int logicalWidth, int logicalHeight,
+                double backgroundOpacity,
+                void*) -> bool
+            {
+                auto visual = BuildWorkflowResolvedVisualProjection(nodeId);
+                if (!visual) return false;
+                // EditorState has no source background-fill opacity field;
+                // BuildWorkflowVisualProjection initializes the effective
+                // Composite fill to 100. RenderPreview consumes the override
+                // through its dedicated argument below.
+                visual->state.width = (std::max)(logicalWidth, 1);
+                visual->state.height = (std::max)(logicalHeight, 1);
+                RenderPreview(hdc, rectangle, visual->state,
+                    backgroundOpacity, false,
+                    visual->analysis ? &*visual->analysis : nullptr, nullptr,
+                    L"Composite",
+                    visual->transitionFrame ? &*visual->transitionFrame : nullptr);
+                return true;
+            });
+        return;
+    }
+    if (Workflow::IsWorkflowProjectionEditorTarget(
+        workflowContext.editorTarget))
+    {
+        HWND host = nullptr;
+        RECT bounds{};
+        if (!TryGetWorkflowHostedEditorBounds(*workflowContext.activeNodeId,
+            workflowContext.editorTarget, host, bounds))
+        {
+            SetStatusMinimal(window, L"Workflow workspace page is unavailable");
+            return;
+        }
+        ShowWorkflowProjectionPageHosted(host, bounds, workflowContext, store,
+            runtime, g_workflowActiveName, HandleWorkflowProjectionPage, window);
+        return;
+    }
+    EditorState instanceState;
+    if (!LoadWorkflowEditorState(instanceState))
+    {
+        SetStatusMinimal(window, L"Workflow instance is unavailable");
+        return;
+    }
+    g_editingState = instanceState;
+    g_committedState = instanceState;
+    g_hasCommittedObjectState = true;
+    g_editorDirty = false;
+    if (const auto formalId = g_workflowBinding.FormalVisualId())
+    {
+        const auto* formalNode = runtime.Graph().FindNode(*formalId);
+        g_workflowFormalName = formalNode
+            ? Utf8ToWide(formalNode->Name().c_str()) : L"";
+    }
+    else g_workflowFormalName.clear();
+    switch (workflowContext.editorTarget)
+    {
+    case Workflow::EditorTarget::Data: SetCurrentPage(window, EditorPage::Data); break;
+    case Workflow::EditorTarget::Chart: SetCurrentPage(window, EditorPage::Chart); break;
+    case Workflow::EditorTarget::Style: SetCurrentPage(window, EditorPage::Style); break;
+    case Workflow::EditorTarget::Animation: SetCurrentPage(window, EditorPage::Animation); break;
+    default: return;
+    }
+    UpdateControlsFromState(window, g_editingState, false);
+    RefreshInspectorLayout(window);
+    UpdatePreview(window);
+    SetStatusMinimal(window, L"Ready");
+    ShowWindow(window, SW_SHOW);
+    SetForegroundWindow(window);
+}
 void LayoutPanels(HWND window, int width, int height)
 {
     if (g_batchInspectorLayout)
@@ -6386,6 +9568,7 @@ void LayoutPanels(HWND window, int width, int height)
     MoveWindow(GetDlgItem(window, kStyleButtonId), layout.navigation.left + 10, 114, navigationInnerWidth, 28, TRUE);
     MoveWindow(GetDlgItem(window, kAnimationButtonId), layout.navigation.left + 10, 148, navigationInnerWidth, 28, TRUE);
     MoveWindow(GetDlgItem(window, kSettingsButtonId), layout.navigation.left + 10, 182, navigationInnerWidth, 28, TRUE);
+    MoveWindow(GetDlgItem(window, kWorkflowButtonId), layout.navigation.left + 10, 216, navigationInnerWidth, 28, TRUE);
 
     MoveWindow(GetDlgItem(window, kPreviewLabelId), layout.preview.left, layout.preview.top,
         (std::max)(static_cast<int>(layout.preview.right - layout.preview.left), 0), (std::max)(static_cast<int>(layout.preview.bottom - layout.preview.top), 0), TRUE);
@@ -7288,6 +10471,62 @@ COLORREF PreviewStateColor(uint32_t color, double opacity)
         RGB(255, 255, 255), opacity);
 }
 
+void DrawCrossVisualTransitionFrame(HDC hdc, const RECT& plot,
+    const Workflow::CrossVisualTransitionFrame& frame, double renderAlpha)
+{
+    if (!frame.valid) return;
+    const int savedDc = SaveDC(hdc);
+    if (savedDc != 0)
+        IntersectClipRect(hdc, plot.left, plot.top, plot.right, plot.bottom);
+    const double width = static_cast<double>(plot.right - plot.left);
+    const double height = static_cast<double>(plot.bottom - plot.top);
+    for (const auto& element : frame.elements)
+    {
+        if (element.points.empty()) continue;
+        std::vector<POINT> points;
+        points.reserve(element.points.size());
+        for (const auto point : element.points)
+            points.push_back({
+                static_cast<LONG>(std::lround(plot.left + point.x * width)),
+                static_cast<LONG>(std::lround(plot.top + point.y * height))});
+        const double opacity = (std::clamp)(element.opacity * renderAlpha,
+            0.0, 1.0) * 100.0;
+        const COLORREF color = PreviewStateColor(element.color, opacity);
+        if (element.closed && points.size() >= 3)
+        {
+            const HBRUSH brush = CreateSolidBrush(color);
+            const HPEN pen = CreatePen(PS_SOLID, 1, color);
+            const HGDIOBJ oldBrush = SelectObject(hdc, brush);
+            const HGDIOBJ oldPen = SelectObject(hdc, pen);
+            Polygon(hdc, points.data(), static_cast<int>(points.size()));
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldBrush);
+            DeleteObject(pen);
+            DeleteObject(brush);
+        }
+        else if (points.size() >= 2)
+        {
+            const HPEN pen = CreatePen(PS_SOLID, 2, color);
+            const HGDIOBJ oldPen = SelectObject(hdc, pen);
+            Polyline(hdc, points.data(), static_cast<int>(points.size()));
+            SelectObject(hdc, oldPen);
+            DeleteObject(pen);
+        }
+        else
+        {
+            const HBRUSH brush = CreateSolidBrush(color);
+            const HGDIOBJ oldBrush = SelectObject(hdc, brush);
+            const HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+            const POINT point = points.front();
+            Ellipse(hdc, point.x - 4, point.y - 4, point.x + 5, point.y + 5);
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldBrush);
+            DeleteObject(brush);
+        }
+    }
+    if (savedDc != 0) RestoreDC(hdc, savedDc);
+}
+
 void DrawPreviewMeanDifferenceArea(HDC hdc, const RECT& plot,
     const std::vector<Animation::AnimatedLinePoint>& animatedPoints,
     const EditorState& state, float mean, int meanY, double overlayAlpha)
@@ -7697,6 +10936,112 @@ void DrawPreviewFunction(HDC hdc, const RECT& plot, const EditorState& state,
             drawClipped(segment.points[index - 1].x, segment.points[index - 1].y,
                 segment.points[index].x, segment.points[index].y,
                 functionWidth, functionColor);
+}
+
+void DrawPreviewFunctionIntegral(HDC hdc, const RECT& plot,
+    const EditorState& state, const CartesianNumericMapper& mapper,
+    const MathematicalAnalysisState& analysis,
+    const MathematicalAnalysisResult& result, double overlayAlpha)
+{
+    if (!analysis.integralEnabled || !result.integralValid ||
+        result.integralSamples.size() < 2 || !mapper.IsValid()) return;
+    std::vector<POINT> polygon;
+    polygon.reserve(result.integralSamples.size() + 2);
+    const auto baseline = mapper.MapY(0.0);
+    const auto firstX = mapper.MapX(result.integralSamples.front().x);
+    const auto lastX = mapper.MapX(result.integralSamples.back().x);
+    if (!baseline || !firstX || !lastX) return;
+    polygon.push_back({static_cast<LONG>(std::lround(*firstX)),
+        static_cast<LONG>(std::lround(*baseline))});
+    for (const auto& sample : result.integralSamples)
+    {
+        const auto x = mapper.MapX(sample.x);
+        const auto y = mapper.MapY(sample.y);
+        if (!x || !y) return;
+        polygon.push_back({static_cast<LONG>(std::lround(*x)),
+            static_cast<LONG>(std::lround(*y))});
+    }
+    polygon.push_back({static_cast<LONG>(std::lround(*lastX)),
+        static_cast<LONG>(std::lround(*baseline))});
+    const int saved = SaveDC(hdc);
+    IntersectClipRect(hdc, plot.left, plot.top, plot.right, plot.bottom);
+    const HBRUSH brush = CreateSolidBrush(PreviewStateColor(
+        state.functionColor, 24.0 * overlayAlpha));
+    const HGDIOBJ oldBrush = SelectObject(hdc, brush);
+    const HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+    Polygon(hdc, polygon.data(), static_cast<int>(polygon.size()));
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBrush);
+    DeleteObject(brush);
+    RestoreDC(hdc, saved);
+}
+
+void DrawPreviewFunctionAnalysisAnnotations(HDC hdc, const RECT& plot,
+    const CartesianNumericMapper& mapper,
+    const MathematicalAnalysisState& analysis,
+    const MathematicalAnalysisResult& result, double scale,
+    double overlayAlpha)
+{
+    if (!mapper.IsValid() || !result.pointValid) return;
+    const int saved = SaveDC(hdc);
+    IntersectClipRect(hdc, plot.left, plot.top, plot.right, plot.bottom);
+    if (analysis.tangentEnabled && result.tangent.valid)
+    {
+        const double x0Value = mapper.x.minimum;
+        const double x1Value = mapper.x.maximum;
+        const auto y0Value = result.tangent.Evaluate(x0Value);
+        const auto y1Value = result.tangent.Evaluate(x1Value);
+        const auto x0 = mapper.MapX(x0Value);
+        const auto x1 = mapper.MapX(x1Value);
+        const auto y0 = y0Value ? mapper.MapY(*y0Value) : std::nullopt;
+        const auto y1 = y1Value ? mapper.MapY(*y1Value) : std::nullopt;
+        if (x0 && x1 && y0 && y1)
+        {
+            float left = static_cast<float>(*x0);
+            float top = static_cast<float>(*y0);
+            float right = static_cast<float>(*x1);
+            float bottom = static_cast<float>(*y1);
+            const PlotArea previewPlot{static_cast<float>(plot.left),
+                static_cast<float>(plot.top),
+                static_cast<float>(plot.right - plot.left),
+                static_cast<float>(plot.bottom - plot.top)};
+            if (ClipLineSegmentToPlotArea(previewPlot, left, top, right, bottom))
+            {
+                const HPEN pen = CreatePen(PS_DASH,
+                    (std::max)(static_cast<int>(std::lround(scale)), 1),
+                    PreviewStateColor(0x00E67E22, 100.0 * overlayAlpha));
+                const HGDIOBJ old = SelectObject(hdc, pen);
+                MoveToEx(hdc, static_cast<int>(std::lround(left)),
+                    static_cast<int>(std::lround(top)), nullptr);
+                LineTo(hdc, static_cast<int>(std::lround(right)),
+                    static_cast<int>(std::lround(bottom)));
+                SelectObject(hdc, old);
+                DeleteObject(pen);
+            }
+        }
+    }
+    if (analysis.pointEnabled)
+    {
+        const auto x = mapper.MapX(result.pointX);
+        const auto y = mapper.MapY(result.value);
+        if (x && y)
+        {
+            const int radius = (std::max)(static_cast<int>(
+                std::lround(5.0 * scale)), 3);
+            const HBRUSH brush = CreateSolidBrush(PreviewStateColor(
+                0x00F39C12, 100.0 * overlayAlpha));
+            const HGDIOBJ oldBrush = SelectObject(hdc, brush);
+            const HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+            Ellipse(hdc, static_cast<int>(std::lround(*x)) - radius,
+                static_cast<int>(std::lround(*y)) - radius,
+                static_cast<int>(std::lround(*x)) + radius + 1,
+                static_cast<int>(std::lround(*y)) + radius + 1);
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldBrush);
+            DeleteObject(brush);
+        }
+    }
+    RestoreDC(hdc, saved);
 }
 
 void DrawPreviewBackgroundImage(HDC hdc, const RECT& target,
@@ -8119,7 +11464,12 @@ void DrawPreviewFittedDistribution(HDC hdc, const RECT& plot,
     }
 }
 
-void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state)
+void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
+    double backgroundFillOpacity, bool useOuterPreviewMargin,
+    const MathematicalAnalysisState* functionAnalysis,
+    WorkflowProjectionPageValues* projectionValues,
+    std::wstring_view diagnosticPath,
+    const Workflow::CrossVisualTransitionFrame* transitionFrame)
 {
     constexpr COLORREF primary = RGB(55, 105, 185);
     Animation::RuntimeSettings animationSettings;
@@ -8134,15 +11484,42 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state)
     animationSettings.polarChart = state.chartType == 3;
     animationSettings.lineChart = state.chartType == 1 || state.chartType == 6;
     const Animation::RenderState renderState = Animation::BuildRenderState(animationSettings);
-    const int availableWidth = (std::max)(static_cast<int>(previewRect.right - previewRect.left) - 32, 1);
-    const int availableHeight = (std::max)(static_cast<int>(previewRect.bottom - previewRect.top) - 32, 1);
+    // Composite supplies an already-fitted element viewport. Applying the
+    // root Preview's editor-only 16px margin again shrinks every child and
+    // breaks the shared Composite canvas transform used by Formal output.
+    const int outerInset = useOuterPreviewMargin ? 32 : 0;
+    const int availableWidth = (std::max)(static_cast<int>(
+        previewRect.right - previewRect.left) - outerInset, 1);
+    const int availableHeight = (std::max)(static_cast<int>(
+        previewRect.bottom - previewRect.top) - outerInset, 1);
     const double scale = (std::min)(static_cast<double>(availableWidth) / (std::max)(state.width, 1), static_cast<double>(availableHeight) / (std::max)(state.height, 1));
     const int canvasWidth = (std::max)(static_cast<int>(std::lround(state.width * scale)), 1);
     const int canvasHeight = (std::max)(static_cast<int>(std::lround(state.height * scale)), 1);
     RECT canvas{ previewRect.left + (previewRect.right - previewRect.left - canvasWidth) / 2, previewRect.top + (previewRect.bottom - previewRect.top - canvasHeight) / 2, 0, 0 };
     canvas.right = canvas.left + canvasWidth;
     canvas.bottom = canvas.top + canvasHeight;
-    FillRect(hdc, &canvas, reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    const BYTE fillAlpha = static_cast<BYTE>(std::lround((std::clamp)(
+        backgroundFillOpacity, 0.0, 100.0) * 2.55));
+    if (fillAlpha == 255)
+        FillRect(hdc, &canvas,
+            reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    else if (fillAlpha != 0)
+    {
+        const int width = canvas.right - canvas.left;
+        const int height = canvas.bottom - canvas.top;
+        const HDC fillDc = CreateCompatibleDC(hdc);
+        const HBITMAP fillBitmap = CreateCompatibleBitmap(hdc, width, height);
+        const HGDIOBJ oldBitmap = SelectObject(fillDc, fillBitmap);
+        RECT fillRect{0, 0, width, height};
+        FillRect(fillDc, &fillRect,
+            reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, fillAlpha, 0};
+        AlphaBlend(hdc, canvas.left, canvas.top, width, height,
+            fillDc, 0, 0, width, height, blend);
+        SelectObject(fillDc, oldBitmap);
+        DeleteObject(fillBitmap);
+        DeleteDC(fillDc);
+    }
     DrawPreviewBackgroundImage(hdc, canvas, state, renderState.alpha);
     const int frameWidth = (std::max)(static_cast<int>(std::lround(state.borderThickness * scale)), 1);
     const HPEN framePen = CreatePen(PS_SOLID, frameWidth, BlendWithWhite(RGB(110, 110, 110), state.borderOpacity));
@@ -8175,6 +11552,12 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state)
     RECT plot{ canvas.left + leftInset, canvas.top + inset,
         canvas.right - inset, canvas.bottom - bottomInset };
     if (plot.right <= plot.left || plot.bottom <= plot.top) return;
+    if (transitionFrame && transitionFrame->valid)
+    {
+        DrawCrossVisualTransitionFrame(hdc, plot, *transitionFrame,
+            renderState.alpha);
+        return;
+    }
     if (state.chartType == 5)
     {
         DrawPreviewHeatmap(hdc, plot, state, renderState, scale);
@@ -8244,6 +11627,21 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state)
     const BarPresentation::BaselineResult barBaselines = state.chartType == 0 && previewDataSeries
         ? BarPresentation::BuildBarBaseline(*previewDataSeries, state.barBaselineMode, state.customBarBaseline)
         : BarPresentation::BaselineResult{};
+#if defined(_DEBUG)
+    if (state.chartType == static_cast<int>(ChartType::Bar))
+    {
+        std::wostringstream fields;
+        fields << L"path=" << diagnosticPath
+            << L" mode=" << static_cast<int>(state.barBaselineMode)
+            << L" value=" << state.customBarBaseline
+            << L" dataCount=" << values.size()
+            << L" baselineCount=" << barBaselines.baselineValues.size()
+            << L" valid=" << (barBaselines.valid ? 1 : 0);
+        if (!barBaselines.baselineValues.empty())
+            fields << L" first=" << barBaselines.baselineValues.front();
+        LogPR61HotfixDiagnostic(L"BASELINE_RENDER_VALUE", fields.str());
+    }
+#endif
     const BarPresentation::ScaleDomain barDomain = state.chartType == 0 && barBaselines.valid
         ? BarPresentation::BuildBarScaleDomain(values, barBaselines.baselineValues)
         : BarPresentation::ScaleDomain{};
@@ -8416,6 +11814,62 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state)
                 minimumValue, maximumValue,
                 {static_cast<double>(plot.left), static_cast<double>(plot.top),
                     static_cast<double>(plot.right), static_cast<double>(plot.bottom)});
+#if defined(_DEBUG)
+        if (functionAnalysis && state.functionEnabled)
+        {
+            const auto mappedX = previewFunctionMapper.MapX(
+                functionAnalysis->pointX);
+            const auto evaluated = EvaluableFunction::Create(
+                state.functionExpression, state.functionXMin,
+                state.functionXMax);
+            const auto evaluation = evaluated
+                ? evaluated->Evaluate(functionAnalysis->pointX)
+                : FunctionExpression::EvaluationResult{};
+            const std::optional<double> pointY = evaluation.valid
+                ? std::optional<double>{evaluation.value} : std::nullopt;
+            const auto mappedY = pointY
+                ? previewFunctionMapper.MapY(*pointY) : std::nullopt;
+            std::wostringstream fields;
+            fields << L"path=" << diagnosticPath
+                << L" domain=[" << state.functionXMin << L","
+                << state.functionXMax << L"] display=["
+                << previewFunctionMapper.y.minimum << L","
+                << previewFunctionMapper.y.maximum << L"] plot=["
+                << plot.left << L"," << plot.top << L","
+                << plot.right << L"," << plot.bottom << L"] client=["
+                << previewRect.left << L"," << previewRect.top << L","
+                << previewRect.right << L"," << previewRect.bottom << L"]"
+                << L" pointMath=(" << functionAnalysis->pointX << L","
+                << pointY.value_or(NAN) << L") pointPixel=("
+                << mappedX.value_or(NAN) << L"," << mappedY.value_or(NAN)
+                << L") mapperValid=" << (previewFunctionMapper.IsValid() ? 1 : 0);
+            LogPR61HotfixDiagnostic(diagnosticPath == L"Transition"
+                ? L"TRANSITION_FUNCTION_GEOMETRY"
+                : L"FUNCTION_SOURCE_GEOMETRY", fields.str());
+        }
+#endif
+        std::optional<MathematicalAnalysisResult> functionAnalysisResult;
+        if (projectionValues)
+        {
+            projectionValues->functionPreviewPlot = {plot.left, plot.top,
+                plot.right - plot.left, plot.bottom - plot.top};
+            projectionValues->functionPreviewXMinimum =
+                previewFunctionMapper.x.minimum;
+            projectionValues->functionPreviewXMaximum =
+                previewFunctionMapper.x.maximum;
+            projectionValues->functionPreviewInteractionValid =
+                previewFunctionMapper.IsValid() && functionAnalysis != nullptr;
+        }
+        if (functionAnalysis && previewFunction.status ==
+            FunctionRuntimeStatus::Ready)
+        {
+            const auto evaluable = EvaluableFunction::Create(
+                state.functionExpression, state.functionXMin,
+                state.functionXMax);
+            if (evaluable)
+                functionAnalysisResult = EvaluateAnalysis(*evaluable,
+                    *functionAnalysis);
+        }
         if (previewFunction.status == FunctionRuntimeStatus::Ready &&
             !previewFunction.sample.geometry.segments.empty() &&
             !previewFunction.sample.geometry.segments.front().points.empty())
@@ -8725,8 +12179,16 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state)
             DrawPreviewCurveInfo(hdc, plot, state, previewCurve, scale,
                 overlayAlpha);
         }
+        if (functionAnalysis && functionAnalysisResult)
+            DrawPreviewFunctionIntegral(hdc, plot, state,
+                previewFunctionMapper, *functionAnalysis,
+                *functionAnalysisResult, overlayAlpha);
         DrawPreviewFunction(hdc, plot, state, previewFunctionMapper,
             previewFunction, scale, overlayAlpha);
+        if (functionAnalysis && functionAnalysisResult)
+            DrawPreviewFunctionAnalysisAnnotations(hdc, plot,
+                previewFunctionMapper, *functionAnalysis,
+                *functionAnalysisResult, scale, overlayAlpha);
         if (state.chartType == 1)
         {
             DrawPreviewStandardDeviationBoundaries(hdc, state,
@@ -8826,7 +12288,8 @@ void PaintPanels(HWND window)
     FillRect(memoryDC, &layout.preview, previewBrush);
     FillRect(memoryDC, &layout.inspector, inspectorBrush);
 
-    RenderPreview(memoryDC, layout.preview, g_editingState);
+    const EditorState previewState = BuildWorkflowPreviewState();
+    RenderPreview(memoryDC, layout.preview, previewState);
 
     FillRect(memoryDC, &layout.navigationSplitter, separatorBrush);
     FillRect(memoryDC, &layout.inspectorSplitter, separatorBrush);
@@ -8912,7 +12375,15 @@ float ClampIntermediateNodeTime(const SerializedAnimationCurve& curve, uint32_t 
 
 LRESULT CALLBACK CurveEditorProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
-    const auto updateCurve = [window](int x, int y)
+    const auto isWorkflowHosted = [window]()
+    {
+        wchar_t className[64]{};
+        const HWND parent = GetParent(window);
+        return parent && GetClassNameW(parent, className,
+            static_cast<int>(std::size(className))) > 0 &&
+            wcscmp(className, L"BasicS.WorkflowProjectionPage") == 0;
+    };
+    const auto updateCurve = [window, &isWorkflowHosted](int x, int y)
     {
         RECT rect{}; GetClientRect(window, &rect);
         const float inset = static_cast<float>(ScaleByDpi(window, 12));
@@ -8952,7 +12423,10 @@ LRESULT CALLBACK CurveEditorProc(HWND window, UINT message, WPARAM wParam, LPARA
         const float values[] = { selectedNode.x, selectedNode.y, incoming.angle, incoming.length, outgoing.angle, outgoing.length };
         g_updatingControls = true; for (int index = 0; index < 6; ++index) if (IsWindow(GetUIControl(controls[index]))) SetWindowTextW(GetUIControl(controls[index]), std::to_wstring(values[index]).c_str()); g_updatingControls = false;
         InvalidateRect(window, nullptr, FALSE);
-        RECT rootClient{}; GetClientRect(root, &rootClient); const int previewLeft = g_panelLayout.navigationWidth + kSplitterVisualWidth; const int previewRight = (std::max)(previewLeft, static_cast<int>(rootClient.right) - g_panelLayout.inspectorWidth); const RECT previewRect{ previewLeft, 0, previewRight, rootClient.bottom }; InvalidateRect(root, &previewRect, FALSE);
+        if (!isWorkflowHosted()) { RECT rootClient{}; GetClientRect(root, &rootClient); const int previewLeft = g_panelLayout.navigationWidth + kSplitterVisualWidth; const int previewRight = (std::max)(previewLeft, static_cast<int>(rootClient.right) - g_panelLayout.inspectorWidth); const RECT previewRect{ previewLeft, 0, previewRight, rootClient.bottom }; InvalidateRect(root, &previewRect, FALSE); }
+        SendMessageW(GetParent(window), WM_COMMAND,
+            MAKEWPARAM(GetDlgCtrlID(window), EN_CHANGE),
+            reinterpret_cast<LPARAM>(window));
     };
     switch (message)
     {
@@ -8987,12 +12461,23 @@ LRESULT CALLBACK CurveEditorProc(HWND window, UINT message, WPARAM wParam, LPARA
         if (!EnsureCurveSelection(window, g_editingState.animationCurve, L"MouseDown")) return 0;
         RECT rect{}; GetClientRect(window, &rect); const auto& first = g_editingState.animationCurve.nodes[0]; const auto& last = g_editingState.animationCurve.nodes[g_editingState.animationCurve.count - 1]; const POINT p1 = CurvePointToClient(window, rect, first.x + first.outDx, first.y + first.outDy), p2 = CurvePointToClient(window, rect, last.x + last.inDx, last.y + last.inDy);
         const int x = static_cast<int>(static_cast<short>(LOWORD(lParam))), y = static_cast<int>(static_cast<short>(HIWORD(lParam))); const auto distance = [x,y](POINT p) { const int dx=x-p.x, dy=y-p.y; return dx*dx+dy*dy; };
-        const int hitRadius = ScaleByDpi(window, 12); const auto& selected = g_editingState.animationCurve.nodes[g_selectedCurveNode]; if (distance(CurvePointToClient(window, rect, selected.x + selected.inDx, selected.y + selected.inDy)) <= hitRadius * hitRadius) { SetWindowLongPtrW(window, GWLP_USERDATA, 200); SetCapture(window); return 0; } if (distance(CurvePointToClient(window, rect, selected.x + selected.outDx, selected.y + selected.outDy)) <= hitRadius * hitRadius) { SetWindowLongPtrW(window, GWLP_USERDATA, 201); SetCapture(window); return 0; } for (uint32_t index = 0; index < g_editingState.animationCurve.count; ++index) { if (distance(CurvePointToClient(window, rect, g_editingState.animationCurve.nodes[index].x, g_editingState.animationCurve.nodes[index].y)) <= hitRadius * hitRadius) { g_selectedCurveNode = static_cast<int>(index); UpdateControlsFromState(g_rootWindow, g_editingState); RefreshInspectorLayout(g_rootWindow); SetWindowLongPtrW(window, GWLP_USERDATA, 100 + index); SetCapture(window); return 0; } } if (distance(p1) <= hitRadius * hitRadius || distance(p2) <= hitRadius * hitRadius) { SetWindowLongPtrW(window, GWLP_USERDATA, distance(p1) <= distance(p2) ? 1 : 2); SetCapture(window); return 0; }
+        const int hitRadius = ScaleByDpi(window, 12); const auto& selected = g_editingState.animationCurve.nodes[g_selectedCurveNode]; if (distance(CurvePointToClient(window, rect, selected.x + selected.inDx, selected.y + selected.inDy)) <= hitRadius * hitRadius) { SetWindowLongPtrW(window, GWLP_USERDATA, 200); SetCapture(window); return 0; } if (distance(CurvePointToClient(window, rect, selected.x + selected.outDx, selected.y + selected.outDy)) <= hitRadius * hitRadius) { SetWindowLongPtrW(window, GWLP_USERDATA, 201); SetCapture(window); return 0; } for (uint32_t index = 0; index < g_editingState.animationCurve.count; ++index) { if (distance(CurvePointToClient(window, rect, g_editingState.animationCurve.nodes[index].x, g_editingState.animationCurve.nodes[index].y)) <= hitRadius * hitRadius) { g_selectedCurveNode = static_cast<int>(index); if (!isWorkflowHosted()) { UpdateControlsFromState(g_rootWindow, g_editingState); RefreshInspectorLayout(g_rootWindow); } SetWindowLongPtrW(window, GWLP_USERDATA, 100 + index); SetCapture(window); return 0; } } if (distance(p1) <= hitRadius * hitRadius || distance(p2) <= hitRadius * hitRadius) { SetWindowLongPtrW(window, GWLP_USERDATA, distance(p1) <= distance(p2) ? 1 : 2); SetCapture(window); return 0; }
         break;
     }
-    case WM_LBUTTONDBLCLK: SendMessageW(g_rootWindow, WM_COMMAND, MAKEWPARAM(kCurveAddPointId, BN_CLICKED), 0); return 0;
+    case WM_LBUTTONDBLCLK:
+        SendMessageW(g_rootWindow, WM_COMMAND,
+            MAKEWPARAM(kCurveAddPointId, BN_CLICKED), 0);
+        SendMessageW(GetParent(window), WM_COMMAND,
+            MAKEWPARAM(GetDlgCtrlID(window), EN_CHANGE),
+            reinterpret_cast<LPARAM>(window));
+        return 0;
     case WM_MOUSEMOVE: if (GetCapture() == window) { updateCurve(static_cast<int>(static_cast<short>(LOWORD(lParam))), static_cast<int>(static_cast<short>(HIWORD(lParam)))); return 0; } break;
     case WM_LBUTTONUP: if (GetCapture() == window) { updateCurve(static_cast<int>(static_cast<short>(LOWORD(lParam))), static_cast<int>(static_cast<short>(HIWORD(lParam)))); ReleaseCapture(); SetWindowLongPtrW(window, GWLP_USERDATA, 0); return 0; } break;
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+        // The shared curve editor has no middle-button gesture. In a hosted
+        // workspace tab, consume it here so Canvas pan can never steal capture.
+        return 0;
     case WM_CAPTURECHANGED: case WM_CANCELMODE: SetWindowLongPtrW(window, GWLP_USERDATA, 0); return 0;
     case WM_NCDESTROY: SetWindowLongPtrW(window, GWLP_USERDATA, 0); return 0;
     }
@@ -9013,8 +12498,20 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
     switch (message)
     {
+    case WM_NCCREATE:
+    {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        const auto* role = static_cast<const Workflow::WindowClientRole*>(
+            create ? create->lpCreateParams : nullptr);
+        return role && *role == Workflow::WindowClientRole::LegacyEditor
+            ? TRUE : FALSE;
+    }
     case WM_CREATE:
     {
+        const auto policy = Workflow::ChildPolicyFor(
+            Workflow::WindowClientRole::LegacyEditor);
+        if (!policy.createLegacyControls || policy.createOpenWorkflowButton)
+            return -1;
         g_rootWindow = window;
         g_uiControls.clear();
         RecreateInputFillBrush();
@@ -9161,7 +12658,17 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         return 1;
 
     case WM_DESTROY:
+        g_workflowBinding.Clear();
+        g_workflowRuntime = nullptr;
+        g_workflowActiveName.clear();
+        g_workflowFormalName.clear();
+        g_workflowLegacySeed.reset();
+        g_lastWorkflowFormalProjection.reset();
+        g_workflowSeedCaptureAttempted = false;
+        g_workflowSeedPolicy.Reset();
+        CloseWorkflowWindow();
         CloseFunctionEditor();
+        CloseMatrixEditor();
         KillTimer(window, kPreviewTimerId);
         KillTimer(window, kHostPreviewPollTimerId);
         g_hostPreviewPollingStarted = false;
@@ -9265,7 +12772,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_TIMER:
         if (wParam == kHostPreviewPollTimerId)
         {
-            if (IsWindowVisible(window)) UpdateHostPreviewProgress(window);
+            if (IsWindowVisible(window) || WorkflowProjectionNeedsHostProgress())
+                UpdateHostPreviewProgress(window);
             return 0;
         }
         if (wParam == kPreviewTimerId && g_previewPlaying)
@@ -9689,6 +13197,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             case kStyleButtonId: SetCurrentPage(window, EditorPage::Style); return 0;
             case kAnimationButtonId: SetCurrentPage(window, EditorPage::Animation); return 0;
             case kSettingsButtonId: SetCurrentPage(window, EditorPage::Settings); return 0;
+            case kWorkflowButtonId:
+                CaptureWorkflowLegacySeedOnce();
+                ShowWorkflowWindow(window, NavigateFromWorkflow, window);
+                return 0;
 
             case kRefreshButtonId:
                 KillTimer(window, kPreviewTimerId); g_previewPlaying = false;
@@ -9964,6 +13476,112 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
+LRESULT CALLBACK WorkflowLauncherProc(HWND window, UINT message,
+    WPARAM wParam, LPARAM lParam)
+{
+    const auto getButton = [window]() noexcept
+    {
+        return reinterpret_cast<HWND>(GetPropW(window,
+            kWorkflowLauncherButtonProperty));
+    };
+    const auto layoutButton = [window, &getButton]() noexcept
+    {
+        const HWND button = getButton();
+        if (!button || !IsWindow(button)) return;
+        RECT client{};
+        GetClientRect(window, &client);
+        const auto layout = Workflow::CalculateWorkflowLauncherLayout(
+            client.right - client.left, client.bottom - client.top,
+            GetDpiForWindow(window));
+        if (!layout.visible) return;
+        MoveWindow(button, layout.x, layout.y, layout.width, layout.height,
+            TRUE);
+    };
+
+    switch (message)
+    {
+    case WM_NCCREATE:
+    {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        const auto* role = static_cast<const Workflow::WindowClientRole*>(
+            create ? create->lpCreateParams : nullptr);
+        return role && *role == Workflow::WindowClientRole::WorkflowLauncher
+            ? TRUE : FALSE;
+    }
+    case WM_CREATE:
+    {
+        const auto policy = Workflow::ChildPolicyFor(
+            Workflow::WindowClientRole::WorkflowLauncher);
+        if (policy.createLegacyControls || !policy.createOpenWorkflowButton)
+            return -1;
+        const HWND button = CreateWindowExW(0, L"BUTTON",
+            GetString(UIStringKey::OpenWorkflow).data(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, 0, 0, 0, window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(
+                kOpenWorkflowButtonId)), GetModuleHandleW(nullptr), nullptr);
+        if (!button || !SetPropW(window, kWorkflowLauncherButtonProperty,
+                reinterpret_cast<HANDLE>(button)))
+        {
+            if (button) DestroyWindow(button);
+            return -1;
+        }
+        layoutButton();
+        return 0;
+    }
+    case WM_SIZE:
+    case WM_DPICHANGED:
+        layoutButton();
+        return 0;
+    case WM_PAINT:
+    {
+        PAINTSTRUCT paint{};
+        const HDC dc = BeginPaint(window, &paint);
+        RECT client{};
+        GetClientRect(window, &client);
+        const HBRUSH background = CreateSolidBrush(g_theme.backgroundColor);
+        if (background)
+        {
+            FillRect(dc, &client, background);
+            DeleteObject(background);
+        }
+        EndPaint(window, &paint);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        // Launcher WM_PAINT owns its complete client background. Without this
+        // authority, Host dock resizing can expose stale pixels from another
+        // window client and make legacy controls appear to belong here.
+        return 1;
+    case WM_COMMAND:
+        if (Workflow::IsOpenWorkflowCommand(
+                Workflow::WindowClientRole::WorkflowLauncher,
+                LOWORD(wParam), HIWORD(wParam), kOpenWorkflowButtonId,
+                BN_CLICKED) && reinterpret_cast<HWND>(lParam) == getButton())
+        {
+            // This host-integrated entry is a stateless launcher. The existing
+            // Workflow window remains the sole model/window authority.
+            if (g_rootWindow && IsWindow(g_rootWindow))
+            {
+                CaptureWorkflowLegacySeedOnce();
+                ShowWorkflowWindow(g_rootWindow, NavigateFromWorkflow,
+                    g_rootWindow);
+            }
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        ShowWindow(window, SW_HIDE);
+        return 0;
+    case WM_NCDESTROY:
+        RemovePropW(window, kWorkflowLauncherButtonProperty);
+        if (g_workflowLauncherWindow == window)
+            g_workflowLauncherWindow = nullptr;
+        return 0;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
 COMMON_PLUGIN_TABLE g_commonPluginTable = {
     L"DataVisualization UI",
     L"DataVisualization UI Window Client"
@@ -10033,7 +13651,7 @@ EXTERN_C __declspec(dllexport) void RegisterPlugin(HOST_APP_TABLE* host)
         nullptr,
         nullptr,
         GetModuleHandleW(nullptr),
-        nullptr);
+        const_cast<Workflow::WindowClientRole*>(&kLegacyWindowClientRole));
     if (window == nullptr)
     {
         return;
@@ -10046,6 +13664,26 @@ EXTERN_C __declspec(dllexport) void RegisterPlugin(HOST_APP_TABLE* host)
     }
 
     host->register_window_client(kWindowTitle, window);
+
+    WNDCLASSEXW launcherClass{};
+    launcherClass.cbSize = sizeof(launcherClass);
+    launcherClass.lpszClassName = kWorkflowLauncherClassName;
+    launcherClass.lpfnWndProc = WorkflowLauncherProc;
+    launcherClass.hInstance = GetModuleHandleW(nullptr);
+    launcherClass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    if (RegisterClassExW(&launcherClass) ||
+        GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
+    {
+        g_workflowLauncherWindow = CreateWindowExW(0,
+            kWorkflowLauncherClassName, kWorkflowLauncherTitle,
+            WS_POPUP | WS_CLIPCHILDREN,
+            CW_USEDEFAULT, CW_USEDEFAULT, 300, 92, nullptr, nullptr,
+            GetModuleHandleW(nullptr),
+            const_cast<Workflow::WindowClientRole*>(&kWorkflowLauncherRole));
+        if (g_workflowLauncherWindow)
+            host->register_window_client(kWorkflowLauncherTitle,
+                g_workflowLauncherWindow);
+    }
     g_editHandle = host->create_edit_handle();
     g_openEditorMessage = RegisterWindowMessageW(kDataVisualizationOpenEditorMessage);
     if (g_pluginInitialized)
@@ -10053,17 +13691,3 @@ EXTERN_C __declspec(dllexport) void RegisterPlugin(HOST_APP_TABLE* host)
         PostMessageW(window, kStartHostPreviewSynchronizationMessage, 0, 0);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-

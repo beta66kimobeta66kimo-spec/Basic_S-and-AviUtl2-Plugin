@@ -110,7 +110,57 @@ const auto kEnglish = std::to_array<std::wstring_view>({
     L"Data-driven density estimate.",
     L"Visual comparison only; not a formal normality test.",
     L"KDE unavailable: insufficient data or invalid bandwidth.",
-    L"Grow"
+    L"Grow",
+    L"Workflow",L"Node Library",L"Add",L"Rename",L"Properties / Navigate",
+    L"Disconnect",L"Disconnect All",L"Delete",L"Node",L"Name",L"Type",
+    L"Editor Target",L"Resource",L"Navigate",L"Fit All",L"No node selected",
+    L"Editor not implemented yet",
+    L"Matrix Editor",L"Input A",L"Matrix B",L"Result",L"Matrix Multiplication",
+    L"Rows",L"Columns",L"Previous Step",L"Next Step",L"Connected",L"Local",
+    L"Create / Resize Matrix",L"Valid",L"Unable to multiply",L"Input A is required.",
+    L"Matrix B is required.",L"A columns ({0}) must equal B rows ({1}).",
+    L"Invalid matrix shape.",L"A matrix contains a non-finite value.",
+    L"The result contains a non-finite value.",L"Step",
+    L"Matrix Source",L"Matrix Operation",L"Run / Evaluate",L"Matrix Output",
+    L"Read-only",L"Manual",L"Imported Matrix",L"Connected Data",L"Values",
+    L"Build Matrix",L"Import Matrix...",L"Shape is valid",L"Shape does not match source values",
+    L"Suggested shapes",L"Current data",L"requires",
+    L"Data count",L"Optimize Dimensions",L"Swap Rows / Columns",L"values",
+    L"source contains",L"Valid matrix shape",
+    L"Source",L"Connected data missing",L"Disconnect connected data to import.",
+    L"Use Manual Matrix",L"Use Connected Data",
+    L"Output",L"A production Output node already exists.",
+    L"Composite",L"Composite Editor",L"Edit Visual",L"Bring Forward",L"Send Backward",
+    L"Show Visual",L"Hide Visual",L"Remove from Composite",
+    L"Keyboard Shortcuts",L"Left Click: Select Node\nCtrl + Left Click: Multi-select\nLeft Drag Empty Canvas: Marquee Selection\nDrag Selected Node: Move Selection\nMiddle Drag / Space + Left Drag: Pan Canvas\nW / A / S / D: Pan Canvas\nCtrl + A: Select All\nCtrl + C: Copy Nodes\nCtrl + V: Paste Nodes\nCtrl + D: Duplicate Nodes\nDelete: Delete Nodes",
+    L"Axis titles exceed the Composite Formal limit.",
+    L"Function definition exceeds the Composite Formal limit.",
+    L"Heatmap labels exceed the Composite Formal limit.",
+    L"Background image path exceeds the Composite Formal limit.",
+    L"Composite Formal output supports up to 100 values per visual.",
+    L"Apply as Formal Output",L"Clear Formal Output",L"Applied",
+    L"Changes Pending",L"Formal Output Cleared",
+    L"Failed to apply Formal output.",L"Output Source",L"Apply Status",
+    L"Layers",L"Visible",L"Hidden",L"Background Opacity",
+    L"Bring to Front",L"Move Up",L"Move Down",L"Send to Back",
+    L"Fit Canvas",L"100%",L"Zoom In",L"Zoom Out",L"Center",
+    L"Properties",L"Position X",L"Position Y",L"Width",L"Height",
+    L"Appearance",L"Transform",L"Position",L"Size",L"Fit View",L"Center View",
+    L"Fit to Canvas",L"Fill Canvas",L"Reset Transform",L"Align to Canvas",
+    L"Align Left",L"Align Center",L"Align Right",L"Align Top",
+    L"Align Middle",L"Align Bottom",L"Lock Aspect Ratio",L"Center Element",
+    L"Section",L"Create Section",L"Section Title",L"Add to Section",
+    L"Remove from Section",L"Fit Section to Contents",
+    L"Export Workflow...",L"Nothing to export.",L"Workflow export failed.",
+    L"Workflow exported successfully.",L"Export image is too large.",
+    L"Format",L"PNG",L"SVG",L"Background",L"Editor Background",L"Transparent",
+    L"Grid",L"Show Grid",L"Scale",L"Vector",L"Range",L"Full Workflow",L"Export",
+    L"Section Appearance",L"Background Color",L"Background Opacity",
+    L"Border Color",L"Border Opacity",L"Border Width",L"Title Color",
+    L"Connection Style",L"Curve",L"Orthogonal",
+    L"Data",L"Visualization",L"Statistical Analysis",L"Visual Editing",
+    L"Composition & Output",L"Function",L"Function Definition",
+    L"Function Input Panel",L"Display Range",L"Transition",L"Open Workflow"
 });
 const auto kTraditionalChinese = std::to_array<std::wstring_view>({
     L"導覽",L"資料",L"圖表",L"樣式",L"動畫",L"設定",L"檢視器",L"狀態：",L"已連線至 Basic_S",L"請選取 Basic_S 物件",
@@ -215,7 +265,61 @@ const auto kTraditionalChinese = std::to_array<std::wstring_view>({
     L"\u7531\u89c0\u6e2c\u8cc7\u6599\u9a45\u52d5\u7684\u5bc6\u5ea6\u4f30\u8a08\u3002",
     L"\u50c5\u4f9b\u8996\u89ba\u6bd4\u8f03\uff1b\u4e0d\u662f\u6b63\u5f0f\u5e38\u614b\u6027\u6aa2\u5b9a\u3002",
     L"\u7121\u6cd5\u986f\u793a KDE\uff1a\u8cc7\u6599\u4e0d\u8db3\u6216\u5e36\u5bec\u7121\u6548\u3002",
-    L"\u6210\u9577"
+    L"\u6210\u9577",
+    L"\u5de5\u4f5c\u6d41程",L"\u7bc0\u9ede\u5eab",L"\u65b0\u589e",L"\u91cd\u65b0\u547d\u540d",L"\u5c6c\u6027 / \u524d\u5f80編輯器",
+    L"\u65b7\u958b\u9023\u7dda",L"\u5168\u90e8\u65b7\u958b",L"\u522a\u9664",L"\u7bc0\u9ede",L"\u540d\u7a31",L"\u985e\u578b",
+    L"\u7de8\u8f2f\u76ee\u6a19",L"\u8cc7\u6e90",L"\u524d\u5f80",L"\u986f\u793a\u5168\u90e8",L"\u672a\u9078\u53d6節點",
+    L"\u7de8\u8f2f\u5668尚未實作"
+    ,L"Matrix Editor",L"Input A",L"Matrix B",L"Result",L"Matrix Multiplication",
+    L"Rows",L"Columns",L"Previous Step",L"Next Step",L"Connected",L"Local",
+    L"Create / Resize Matrix",L"Valid",L"Unable to multiply",L"Input A is required.",
+    L"Matrix B is required.",L"A columns ({0}) must equal B rows ({1}).",
+    L"Invalid matrix shape.",L"A matrix contains a non-finite value.",
+    L"The result contains a non-finite value.",L"Step",
+    L"\u77e9\u9663\u4f86\u6e90",L"\u77e9\u9663\u904b\u7b97",L"\u57f7\u884c / \u8a55\u4f30",L"\u77e9\u9663\u8f38\u51fa",
+    L"\u552f\u8b80",L"\u624b\u52d5",L"\u532f\u5165\u77e9\u9663",L"\u5df2\u9023\u63a5\u8cc7\u6599",L"\u6578\u503c\u6578\u91cf",
+    L"\u5efa\u7acb\u77e9\u9663",L"\u532f\u5165\u77e9\u9663...",L"\u5f62\u72c0\u6709\u6548",L"\u5f62\u72c0\u8207\u4f86\u6e90\u6578\u503c\u6578\u91cf\u4e0d\u7b26",
+    L"\u5efa\u8b70\u5c3a\u5bf8",L"\u76ee\u524d\u8cc7\u6599",L"\u9700\u8981",
+    L"\u8cc7\u6599\u7b46\u6578",L"\u6700\u4f73\u5316\u77e9\u9663\u5c3a\u5bf8",
+    L"\u5c0d\u8abf\u5217 / \u6b04",L"\u7b46",L"\u4f86\u6e90\u5305\u542b",
+    L"\u6709\u6548\u7684\u77e9\u9663\u5f62\u72c0",
+    L"\u4f86\u6e90",L"\u7f3a\u5c11\u5df2\u9023\u63a5\u8cc7\u6599",
+    L"\u8acb\u5148\u65b7\u958b\u8cc7\u6599\u9023\u7dda\u518d\u532f\u5165\u3002",
+    L"\u4f7f\u7528\u624b\u52d5\u77e9\u9663",L"\u4f7f\u7528\u5df2\u9023\u63a5\u8cc7\u6599",
+    L"\u8f38\u51fa",L"\u5df2\u5b58\u5728\u4e00\u500b\u6b63\u5f0f\u8f38\u51fa\u7bc0\u9ede\u3002",
+    L"\u5408\u6210",L"\u5408\u6210\u7de8\u8f2f\u5668",L"\u7de8\u8f2f\u8996\u89ba",L"\u4e0a\u79fb\u5716\u5c64",L"\u4e0b\u79fb\u5716\u5c64",
+    L"\u986f\u793a\u8996\u89ba",L"\u96b1\u85cf\u8996\u89ba",L"\u5f9e\u5408\u6210\u79fb\u9664",
+    L"\u5feb\u6377\u9375",L"\u5de6\u9375\u9ede\u64ca\uff1a\u9078\u53d6\u7bc0\u9ede\nCtrl + \u5de6\u9375\u9ede\u64ca\uff1a\u591a\u9078\n\u5de6\u9375\u62d6\u66f3\u7a7a\u767d\u5340\uff1a\u6846\u9078\n\u62d6\u66f3\u5df2\u9078\u7bc0\u9ede\uff1a\u79fb\u52d5\u9078\u53d6\n\u4e2d\u9375\u62d6\u66f3 / Space + \u5de6\u9375\u62d6\u66f3\uff1a\u79fb\u52d5\u756b\u5e03\nW / A / S / D\uff1a\u79fb\u52d5\u756b\u5e03\nCtrl + A\uff1a\u5168\u9078\nCtrl + C\uff1a\u8907\u88fd\u7bc0\u9ede\nCtrl + V\uff1a\u8cbc\u4e0a\u7bc0\u9ede\nCtrl + D\uff1a\u8907\u88fd\u9078\u53d6\nDelete\uff1a\u522a\u9664\u7bc0\u9ede",
+    L"\u5ea7\u6a19\u8ef8\u6a19\u984c\u8d85\u904e\u5408\u6210\u6b63\u5f0f\u8f38\u51fa\u7684\u9577\u5ea6\u9650\u5236\u3002",
+    L"\u51fd\u6578\u5b9a\u7fa9\u8d85\u904e\u5408\u6210\u6b63\u5f0f\u8f38\u51fa\u7684\u9577\u5ea6\u9650\u5236\u3002",
+    L"\u71b1\u5716\u6a19\u7c64\u8d85\u904e\u5408\u6210\u6b63\u5f0f\u8f38\u51fa\u7684\u9577\u5ea6\u9650\u5236\u3002",
+    L"\u80cc\u666f\u5716\u7247\u8def\u5f91\u8d85\u904e\u5408\u6210\u6b63\u5f0f\u8f38\u51fa\u7684\u9577\u5ea6\u9650\u5236\u3002",
+    L"\u6bcf\u500b\u8996\u89ba\u5143\u7d20\u7684\u5408\u6210\u6b63\u5f0f\u8f38\u51fa\u6700\u591a\u652f\u63f4 100 \u7b46\u6578\u503c\u3002",
+    L"\u5957\u7528\u70ba\u6b63\u5f0f\u8f38\u51fa",L"\u6e05\u9664\u6b63\u5f0f\u8f38\u51fa",L"\u5df2\u5957\u7528",
+    L"\u6709\u5c1a\u672a\u5957\u7528\u7684\u8b8a\u66f4",L"\u6b63\u5f0f\u8f38\u51fa\u5df2\u6e05\u9664",
+    L"\u7121\u6cd5\u5957\u7528\u6b63\u5f0f\u8f38\u51fa\u3002",L"\u8f38\u51fa\u4f86\u6e90",L"\u5957\u7528\u72c0\u614b",
+    L"\u5716\u5c64",L"\u986f\u793a",L"\u672a\u986f\u793a",L"\u80cc\u666f\u4e0d\u900f\u660e\u5ea6",
+    L"\u79fb\u5230\u6700\u4e0a\u5c64",L"\u4e0a\u79fb\u4e00\u5c64",L"\u4e0b\u79fb\u4e00\u5c64",L"\u79fb\u5230\u6700\u4e0b\u5c64",
+    L"\u7b26\u5408\u756b\u5e03",L"100%",L"\u653e\u5927",L"\u7e2e\u5c0f",L"\u7f6e\u4e2d",
+    L"\u5c6c\u6027",L"X \u4f4d\u7f6e",L"Y \u4f4d\u7f6e",L"\u5bec\u5ea6",L"\u9ad8\u5ea6",
+    L"\u5916\u89c0",L"\u8b8a\u5f62",L"\u4f4d\u7f6e",L"\u5c3a\u5bf8",L"\u7b26\u5408\u8996\u7a97",L"\u8996\u7a97\u7f6e\u4e2d",
+    L"\u7b26\u5408\u756b\u5e03",L"\u586b\u6eff\u756b\u5e03",L"\u91cd\u8a2d\u8b8a\u5f62",L"\u5c0d\u9f4a\u756b\u5e03",
+    L"\u9760\u5de6",L"\u6c34\u5e73\u7f6e\u4e2d",L"\u9760\u53f3",L"\u9760\u4e0a",
+    L"\u5782\u76f4\u7f6e\u4e2d",L"\u9760\u4e0b",L"\u9396\u5b9a\u9577\u5bec\u6bd4",L"\u5143\u7d20\u7f6e\u4e2d",
+    L"\u5340\u6bb5",L"\u5efa\u7acb\u5340\u6bb5",L"\u5340\u6bb5\u6a19\u984c",L"\u52a0\u5165\u5340\u6bb5",
+    L"\u79fb\u51fa\u5340\u6bb5",L"\u8cbc\u5408\u5167\u5bb9",
+    L"\u532f\u51fa\u5de5\u4f5c\u6d41...",L"\u6c92\u6709\u53ef\u532f\u51fa\u7684\u5167\u5bb9\u3002",
+    L"\u5de5\u4f5c\u6d41\u532f\u51fa\u5931\u6557\u3002",L"\u5de5\u4f5c\u6d41\u5df2\u6210\u529f\u532f\u51fa\u3002",
+    L"\u532f\u51fa\u5f71\u50cf\u904e\u5927\u3002",
+    L"\u683c\u5f0f",L"PNG",L"SVG",L"\u80cc\u666f",L"\u7de8\u8f2f\u5668\u80cc\u666f",L"\u900f\u660e",
+    L"\u7db2\u683c",L"\u986f\u793a\u7db2\u683c",L"\u7e2e\u653e",L"\u5411\u91cf",L"\u7bc4\u570d",L"\u5b8c\u6574\u5de5\u4f5c\u6d41",L"\u532f\u51fa",
+    L"\u5340\u6bb5\u5916\u89c0",L"\u80cc\u666f\u984f\u8272",L"\u80cc\u666f\u4e0d\u900f\u660e\u5ea6",
+    L"\u908a\u6846\u984f\u8272",L"\u908a\u6846\u4e0d\u900f\u660e\u5ea6",L"\u908a\u6846\u5bec\u5ea6",
+    L"\u6a19\u984c\u984f\u8272",L"\u9023\u7dda\u6a23\u5f0f",L"\u66f2\u7dda",L"\u76f4\u89d2\u6298\u7dda",
+    L"\u8cc7\u6599",L"\u8996\u89ba\u5316",L"\u7d71\u8a08\u5206\u6790\u5de5\u5177",L"\u8996\u89ba\u7de8\u8f2f",
+    L"\u7d44\u5408\u8207\u8f38\u51fa",L"\u51fd\u6578",
+    L"\u51fd\u6578\u5b9a\u7fa9",L"\u51fd\u6578\u8f38\u5165\u9762\u677f",
+    L"\u986f\u793a\u503c\u57df",L"\u8f49\u5834",L"\u958b\u555f\u5de5\u4f5c\u6d41"
 });
 static_assert(kEnglish.size() == kCount, "English localization table must match UIStringKey::Count");
 static_assert(kTraditionalChinese.size() == kCount, "Traditional Chinese localization table must match UIStringKey::Count");
@@ -248,6 +352,31 @@ std::wstring_view GetString(UIStringKey key)
         case UIStringKey::WhiskerColor: return L"\u9b1a\u7dda\u984f\u8272";
         case UIStringKey::WhiskerWidth: return L"\u9b1a\u7dda\u5bec\u5ea6";
         case UIStringKey::WhiskerCapSize: return L"\u9b1a\u7dda\u7aef\u5e3d\u5927\u5c0f";
+        case UIStringKey::MatrixEditor: return L"\u77e9\u9663\u7de8\u8f2f\u5668";
+        case UIStringKey::InputA: return L"\u8f38\u5165 A";
+        case UIStringKey::MatrixB: return L"\u77e9\u9663 B";
+        case UIStringKey::Result: return L"\u7d50\u679c";
+        case UIStringKey::MatrixMultiplication: return L"\u77e9\u9663\u4e58\u6cd5";
+        case UIStringKey::Rows: return L"\u5217";
+        case UIStringKey::Columns: return L"\u6b04";
+        case UIStringKey::PreviousStep: return L"\u4e0a\u4e00\u6b65";
+        case UIStringKey::NextStep: return L"\u4e0b\u4e00\u6b65";
+        case UIStringKey::Connected: return L"\u5df2\u9023\u63a5";
+        case UIStringKey::Local: return L"\u672c\u6a5f";
+        case UIStringKey::CreateMatrix: return L"\u5efa\u7acb / \u8abf\u6574\u77e9\u9663";
+        case UIStringKey::Valid: return L"\u6709\u6548";
+        case UIStringKey::UnableToMultiply: return L"\u7121\u6cd5\u9032\u884c\u77e9\u9663\u4e58\u6cd5";
+        case UIStringKey::MissingMatrixA: return L"\u9700\u8981\u8f38\u5165 A\u3002";
+        case UIStringKey::MissingMatrixB: return L"\u9700\u8981\u77e9\u9663 B\u3002";
+        case UIStringKey::MatrixDimensionMismatch: return L"A \u7684\u6b04\u6578 ({0}) \u5fc5\u9808\u7b49\u65bc B \u7684\u5217\u6578 ({1})\u3002";
+        case UIStringKey::InvalidMatrixShape: return L"\u77e9\u9663\u5f62\u72c0\u7121\u6548\u3002";
+        case UIStringKey::NonFiniteMatrixInput: return L"\u77e9\u9663\u5305\u542b\u975e\u6709\u9650\u6578\u503c\u3002";
+        case UIStringKey::NonFiniteMatrixResult: return L"\u7d50\u679c\u5305\u542b\u975e\u6709\u9650\u6578\u503c\u3002";
+        case UIStringKey::Step: return L"\u6b65\u9a5f";
+        case UIStringKey::MatrixSource: return L"\u77e9\u9663\u4f86\u6e90";
+        case UIStringKey::MatrixOperationNode: return L"\u77e9\u9663\u904b\u7b97";
+        case UIStringKey::RunEvaluate: return L"\u57f7\u884c / \u8a55\u4f30";
+        case UIStringKey::MatrixOutput: return L"\u77e9\u9663\u8f38\u51fa";
         default: break;
         }
     }

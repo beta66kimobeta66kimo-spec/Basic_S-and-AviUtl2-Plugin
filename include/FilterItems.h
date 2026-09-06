@@ -7,6 +7,8 @@
 #include "OpenEditorProtocol.h"
 #include "BezierCurve.h"
 #include "XDataStorage.h"
+#include "CompositeBoundedTransport.h"
+#include "CompositeTransportStage.h"
 
 
 namespace FilterItems
@@ -612,6 +614,14 @@ inline auto animationEndValue =
         1
     );
 
+// Host Progress is an input source, not the normalized animation authority.
+// These append-only mapping endpoints let Formal evaluation adapt any finite
+// Host range (including reverse ranges) into normalized 0..1 time.
+inline auto animationHostStart = FILTER_ITEM_TRACK(
+    L"Animation Host Start", 0, -1000000, 1000000, 1);
+inline auto animationHostEnd = FILTER_ITEM_TRACK(
+    L"Animation Host End", 100, -1000000, 1000000, 1);
+
 // Case C fallback: the public SDK exposes no documented native curve write
 // representation, so this is the authoritative persisted Bezier curve.
 inline auto animationCurveData =
@@ -632,6 +642,53 @@ inline FILTER_ITEM_SELECT::ITEM dataXModeList[] =
 };
 inline auto dataXMode = FILTER_ITEM_SELECT(L"Data X Mode", 0, dataXModeList);
 inline auto explicitXData = FILTER_ITEM_DATA<XData::SerializedXData100>(L"X Data");
+// PR #46 append-only transport. Workflow state remains UI-owned; this POD is
+// only the immutable Formal rendering snapshot selected by Output authority.
+// PR #48 bounded Composite Formal transport.  Every registered payload has a
+// semantic type and is independently constrained by the SDK's 1024-byte DATA
+// limit.  The former 19KB Composite Snapshot is intentionally not declared as
+// a Host item.
+inline auto compositeHeader = FILTER_ITEM_DATA<
+    CompositeBoundedTransport::CompositeHeader>(
+        CompositeBoundedTransport::kHeaderItemName);
+
+inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositePlacement>
+    compositePlacements[] = {
+        {CompositeBoundedTransport::kPlacementItemNames[0]},
+        {CompositeBoundedTransport::kPlacementItemNames[1]},
+        {CompositeBoundedTransport::kPlacementItemNames[2]},
+        {CompositeBoundedTransport::kPlacementItemNames[3]}};
+inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositeData>
+    compositeData[] = {
+        {CompositeBoundedTransport::kDataItemNames[0]},
+        {CompositeBoundedTransport::kDataItemNames[1]},
+        {CompositeBoundedTransport::kDataItemNames[2]},
+        {CompositeBoundedTransport::kDataItemNames[3]}};
+inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositeXData>
+    compositeXData[] = {
+        {CompositeBoundedTransport::kXDataItemNames[0]},
+        {CompositeBoundedTransport::kXDataItemNames[1]},
+        {CompositeBoundedTransport::kXDataItemNames[2]},
+        {CompositeBoundedTransport::kXDataItemNames[3]}};
+inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositePresentation>
+    compositePresentation[] = {
+        {CompositeBoundedTransport::kPresentationItemNames[0]},
+        {CompositeBoundedTransport::kPresentationItemNames[1]},
+        {CompositeBoundedTransport::kPresentationItemNames[2]},
+        {CompositeBoundedTransport::kPresentationItemNames[3]}};
+inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositeAnimation>
+    compositeAnimation[] = {
+        {CompositeBoundedTransport::kAnimationItemNames[0]},
+        {CompositeBoundedTransport::kAnimationItemNames[1]},
+        {CompositeBoundedTransport::kAnimationItemNames[2]},
+        {CompositeBoundedTransport::kAnimationItemNames[3]}};
+inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositeHeatmap>
+    compositeHeatmap[] = {
+        {CompositeBoundedTransport::kHeatmapItemNames[0]},
+        {CompositeBoundedTransport::kHeatmapItemNames[1]},
+        {CompositeBoundedTransport::kHeatmapItemNames[2]},
+        {CompositeBoundedTransport::kHeatmapItemNames[3]}};
+
 inline FILTER_ITEM_SELECT::ITEM valueModeList[] =
 {
     { L"Raw Value", 0 },
@@ -1247,12 +1304,28 @@ inline void* ItemList[] =
     &kdeRegionColor,
     &kdeRegionOpacity,
 
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+    // PR #48 append-only bounded transport. Element descriptors are committed
+    // first by the UI; Composite Header is written last as the atomic marker.
+    &compositePlacements[0], &compositeData[0], &compositeXData[0],
+    &compositePresentation[0], &compositeAnimation[0], &compositeHeatmap[0],
+    &compositePlacements[1], &compositeData[1], &compositeXData[1],
+    &compositePresentation[1], &compositeAnimation[1], &compositeHeatmap[1],
+    &compositePlacements[2], &compositeData[2], &compositeXData[2],
+    &compositePresentation[2], &compositeAnimation[2], &compositeHeatmap[2],
+    &compositePlacements[3], &compositeData[3], &compositeXData[3],
+    &compositePresentation[3], &compositeAnimation[3], &compositeHeatmap[3],
+    &compositeHeader,
+#endif
+
+    // PR #62 Hotfix B append-only Host temporal mapping fields. They remain
+    // after every pre-existing descriptor to preserve project ordinals.
+    &animationHostStart,
+    &animationHostEnd,
+
     nullptr
 };
 
 }
-
-
-
 
 

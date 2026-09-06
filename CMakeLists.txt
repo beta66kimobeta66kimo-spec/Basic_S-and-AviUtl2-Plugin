@@ -4,10 +4,15 @@ project(DataVisualization)
 
 set(CMAKE_CXX_STANDARD 20)
 
+# PR #48 bounded Composite transport has one emergency registration-off mode.
+set(BASIC_S_COMPOSITE_TRANSPORT_STAGE "0" CACHE STRING
+    "PR #48 Composite transport stage (0=bounded production, -1=registration off)")
+
 add_library(DataVisualization SHARED
     src/MediaFilter.cpp
     src/Frame.cpp
     src/FrameProcessor.cpp
+    src/CompositeFormalRenderer.cpp
     src/ChartRenderer.cpp
     src/Chart.cpp
     src/BarChart.cpp
@@ -29,6 +34,7 @@ add_library(DataVisualization SHARED
     src/ScatterChart.cpp
     src/BoxPlotChart.cpp
     src/MatrixData.cpp
+    src/MatrixOperation.cpp
     src/HeatmapValueMapping.cpp
     src/HeatmapGeometry.cpp
     src/HeatmapPresentation.cpp
@@ -87,6 +93,23 @@ add_library(DataVisualization SHARED
     src/Animation/FadeStrategy.cpp
     src/Animation/GrowStrategy.cpp
     src/Animation/IAnimationStrategy.cpp
+    src/Workflow/WorkflowIdentity.cpp
+    src/Workflow/WorkflowValue.cpp
+    src/Workflow/WorkflowNode.cpp
+    src/Workflow/WorkflowGraph.cpp
+    src/Workflow/WorkflowRuntimeValue.cpp
+    src/Workflow/WorkflowEvaluator.cpp
+    src/Workflow/WorkflowExecutionPlan.cpp
+    src/Workflow/WorkflowRuntime.cpp
+    src/Workflow/WorkflowEditorContext.cpp
+    src/Workflow/WorkflowEditorBinding.cpp
+    src/Workflow/VisualProjectionContextResolver.cpp
+    src/Workflow/WorkflowInstanceState.cpp
+    src/Workflow/WorkflowCanvasModel.cpp
+    src/Workflow/MatrixWorkflowNode.cpp
+    src/Workflow/MatrixSourceWorkflowNode.cpp
+    src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/HeatmapWorkflowNode.cpp
     src/AviUtlRenderBackend.cpp
     src/TextRenderer.cpp
     src/AxisTextLayout.cpp
@@ -96,6 +119,8 @@ add_library(DataVisualization SHARED
 target_include_directories(DataVisualization PRIVATE
     include
 )
+target_compile_definitions(DataVisualization PRIVATE
+    BASIC_S_COMPOSITE_TRANSPORT_STAGE=${BASIC_S_COMPOSITE_TRANSPORT_STAGE})
 
 target_link_libraries(DataVisualization PRIVATE
     d3d11
@@ -131,7 +156,13 @@ set_target_properties(DataVisualization PROPERTIES
 
 add_library(DataVisualizationUI SHARED
     src/UIPlugin/WindowClient.cpp
+    src/UIPlugin/PR61HotfixDiagnostics.cpp
+    src/UIPlugin/WorkflowWindow.cpp
+    src/UIPlugin/WorkflowProjectionPageWindow.cpp
+    src/UIPlugin/CompositeEditorWindow.cpp
     src/UIPlugin/FunctionEditorWindow.cpp
+    src/UIPlugin/MatrixEditorWindow.cpp
+    src/UIPlugin/MatrixEditorModel.cpp
     src/UIPlugin/Localization.cpp
     src/DataImportWorkflow.cpp
     src/DataImportModel.cpp
@@ -143,6 +174,9 @@ add_library(DataVisualizationUI SHARED
     src/FunctionExpression.cpp
     src/FunctionSampling.cpp
     src/FunctionRuntime.cpp
+    src/FunctionAnalysis.cpp
+    src/AnalysisAnimation.cpp
+    src/FunctionTransition.cpp
     src/FunctionViewport.cpp
     src/CartesianNumericMapper.cpp
     src/ImageResource.cpp
@@ -160,6 +194,7 @@ add_library(DataVisualizationUI SHARED
     src/AxisPresentationStyle.cpp
     src/AxisTextLayout.cpp
     src/MatrixData.cpp
+    src/MatrixOperation.cpp
     src/HeatmapValueMapping.cpp
     src/HeatmapGeometry.cpp
     src/HeatmapPresentation.cpp
@@ -189,11 +224,45 @@ add_library(DataVisualizationUI SHARED
     src/Animation/FadeStrategy.cpp
     src/Animation/GrowStrategy.cpp
     src/Animation/IAnimationStrategy.cpp
+    src/Workflow/WorkflowIdentity.cpp
+    src/Workflow/WorkflowValue.cpp
+    src/Workflow/WorkflowNode.cpp
+    src/Workflow/WorkflowGraph.cpp
+    src/Workflow/WorkflowRuntimeValue.cpp
+    src/Workflow/WorkflowEvaluator.cpp
+    src/Workflow/WorkflowExecutionPlan.cpp
+    src/Workflow/WorkflowRuntime.cpp
+    src/Workflow/WorkflowEditorContext.cpp
+    src/Workflow/WorkflowEditorBinding.cpp
+    src/Workflow/VisualProjectionContextResolver.cpp
+    src/Workflow/GeneratedVisual.cpp
+    src/Workflow/GeneratedVisualResolver.cpp
+    src/Workflow/UniversalVisualTransition.cpp
+    src/Workflow/CrossVisualTransitionRuntime.cpp
+    src/Workflow/TransitionPresentation.cpp
+    src/Workflow/LiquidTransitionAppearance.cpp
+    src/Workflow/PreviewRuntime.cpp
+    src/Workflow/WorkflowProjectionPageModel.cpp
+    src/Workflow/WorkflowImportAdapter.cpp
+    src/Workflow/WorkflowInstanceState.cpp
+    src/Workflow/WorkflowCanvasModel.cpp
+    src/Workflow/WorkflowWorkspaceTabs.cpp
+    src/Workflow/WorkflowCanvasExport.cpp
+    src/Workflow/WorkflowCanvasExportSystem.cpp
+    src/Workflow/WorkflowCanvasScene.cpp
+    src/Workflow/MatrixWorkflowNode.cpp
+    src/Workflow/MatrixSourceWorkflowNode.cpp
+    src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/HeatmapWorkflowNode.cpp
+    src/MatrixImport.cpp
+    src/MatrixShapeSuggestion.cpp
 )
 
 target_include_directories(DataVisualizationUI PRIVATE
     include
 )
+target_compile_definitions(DataVisualizationUI PRIVATE
+    BASIC_S_COMPOSITE_TRANSPORT_STAGE=${BASIC_S_COMPOSITE_TRANSPORT_STAGE})
 
 target_link_libraries(DataVisualizationUI PRIVATE
     comctl32
@@ -205,6 +274,8 @@ target_link_libraries(DataVisualizationUI PRIVATE
 )
 
 set_source_files_properties(src/UIPlugin/Localization.cpp PROPERTIES COMPILE_OPTIONS "/utf-8")
+set_source_files_properties(src/UIPlugin/WorkflowProjectionPageWindow.cpp
+    PROPERTIES COMPILE_OPTIONS "/utf-8")
 
 set_target_properties(DataVisualizationUI PROPERTIES
     PREFIX ""
@@ -233,6 +304,309 @@ add_custom_target(DeployDataVisualization
 include(CTest)
 
 if(BUILD_TESTING)
+    add_executable(MatrixIOIntegrationTests
+        tests/MatrixIOIntegrationTests.cpp
+        src/MatrixImport.cpp
+        src/MatrixShapeSuggestion.cpp
+        src/DelimitedTextParser.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowEditorBinding.cpp
+        src/Workflow/VisualProjectionContextResolver.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/WorkflowCanvasModel.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/Workflow/MatrixSourceWorkflowNode.cpp
+        src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/HeatmapWorkflowNode.cpp
+        src/MatrixOperation.cpp
+        src/MatrixData.cpp
+        src/XYDataModel.cpp
+        src/Statistics.cpp)
+    target_include_directories(MatrixIOIntegrationTests PRIVATE include)
+    add_test(NAME MatrixIOIntegrationTests COMMAND MatrixIOIntegrationTests)
+
+    add_executable(MatrixWorkflowTests
+        tests/MatrixWorkflowTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/Workflow/MatrixSourceWorkflowNode.cpp
+        src/MatrixOperation.cpp
+        src/MatrixData.cpp
+        src/XYDataModel.cpp
+        src/Statistics.cpp
+    )
+    target_include_directories(MatrixWorkflowTests PRIVATE include)
+    add_test(NAME MatrixWorkflowTests COMMAND MatrixWorkflowTests)
+
+    add_executable(MatrixEditorTests
+        tests/MatrixEditorTests.cpp
+        src/UIPlugin/MatrixEditorModel.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/MatrixOperation.cpp
+        src/MatrixData.cpp
+        src/XYDataModel.cpp
+        src/Statistics.cpp
+    )
+    target_include_directories(MatrixEditorTests PRIVATE include)
+    add_test(NAME MatrixEditorTests COMMAND MatrixEditorTests)
+
+    add_executable(MatrixWorkflowIntegrationTests
+        tests/MatrixWorkflowIntegrationTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowEditorBinding.cpp
+        src/Workflow/VisualProjectionContextResolver.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/WorkflowCanvasModel.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/Workflow/MatrixSourceWorkflowNode.cpp
+        src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/HeatmapWorkflowNode.cpp
+        src/MatrixOperation.cpp
+        src/MatrixData.cpp
+        src/XYDataModel.cpp
+    )
+    target_include_directories(MatrixWorkflowIntegrationTests PRIVATE include)
+    add_test(NAME MatrixWorkflowIntegrationTests COMMAND MatrixWorkflowIntegrationTests)
+
+    add_executable(MatrixOperationTests
+        tests/MatrixOperationTests.cpp
+        src/MatrixOperation.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(MatrixOperationTests PRIVATE include)
+    add_test(NAME MatrixOperationTests COMMAND MatrixOperationTests)
+
+    add_executable(WorkflowCoreTests
+        tests/WorkflowCoreTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(WorkflowCoreTests PRIVATE include)
+    add_test(NAME WorkflowCoreTests COMMAND WorkflowCoreTests)
+
+    add_executable(WorkflowExecutionTests
+        tests/WorkflowExecutionTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(WorkflowExecutionTests PRIVATE include)
+    add_test(NAME WorkflowExecutionTests COMMAND WorkflowExecutionTests)
+
+    add_executable(WorkflowEditorContextTests
+        tests/WorkflowEditorContextTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(WorkflowEditorContextTests PRIVATE include)
+    add_test(NAME WorkflowEditorContextTests COMMAND WorkflowEditorContextTests)
+
+    add_executable(WorkflowCanvasModelTests
+        tests/WorkflowCanvasModelTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowEditorBinding.cpp
+        src/Workflow/VisualProjectionContextResolver.cpp
+        src/Workflow/GeneratedVisual.cpp
+        src/Workflow/GeneratedVisualResolver.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/TransitionPresentation.cpp
+        src/Workflow/PreviewRuntime.cpp
+        src/Workflow/WorkflowProjectionPageModel.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/WorkflowCanvasModel.cpp
+        src/Workflow/WorkflowWorkspaceTabs.cpp
+        src/Workflow/WorkflowCanvasExport.cpp
+        src/Workflow/WorkflowCanvasExportSystem.cpp
+        src/Workflow/WorkflowCanvasScene.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/Workflow/MatrixSourceWorkflowNode.cpp
+        src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/HeatmapWorkflowNode.cpp
+        src/UIPlugin/Localization.cpp
+        src/FunctionEditorCore.cpp
+        src/MatrixOperation.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(WorkflowCanvasModelTests PRIVATE include)
+    target_link_libraries(WorkflowCanvasModelTests PRIVATE
+        windowscodecs ole32 gdi32 user32 msimg32)
+    add_test(NAME WorkflowCanvasModelTests COMMAND WorkflowCanvasModelTests)
+
+    add_executable(WorkflowOutputTests
+        tests/WorkflowOutputTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowEditorBinding.cpp
+        src/Workflow/VisualProjectionContextResolver.cpp
+        src/Workflow/GeneratedVisual.cpp
+        src/Workflow/GeneratedVisualResolver.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/TransitionPresentation.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/WorkflowCanvasModel.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/Workflow/MatrixSourceWorkflowNode.cpp
+        src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/HeatmapWorkflowNode.cpp
+        src/MatrixOperation.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(WorkflowOutputTests PRIVATE include)
+    add_test(NAME WorkflowOutputTests COMMAND WorkflowOutputTests)
+
+    add_executable(UniversalVisualTransitionTests
+        tests/UniversalVisualTransitionTests.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+    )
+    target_include_directories(UniversalVisualTransitionTests PRIVATE include)
+    add_test(NAME UniversalVisualTransitionTests
+        COMMAND UniversalVisualTransitionTests)
+
+    add_executable(CrossVisualTransitionRuntimeTests
+        tests/CrossVisualTransitionRuntimeTests.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/CrossVisualTransitionRuntime.cpp
+        src/Workflow/TransitionPresentation.cpp
+        src/Workflow/LiquidTransitionAppearance.cpp
+    )
+    target_include_directories(CrossVisualTransitionRuntimeTests PRIVATE include)
+    add_test(NAME CrossVisualTransitionRuntimeTests
+        COMMAND CrossVisualTransitionRuntimeTests)
+
+    add_executable(CompositeWorkflowTests
+        tests/CompositeWorkflowTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowEditorBinding.cpp
+        src/Workflow/VisualProjectionContextResolver.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/Workflow/WorkflowCanvasModel.cpp
+        src/Workflow/MatrixWorkflowNode.cpp
+        src/Workflow/MatrixSourceWorkflowNode.cpp
+        src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/HeatmapWorkflowNode.cpp
+        src/MatrixOperation.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(CompositeWorkflowTests PRIVATE include)
+    add_test(NAME CompositeWorkflowTests COMMAND CompositeWorkflowTests)
+
+    add_executable(CompositeBoundedTransportTests
+        tests/CompositeBoundedTransportTests.cpp)
+    target_include_directories(CompositeBoundedTransportTests PRIVATE include)
+    target_compile_definitions(CompositeBoundedTransportTests PRIVATE
+        BASIC_S_COMPOSITE_TRANSPORT_STAGE=0)
+    add_test(NAME CompositeBoundedTransportTests
+        COMMAND CompositeBoundedTransportTests)
+
+    add_executable(CompositeFormalLayoutTests
+        tests/CompositeFormalLayoutTests.cpp)
+    target_include_directories(CompositeFormalLayoutTests PRIVATE include)
+    add_test(NAME CompositeFormalLayoutTests
+        COMMAND CompositeFormalLayoutTests)
+
+    add_executable(WorkflowInstanceStateTests
+        tests/WorkflowInstanceStateTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowEditorContext.cpp
+        src/Workflow/WorkflowEditorBinding.cpp
+        src/Workflow/VisualProjectionContextResolver.cpp
+        src/Workflow/WorkflowImportAdapter.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/MatrixOperation.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+    )
+    target_include_directories(WorkflowInstanceStateTests PRIVATE include)
+    add_test(NAME WorkflowInstanceStateTests COMMAND WorkflowInstanceStateTests)
+
     add_executable(AnimationCapabilitiesTests
         tests/AnimationCapabilitiesTests.cpp
         src/Animation/AnimationCapabilities.cpp
@@ -543,6 +917,10 @@ if(BUILD_TESTING)
     target_include_directories(InspectorControlIdTests PRIVATE include)
     add_test(NAME InspectorControlIdTests COMMAND InspectorControlIdTests)
 
+    add_executable(WorkflowLauncherUITests tests/WorkflowLauncherUITests.cpp)
+    target_include_directories(WorkflowLauncherUITests PRIVATE include)
+    add_test(NAME WorkflowLauncherUITests COMMAND WorkflowLauncherUITests)
+
     add_executable(FunctionExpressionTests
         tests/FunctionExpressionTests.cpp
         src/FunctionExpression.cpp
@@ -578,6 +956,17 @@ if(BUILD_TESTING)
     target_include_directories(FunctionRuntimeTests PRIVATE include)
     target_compile_options(FunctionRuntimeTests PRIVATE /utf-8)
     add_test(NAME FunctionRuntimeTests COMMAND FunctionRuntimeTests)
+
+    add_executable(FunctionAnalysisTests
+        tests/FunctionAnalysisTests.cpp
+        src/FunctionExpression.cpp
+        src/FunctionAnalysis.cpp
+        src/AnalysisAnimation.cpp
+        src/FunctionTransition.cpp
+    )
+    target_include_directories(FunctionAnalysisTests PRIVATE include)
+    target_compile_options(FunctionAnalysisTests PRIVATE /utf-8)
+    add_test(NAME FunctionAnalysisTests COMMAND FunctionAnalysisTests)
 
     add_executable(FunctionEditorTests
         tests/FunctionEditorTests.cpp

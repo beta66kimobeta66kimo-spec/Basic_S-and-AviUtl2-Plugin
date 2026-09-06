@@ -1,7 +1,9 @@
 #include "FunctionEditorCore.h"
 #include "FunctionEditorLayout.h"
+#include "FunctionExpression.h"
 #include "PiecewiseFunction.h"
 
+#include <array>
 #include <cassert>
 #include <cmath>
 
@@ -9,6 +11,14 @@ namespace
 {
 void TestMathPad()
 {
+    const auto buttons = FunctionMathPadButtons();
+    assert(buttons.size() == 39);
+    assert(buttons[0].label == L"7" && buttons[0].token == L"7");
+    assert(buttons[4].label == L"sin" &&
+        buttons[4].kind == MathPadActionKind::InsertFunction);
+    assert(buttons[30].label == L"\u03c0" &&
+        buttons[30].token == L"\u03c0");
+    assert(buttons.back().kind == MathPadActionKind::SmartGroup);
     auto result = ApplyMathPadAction(L"x+1", 0, 3,
         {MathPadActionKind::InsertFunction, L"sin"});
     assert(result.text == L"sin(x+1)"); assert(result.selectionStart == 8);
@@ -65,6 +75,64 @@ void TestMathPad()
     result = ApplyMathPadAction(L"", 0, 0,
         {MathPadActionKind::Exponential, {}});
     assert(result.text == L"exp()" && result.selectionStart == 4);
+
+    // Direct typing and button insertion share the same expression draft;
+    // invalid parsing does not mutate an already valid canonical value.
+    std::wstring draft = L"2*";
+    result = ApplyMathPadAction(draft, draft.size(), draft.size(),
+        {MathPadActionKind::InsertFunction, L"sin"});
+    draft = result.text;
+    assert(draft == L"2*sin()" && result.selectionStart == 6);
+    assert(FunctionExpression::ParseExpression(L"sin(x)+x^2").valid);
+    const std::wstring canonical = L"sin(x)";
+    assert(!FunctionExpression::ParseExpression(L"sin(").valid &&
+        canonical == L"sin(x)");
+}
+
+void TestMathPadPanelLayout()
+{
+    const auto narrow = CalculateMathPadPanelLayout(300, 96);
+    const auto medium = CalculateMathPadPanelLayout(400, 96);
+    const auto wide = CalculateMathPadPanelLayout(600, 96);
+    assert(narrow.columns == 4 && medium.columns == 5 && wide.columns == 6);
+    const std::array widths{300, 400, 600};
+    const std::array layouts{narrow, medium, wide};
+    for (std::size_t index = 0; index < layouts.size(); ++index)
+    {
+        const auto& layout = layouts[index];
+        assert(layout.rows > 0 && layout.buttonWidth > 0 &&
+            layout.buttonHeight > 0 && layout.height > 0);
+        assert(layout.rows * layout.columns >=
+            static_cast<int>(FunctionMathPadButtons().size()));
+        assert(layout.columns * layout.buttonWidth +
+            (layout.columns - 1) * layout.gap <= widths[index]);
+    }
+    const auto highDpi = CalculateMathPadPanelLayout(800, 192);
+    assert(highDpi.columns == medium.columns &&
+        highDpi.buttonHeight == medium.buttonHeight * 2 &&
+        highDpi.height > medium.height);
+
+    for (const int width : {300, 400, 600})
+    {
+        const auto definition = CalculateFunctionDefinitionPanelLayout(
+            width, 96);
+        assert(definition.expressionLabelY >= 0 &&
+            definition.expressionY > definition.expressionLabelY &&
+            definition.mathPadLabelY > definition.expressionY &&
+            definition.mathPadY > definition.mathPadLabelY &&
+            definition.helperY >= definition.mathPadY +
+                definition.mathPad.height &&
+            definition.helperButtonsY >= definition.helperY &&
+            definition.contentHeight >= definition.helperButtonsY + 30);
+        assert(definition.helperSingleRow == (width >= 420));
+    }
+    const auto narrowDefinition = CalculateFunctionDefinitionPanelLayout(
+        300, 96);
+    const auto wideDefinition = CalculateFunctionDefinitionPanelLayout(
+        600, 96);
+    assert(narrowDefinition.helperButtonsY ==
+        narrowDefinition.helperY + 36 &&
+        wideDefinition.helperButtonsY == wideDefinition.helperY);
 }
 
 PiecewiseFunctionDefinition AbsoluteValue()
@@ -216,6 +284,7 @@ void TestFunctionEditorLayout()
 
 int main()
 {
-    TestMathPad(); TestDomainsAndValidation(); TestSerialization(); TestSampling();
+    TestMathPad(); TestMathPadPanelLayout(); TestDomainsAndValidation();
+    TestSerialization(); TestSampling();
     TestFunctionEditorLayout();
 }
