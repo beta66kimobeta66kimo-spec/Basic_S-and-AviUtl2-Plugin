@@ -1,4 +1,5 @@
 #include "FunctionAnalysis.h"
+#include "MathematicalRelation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -70,8 +71,10 @@ std::optional<double> FunctionTangent::Evaluate(double x) const noexcept
 }
 
 EvaluableFunction::EvaluableFunction(FunctionExpression::ExpressionAst ast,
+    FunctionExpression::VariableIdentifier independentVariable,
     double minimum, double maximum) noexcept
-    : ast_(std::move(ast)), minimum_(minimum), maximum_(maximum)
+    : ast_(std::move(ast)), independentVariable_(independentVariable),
+      minimum_(minimum), maximum_(maximum)
 {
 }
 
@@ -80,10 +83,18 @@ std::optional<EvaluableFunction> EvaluableFunction::Create(
 {
     if (!std::isfinite(domainMinimum) || !std::isfinite(domainMaximum) ||
         !(domainMaximum > domainMinimum)) return std::nullopt;
-    auto parsed = FunctionExpression::ParseExpression(expression);
+    auto relation = Mathematics::ParseMathematicalRelation(expression);
+    if (!relation.valid) return std::nullopt;
+    const auto projection = Mathematics::TryProjectAsExplicitFunction(
+        relation.relation);
+    if (!projection) return std::nullopt;
+    auto parsed = FunctionExpression::ParseExpression(projection->expression);
     if (!parsed.valid) return std::nullopt;
-    return EvaluableFunction(std::move(parsed.ast), domainMinimum,
-        domainMaximum);
+    return EvaluableFunction(std::move(parsed.ast), projection->kind ==
+        Mathematics::ExplicitProjectionKind::YFromX ?
+            FunctionExpression::VariableIdentifier::X :
+            FunctionExpression::VariableIdentifier::Y,
+        domainMinimum, domainMaximum);
 }
 
 bool EvaluableFunction::Contains(double x) const noexcept
@@ -96,7 +107,9 @@ FunctionExpression::EvaluationResult EvaluableFunction::Evaluate(
 {
     if (!Contains(x)) return {false, 0.0,
         FunctionExpression::EvaluationError::DomainError};
-    return FunctionExpression::EvaluateExpression(ast_, x);
+    FunctionExpression::VariableBindings bindings;
+    bindings.Set(independentVariable_, x);
+    return FunctionExpression::EvaluateExpression(ast_, bindings);
 }
 
 std::optional<double> EvaluableFunction::FirstDerivative(double x) const noexcept

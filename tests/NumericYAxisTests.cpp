@@ -124,6 +124,13 @@ void TestGridTickLabelParity()
             commands[index].style.clipRect.has_value(),
             "axis opacity, global alpha, and object clip are preserved");
     }
+    const auto rightCommands = BuildNumericYAxisLabelCommands(layout,
+        396.0f, -10.0f, Colors::Green, 1.0f, 1.0f, clip);
+    Require(!rightCommands.empty() && Near(rightCommands.front().position.x,
+            396.0f + 10.0f + kAxisTickLabelGap) &&
+        rightCommands.front().style.horizontalAlignment ==
+            TextHorizontalAlignment::Left,
+        "Right Y axis places labels outside right with Left alignment");
 }
 
 void TestApplicabilityMarginAndDegenerateInputs()

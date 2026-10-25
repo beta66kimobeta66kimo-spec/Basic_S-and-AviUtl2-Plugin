@@ -38,6 +38,10 @@ void Axis::SetOpacity(int value)
 {
     opacity = value;
 }
+void Axis::SetTickDirection(float value)
+{
+    tickDirection = value < 0.0f ? -1.0f : 1.0f;
+}
 
 void Axis::SetNormalizedTickPositions(const std::vector<float>& positions)
 {
@@ -112,11 +116,13 @@ void Axis::Draw(ChartRenderer& renderer)
 
         tickLine.SetStart(cx, cy);
         tickLine.SetEnd(
-            cx + px * tickLength,
-            cy + py * tickLength
+            cx + px * tickLength * tickDirection,
+            cy + py * tickLength * tickDirection
         );
-        tickLine.SetThickness(thickness);
-        tickLine.SetColor(axisColor);
+        tickLine.SetThickness(tickThickness);
+        Color resolvedTickColor = tickColor;
+        resolvedTickColor.a *= static_cast<float>(opacity) / 100.0f;
+        tickLine.SetColor(resolvedTickColor);
         tickLine.Draw(renderer);
     }
 }
@@ -129,6 +135,9 @@ void Axis::SetTicksVisible(bool value)
 {
     ticksVisible = value;
 }
+
+void Axis::SetTickColor(const Color& value) { tickColor = value; }
+void Axis::SetTickThickness(float value) { tickThickness = value; }
 
 
 bool Axis::IsVisible() const
@@ -144,6 +153,10 @@ bool Axis::AreTicksVisible() const
 float Axis::GetTickLength() const
 {
     return tickLength;
+}
+float Axis::GetTickDirection() const
+{
+    return tickDirection;
 }
 
 Color Axis::GetColor() const

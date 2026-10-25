@@ -20,8 +20,9 @@ GeneratedVisualKind GeneratedKindFor(TransitionMode mode) noexcept
     case TransitionMode::IntegralAnimation:
         return GeneratedVisualKind::IntegralAnimation;
     case TransitionMode::ChartTransition:
-    case TransitionMode::FunctionChartTransition:
         return GeneratedVisualKind::ChartTransition;
+    case TransitionMode::FunctionChartTransition:
+        return GeneratedVisualKind::FunctionChartTransition;
     case TransitionMode::FunctionTransition:
     default:
         return GeneratedVisualKind::FunctionMorph;
@@ -30,14 +31,19 @@ GeneratedVisualKind GeneratedKindFor(TransitionMode mode) noexcept
 
 bool GeneratedVisualResult::IsValid() const noexcept
 {
+    if (mathematicalGeometry)
+        return mathematicalGeometry->valid &&
+            std::isfinite(progress) && std::isfinite(easedProgress);
     if (!producerNodeId.IsValid() || !inputA.IsValid() ||
         !std::isfinite(progress) || progress < 0.0 || progress > 1.0 ||
         !std::isfinite(easedProgress) || easedProgress < 0.0 ||
         easedProgress > 1.0 || !std::isfinite(pointStart) ||
         !std::isfinite(pointEnd) || !std::isfinite(integralStart) ||
-        !std::isfinite(integralEnd))
+        !std::isfinite(integralEnd) ||
+        !ValidateTransitionMotionSettings(motion))
         return false;
     if (universalTransition && !universalTransition->IsValid()) return false;
+    if (motionPlan && !motionPlan->IsValid()) return false;
     return !RequiresSecondVisual(kind) ||
         (inputB && inputB->IsValid());
 }

@@ -363,6 +363,71 @@ std::optional<MatrixData> MatrixOperationHistory::LatestAppliedMatrix() const
     return latestAppliedMatrix_;
 }
 
+MatrixOperationHistoryRecord
+MatrixOperationHistory::CapturePersistentRecord() const
+{
+    MatrixOperationHistoryRecord record;
+    record.currentIndex = currentIndex_;
+    record.latestAppliedMatrix = latestAppliedMatrix_;
+    record.entries.reserve(steps_.size());
+    for (const auto& step : steps_)
+        record.entries.push_back({step.operation, step.inputA, step.inputB});
+    return record;
+}
+
+std::optional<MatrixOperationHistory>
+MatrixOperationHistory::FromPersistentRecord(
+    const MatrixOperationHistoryRecord& record)
+{
+    constexpr std::size_t kMaximumPersistedSteps = 4096;
+    if (record.version != kMatrixOperationHistoryRecordVersion ||
+        record.entries.empty() || record.entries.size() > kMaximumPersistedSteps ||
+        record.currentIndex >= record.entries.size() ||
+        (record.latestAppliedMatrix && !record.latestAppliedMatrix->IsValid()))
+        return std::nullopt;
+    const auto validMatrix = [](const MatrixData& matrix)
+    {
+        return IsMissing(matrix) || matrix.IsValid();
+    };
+    for (const auto& step : record.entries)
+    {
+        if (!validMatrix(step.inputA) ||
+            (step.inputB && !step.inputB->IsValid()) ||
+            step.operation != MatrixOperationType::Multiply)
+            return std::nullopt;
+    }
+    MatrixOperationHistory result;
+    result.steps_.clear();
+    result.steps_.reserve(record.entries.size());
+    for (const auto& entry : record.entries)
+    {
+        MatrixOperationStep step;
+        step.operation = entry.operation;
+        step.inputA = entry.inputA;
+        step.inputB = entry.inputB;
+        result.steps_.push_back(std::move(step));
+    }
+    result.currentIndex_ = record.currentIndex;
+    result.latestAppliedMatrix_ = record.latestAppliedMatrix;
+    // Validation/result/dimension fields are derived, never trusted from disk.
+    for (auto& step : result.steps_)
+    {
+        step.result.reset();
+        step.dimensions = DimensionsOf(step);
+        step.validation = ValidateMultiply(step);
+        if (step.validation.IsValid())
+        {
+            step.result = Multiply(step.inputA, *step.inputB, step.validation);
+            if (step.result)
+            {
+                step.dimensions.resultRows = step.result->Rows();
+                step.dimensions.resultColumns = step.result->Columns();
+            }
+        }
+    }
+    return result;
+}
+
 void MatrixOperationHistory::BeginEdit()
 {
     if (currentIndex_ + 1 < steps_.size())

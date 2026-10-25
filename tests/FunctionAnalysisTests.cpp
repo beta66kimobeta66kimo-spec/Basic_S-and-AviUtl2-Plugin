@@ -22,6 +22,15 @@ int main()
     assert(!quadratic->Evaluate(11.0).valid);
     assert(!EvaluableFunction::Create(L"sin(", -1.0, 1.0));
     assert(!EvaluableFunction::Create(L"x", 1.0, 1.0));
+    const auto equationQuadratic = EvaluableFunction::Create(
+        L"y=x^2", -10.0, 10.0);
+    assert(equationQuadratic &&
+        Near(equationQuadratic->Evaluate(3.0).value, 9.0, 1.0e-12));
+    const auto reversedQuadratic = EvaluableFunction::Create(
+        L"x=y^2", -10.0, 10.0);
+    assert(reversedQuadratic &&
+        Near(reversedQuadratic->Evaluate(3.0).value, 9.0, 1.0e-12));
+    assert(!EvaluableFunction::Create(L"x^2+y^2=1", -10.0, 10.0));
 
     assert(quadratic->FirstDerivative(3.0));
     assert(Near(*quadratic->FirstDerivative(3.0), 6.0, 1.0e-5));
@@ -106,6 +115,13 @@ int main()
         -10.0, 0.0));
     assert(Near(*PreviewClientXToMathematicalX(5000.0, plot, -10.0, 10.0),
         10.0, 0.0));
+    const auto mappedY = PreviewClientYToMathematicalY(140.0, plot,
+        -10.0, 10.0);
+    assert(mappedY && Near(*mappedY, 0.0, 1.0e-12));
+    assert(Near(*PreviewClientYToMathematicalY(-500.0, plot, -10.0, 10.0),
+        10.0, 0.0));
+    assert(Near(*PreviewClientYToMathematicalY(5000.0, plot, -10.0, 10.0),
+        -10.0, 0.0));
 
     // Gate C: all time sources cross one normalized-progress boundary.
     assert(Near(NormalizedProgress::FromUnit(-2.0).value, 0.0, 0.0));

@@ -7,6 +7,9 @@
 #include "Workflow/WorkflowPreviewGeometry.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
 #include "Workflow/WorkflowNodeLibrary.h"
+#include "Workflow/WorkflowPresentationHistory.h"
+#include "Workflow/WorkflowPresentationPersistence.h"
+#include "Workflow/WorkflowDocumentSnapshot.h"
 #include "Workflow/DataWorkflowNode.h"
 #include "Workflow/OutputWorkflowNode.h"
 #include "Workflow/VisualModifierWorkflowNode.h"
@@ -14,14 +17,18 @@
 #include "Workflow/VisualTargetSelection.h"
 #include "Workflow/FunctionWorkflowNode.h"
 #include "Workflow/TransitionWorkflowNode.h"
+#include "Workflow/MatrixSourceWorkflowNode.h"
 #include "Workflow/GeneratedVisualResolver.h"
 #include "Workflow/PreviewRuntime.h"
 #include "FunctionEditorCore.h"
+#include "MatrixEditorLayout.h"
+#include "MathematicalRelation.h"
 #include "UIStrings.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -1290,6 +1297,31 @@ WorkflowEditorContext PageContext(const WorkflowId& workflowId,
 
 void TestWorkflowProjectionPages()
 {
+    const std::vector<DataModel::DatasetColumn> datasetColumns{
+        {"column.1", "Year", DataModel::DatasetColumnRole::IndependentVariable},
+        {"column.2", "Product_A", DataModel::DatasetColumnRole::DependentVariable},
+        {"column.3", "Product_B", DataModel::DatasetColumnRole::Value},
+        {"column.4", "Product_C", DataModel::DatasetColumnRole::Value}};
+    DataModel::DatasetChartMapping datasetMapping;
+    datasetMapping.mode = DataModel::DatasetChartMappingMode::Explicit;
+    datasetMapping.xColumnId = "column.1";
+    datasetMapping.yColumnId = "column.2";
+    datasetMapping.additionalValueColumnIds = {"column.4"};
+    const auto additionalChoices = BuildDatasetAdditionalValueChoices(
+        datasetColumns, datasetMapping);
+    Require(additionalChoices.size() == 2 &&
+        additionalChoices[0].displayName == "Product_B" &&
+        additionalChoices[0].columnId == "column.3" &&
+        additionalChoices[1].displayName == "Product_C" &&
+        additionalChoices[1].columnId == "column.4" &&
+        !additionalChoices[0].selected && additionalChoices[1].selected,
+        "Workflow Chart additional-value choices expose names while retaining stable IDs");
+    const std::array<std::size_t, 2> selectedAdditional{0, 1};
+    Require(ResolveDatasetAdditionalValueSelection(additionalChoices,
+            selectedAdditional) ==
+            std::vector<std::string>{"column.3", "column.4"},
+        "Workflow Chart multi-selection commits stable Dataset column IDs");
+
     const auto wideLayout = CalculateProjectionPageLayout(1920, 96);
     const auto minimumLayout = CalculateProjectionPageLayout(420, 96);
     const auto highDpiLayout = CalculateProjectionPageLayout(1920, 144);
@@ -1648,11 +1680,18 @@ void TestWorkflowProjectionPages()
             ProjectionControlGroup::AnalysisMean) &&
         HasProjectionControlGroup(lineAnalysis,
             ProjectionControlGroup::AnalysisDeviation) &&
+        HasProjectionControlGroup(lineAnalysis,
+            ProjectionControlGroup::AnalysisFitting) &&
         HasProjectionControlGroup(scatterAnalysis,
             ProjectionControlGroup::AnalysisRegression) &&
         HasProjectionControlGroup(scatterAnalysis,
-            ProjectionControlGroup::AnalysisOutlier),
-        "Analysis page exposes only chart-applicable statistical capabilities");
+            ProjectionControlGroup::AnalysisOutlier) &&
+        HasProjectionControlGroup(scatterAnalysis,
+            ProjectionControlGroup::AnalysisFitting) &&
+        !HasProjectionControlGroup(ProjectionControlsFor(
+                EditorTarget::Analysis, ChartType::Bar),
+            ProjectionControlGroup::AnalysisFitting),
+        "Analysis page exposes chart-applicable statistics and existing fitting capability");
 
     const auto barStyle = ProjectionControlsFor(EditorTarget::Style,
         ChartType::Bar);
@@ -1662,6 +1701,14 @@ void TestWorkflowProjectionPages()
         ChartType::BoxPlot);
     const auto heatmapStyle = ProjectionControlsFor(EditorTarget::Style,
         ChartType::Heatmap);
+    const auto violinChart = ProjectionControlsFor(EditorTarget::Chart,
+        ChartType::Violin);
+    const auto violinStyle = ProjectionControlsFor(EditorTarget::Style,
+        ChartType::Violin);
+    const auto residualStyle = ProjectionControlsFor(EditorTarget::Style,
+        ChartType::Residual);
+    const auto correlationStyle = ProjectionControlsFor(EditorTarget::Style,
+        ChartType::CorrelationMatrix);
     Require(HasProjectionControlGroup(barStyle,
             ProjectionControlGroup::BarAppearance) &&
         HasProjectionControlGroup(barStyle,
@@ -1673,6 +1720,16 @@ void TestWorkflowProjectionPages()
         HasProjectionControlGroup(boxStyle,
             ProjectionControlGroup::BoxPlotAppearance) &&
         HasProjectionControlGroup(heatmapStyle,
+            ProjectionControlGroup::HeatmapAppearance) &&
+        HasProjectionControlGroup(violinChart,
+            ProjectionControlGroup::CartesianStructure) &&
+        HasProjectionControlGroup(violinStyle,
+            ProjectionControlGroup::BoxPlotAppearance) &&
+        HasProjectionControlGroup(violinStyle,
+            ProjectionControlGroup::AxisLabels) &&
+        HasProjectionControlGroup(residualStyle,
+            ProjectionControlGroup::MarkerAppearance) &&
+        HasProjectionControlGroup(correlationStyle,
             ProjectionControlGroup::HeatmapAppearance),
         "Style projection exposes pure chart-context groups without unrelated controls");
 
@@ -1682,6 +1739,101 @@ void TestWorkflowProjectionPages()
         DefaultEditorTarget(NodeKind::Animation) == EditorTarget::Animation &&
         DefaultEditorTarget(NodeKind::Statistics) == EditorTarget::Analysis,
         "native projection page identity includes the Analysis modifier");
+}
+
+void TestNaturalMatrixEditorLayout()
+{
+    using Mathematics::CalculateMatrixEditorLayout;
+    const auto wide = CalculateMatrixEditorLayout(20, 30, 800, 96, 2, 2);
+    Require(wide.IsValid() && wide.cellBounds.size() == 4 &&
+        wide.rows == 2 && wide.columns == 2,
+        "natural Matrix Editor exposes one typed 2x2 cell-grid layout");
+    for (const auto& cell : wide.cellBounds)
+        Require(cell.width == wide.cellWidth && cell.height == wide.cellHeight &&
+            wide.bodyBounds.Contains(cell) && wide.editorBounds.Contains(cell),
+            "all Matrix cells share dimensions and remain inside body/editor bounds");
+    Require(wide.Cell(0, 0).x < wide.Cell(0, 1).x &&
+        wide.Cell(0, 0).y < wide.Cell(1, 0).y &&
+        wide.Cell(0, 1).y == wide.Cell(0, 0).y &&
+        wide.Cell(1, 1).y == wide.Cell(1, 0).y,
+        "Matrix cells preserve row-major mathematical orientation");
+    Require(wide.leftBracketBounds.height > wide.bodyBounds.height &&
+        wide.rightBracketBounds.height == wide.leftBracketBounds.height &&
+        wide.bodyBounds.x > wide.leftBracketBounds.Right() &&
+        wide.rightBracketBounds.x > wide.bodyBounds.Right() &&
+        wide.matrixBounds.Contains(wide.leftBracketBounds) &&
+        wide.matrixBounds.Contains(wide.rightBracketBounds),
+        "derived bracket bounds span and pad the complete Matrix body");
+    const int labelCenter = wide.labelBounds.y * 2 + wide.labelBounds.height;
+    const int matrixCenter = wide.matrixBounds.y * 2 + wide.matrixBounds.height;
+    Require(std::abs(labelCenter - matrixCenter) <= 1 &&
+        wide.editorBounds.Contains(wide.labelBounds) &&
+        wide.editorBounds.Contains(wide.matrixBounds),
+        "A(t) label centers against the Matrix and shares its logical editor bounds");
+    Require(wide.cellWidth <= 92 && wide.editorBounds.width < 800,
+        "wide layouts keep expression cells and the complete Matrix compact");
+
+    const auto narrow = CalculateMatrixEditorLayout(8, 12, 180, 96, 2, 2);
+    Require(narrow.IsValid() && narrow.labelWrapped &&
+        narrow.Cell(0, 0).x < narrow.Cell(0, 1).x &&
+        narrow.Cell(0, 0).y < narrow.Cell(1, 0).y &&
+        narrow.editorBounds.Right() <= 8 + 180,
+        "narrow layout wraps only A(t) while preserving the 2x2 Matrix structure");
+    const int nextSectionTop = narrow.editorBounds.Bottom() + 8;
+    Require(nextSectionTop > narrow.Cell(1, 0).Bottom() &&
+        nextSectionTop > narrow.leftBracketBounds.Bottom(),
+        "following controls begin below the complete mathematical editor");
+
+    const auto highDpi = CalculateMatrixEditorLayout(30, 45, 1200, 144, 2, 2);
+    Require(highDpi.IsValid() && highDpi.cellHeight == 42 &&
+        highDpi.columnGap == 12 && highDpi.rowGap == 9,
+        "Matrix cell and gap geometry follows the DPI-aware layout contract");
+    const auto reusable = CalculateMatrixEditorLayout(0, 0, 900, 96, 3, 3);
+    Require(reusable.IsValid() && reusable.cellBounds.size() == 9 &&
+        reusable.Cell(2, 2).Bottom() <= reusable.bodyBounds.Bottom(),
+        "Matrix layout authority is reusable beyond the current 2x2 surface");
+
+    const auto verifyOperandEditor=[](std::size_t rows,std::size_t columns,
+        int width,int dpi)
+    {
+        const auto layout=CalculateMatrixEditorLayout(12,18,width,dpi,
+            rows,columns,true);
+        if(!layout.IsValid() || !layout.dimensionSelectors ||
+            !layout.editorBounds.Contains(layout.labelBounds) ||
+            !layout.editorBounds.Contains(layout.matrixBounds) ||
+            !layout.editorBounds.Contains(layout.rowSelectorBounds) ||
+            !layout.editorBounds.Contains(layout.columnSelectorBounds) ||
+            layout.rowSelectorBounds.Bottom()>layout.matrixBounds.y ||
+            layout.columnSelectorBounds.Bottom()>layout.matrixBounds.y)
+            return false;
+        for(std::size_t row=0;row<rows;++row)
+            for(std::size_t column=0;column<columns;++column)
+            {
+                const auto& cell=layout.Cell(row,column);
+                if(!layout.bodyBounds.Contains(cell)) return false;
+                if(column+1<columns && cell.Right()>layout.Cell(row,column+1).x)
+                    return false;
+                if(row+1<rows && cell.Bottom()>layout.Cell(row+1,column).y)
+                    return false;
+            }
+        return layout.editorBounds.Bottom()>layout.matrixBounds.Bottom()-1;
+    };
+    Require(verifyOperandEditor(1,1,720,96) &&
+        verifyOperandEditor(2,2,720,96) &&
+        verifyOperandEditor(2,3,620,96) &&
+        verifyOperandEditor(3,2,620,96) &&
+        verifyOperandEditor(4,4,320,96) &&
+        verifyOperandEditor(4,4,520,144),
+        "shared Matrix operand layout keeps dimensions, brackets, aligned cells, "
+        "and following content in one responsive DPI-aware authority");
+    const auto matrixA=CalculateMatrixEditorLayout(10,20,640,96,4,4,true);
+    const auto matrixB=CalculateMatrixEditorLayout(10,20,640,96,4,4,true);
+    Require(matrixA.editorBounds.x==matrixB.editorBounds.x &&
+        matrixA.editorBounds.y==matrixB.editorBounds.y &&
+        matrixA.editorBounds.width==matrixB.editorBounds.width &&
+        matrixA.editorBounds.height==matrixB.editorBounds.height &&
+        matrixA.cellBounds.size()==matrixB.cellBounds.size(),
+        "Matrix A and Matrix B consume the identical operand-layout authority");
 }
 
 void TestWorkflowLegacyMigrationAndNodeLibrary()
@@ -1702,8 +1854,9 @@ void TestWorkflowLegacyMigrationAndNodeLibrary()
             WorkflowNodeFactoryKind::Function,
             WorkflowNodeFactoryKind::Heatmap} &&
         analysisKinds == std::vector<WorkflowNodeFactoryKind>{
-            WorkflowNodeFactoryKind::StatisticalAnalysis},
-        "Node Library exposes one semantic Statistical Analysis modifier");
+            WorkflowNodeFactoryKind::StatisticalAnalysis,
+            WorkflowNodeFactoryKind::RelationSampling},
+        "Node Library exposes Statistical Analysis and typed Relation Sampling");
 
     const auto full = CalculateNodeLibraryLayout(180, 96, library, 9999);
     Require(full.maximumScroll > 0 &&
@@ -1751,6 +1904,51 @@ void TestWorkflowLegacyMigrationAndNodeLibrary()
     const auto resized = CalculateNodeLibraryLayout(2000, 96, rapid, requested);
     Require(resized.scrollOffset == 0 && resized.maximumScroll == 0,
         "resize re-clamps an obsolete scroll offset");
+    {
+        NodeLibraryLayout viewport;
+        viewport.viewportHeight = 100;
+        viewport.scrollOffset = 35;
+        const NodeLibraryRow before{NodeLibraryCategory::Data, false,
+            WorkflowNodeFactoryKind::Data, 0, 30};
+        Require(!ProjectNodeLibraryRowToViewport(before, viewport, 50).visible,
+            "rows above the Node Library viewport stay hidden");
+        const NodeLibraryRow clippedTop{NodeLibraryCategory::Data, false,
+            WorkflowNodeFactoryKind::Data, 25, 30};
+        const auto topProjection = ProjectNodeLibraryRowToViewport(
+            clippedTop, viewport, 50);
+        Require(topProjection.visible && topProjection.top == 40 &&
+            topProjection.clipTop == 10 && topProjection.clipBottom == 30,
+            "Node Library top clipping applies scroll exactly once");
+        Require(!topProjection.FullyVisible(),
+            "partially visible top rows retain explicit paint clipping");
+        const NodeLibraryRow clippedBottom{NodeLibraryCategory::Data, false,
+            WorkflowNodeFactoryKind::Data, 125, 30};
+        const auto bottomProjection = ProjectNodeLibraryRowToViewport(
+            clippedBottom, viewport, 50);
+        Require(bottomProjection.visible && bottomProjection.top == 140 &&
+            bottomProjection.clipTop == 0 &&
+            bottomProjection.clipBottom == 10,
+            "Node Library bottom clipping shares the viewport projection");
+        Require(!bottomProjection.FullyVisible(),
+            "partially visible bottom rows retain explicit paint clipping");
+        const NodeLibraryRow middle{NodeLibraryCategory::Data, false,
+            WorkflowNodeFactoryKind::Data, 55, 30};
+        Require(ProjectNodeLibraryRowToViewport(middle, viewport, 50)
+                .FullyVisible(),
+            "fully visible rows retain the complete projected paint bounds");
+    }
+    const auto hitLayout = CalculateNodeLibraryLayout(96, 96, library, 37);
+    for (std::size_t index = 0; index < hitLayout.rows.size(); ++index)
+    {
+        const auto projection = ProjectNodeLibraryRowToViewport(
+            hitLayout.rows[index], hitLayout, 0);
+        if (!projection.FullyVisible()) continue;
+        const auto hit = HitTestNodeLibraryLayout(hitLayout,
+            projection.top + projection.height / 2);
+        Require(hit && hit->rowIndex == index &&
+            hit->projection.top == projection.top,
+            "Node Library paint and hit testing share one scroll projection");
+    }
     for (int iteration = 0; iteration < 20; ++iteration)
     {
         ToggleNodeLibraryCategory(rapid, NodeLibraryCategory::Visualization);
@@ -1771,6 +1969,81 @@ void TestWorkflowLegacyMigrationAndNodeLibrary()
                 visibleIds.push_back(identity);
             }
     }
+
+    // Slow/fast wheel input, scrollbar thumb movement, resize and category
+    // animation must all consume the same content-space layout and exactly one
+    // viewport projection. Exercise their complete geometry state space here
+    // without depending on repaint timing or native child-window behavior.
+    for (const int dpi : {96, 120, 144, 192})
+        for (const int viewportHeight : {1, 37, 96, 180, 600})
+            for (const double progress : {0.0, 0.01, 0.25, 0.5, 0.75, 0.99, 1.0})
+            {
+                NodeLibraryState state;
+                for (std::size_t category = 0;
+                    category < state.expansionProgress.size(); ++category)
+                    state.expansionProgress[category] = category % 2 == 0
+                        ? progress : 1.0 - progress;
+                const auto base = CalculateNodeLibraryLayout(
+                    viewportHeight, dpi, state, 0);
+                const int requests[]{-1000, 0, 1,
+                    base.maximumScroll / 2,
+                    base.maximumScroll,
+                    base.maximumScroll + 1000};
+                for (const int request : requests)
+                {
+                    const auto layout = CalculateNodeLibraryLayout(
+                        viewportHeight, dpi, state, request);
+                    Require(layout.scrollOffset >= 0 &&
+                        layout.scrollOffset <= layout.maximumScroll,
+                        "all Node Library scroll sources share bounded state");
+
+                    int previousContentBottom = -1;
+                    int previousVisibleBottom = 0;
+                    std::vector<std::size_t> visibleRows;
+                    for (std::size_t rowIndex = 0;
+                        rowIndex < layout.rows.size(); ++rowIndex)
+                    {
+                        const auto& row = layout.rows[rowIndex];
+                        Require(row.height > 0 && row.top >= previousContentBottom,
+                            "Node Library content rows never overlap");
+                        previousContentBottom = row.top + row.height;
+                        const auto projected = ProjectNodeLibraryRowToViewport(
+                            row, layout, 0);
+                        if (!projected.visible) continue;
+                        const int clippedTop = projected.top + projected.clipTop;
+                        const int clippedBottom = projected.top +
+                            projected.clipBottom;
+                        Require(clippedTop >= 0 &&
+                            clippedBottom <= layout.viewportHeight &&
+                            clippedBottom > clippedTop &&
+                            clippedTop >= previousVisibleBottom,
+                            "viewport clipping preserves ordered non-overlapping rows");
+                        previousVisibleBottom = clippedBottom;
+                        visibleRows.push_back(rowIndex);
+                    }
+
+                    for (int y = 0; y < layout.viewportHeight; ++y)
+                    {
+                        std::optional<std::size_t> expected;
+                        for (const std::size_t rowIndex : visibleRows)
+                        {
+                            const auto projected =
+                                ProjectNodeLibraryRowToViewport(
+                                    layout.rows[rowIndex], layout, 0);
+                            if (y >= projected.top + projected.clipTop &&
+                                y < projected.top + projected.clipBottom)
+                            {
+                                expected = rowIndex;
+                                break;
+                            }
+                        }
+                        const auto hit = HitTestNodeLibraryLayout(layout, y);
+                        Require(hit.has_value() == expected.has_value() &&
+                            (!hit || hit->rowIndex == *expected),
+                            "paint clipping and hit testing select the same row");
+                    }
+                }
+            }
 
     const auto distributionChart = ProjectionControlsFor(EditorTarget::Chart,
         ChartType::NormalDistribution);
@@ -1880,9 +2153,27 @@ void TestMultiTargetVisualModifiers()
         std::vector<NodeId>{*chartA, *chartB, *chartC},
         "rewire resolves the new deterministic target set");
 
-    StyleInstanceState styleA{0x00ff0000u, 0x00000000u, 1.0, 25.0};
-    StyleInstanceState styleB{0x0000ff00u, 0x00000000u, 2.0, 50.0};
-    StyleInstanceState styleC{0x000000ffu, 0x00000000u, 3.0, 75.0};
+    StyleInstanceState styleA;
+    styleA.colorMode = ColorRules::ColorMode::Palette;
+    styleA.palette = 1;
+    styleA.primaryColor = 0x00ff0000u;
+    styleA.borderColor = 0x00000000u;
+    styleA.borderWidth = 1.0;
+    styleA.opacity = 25.0;
+    StyleInstanceState styleB;
+    styleB.colorMode = ColorRules::ColorMode::Palette;
+    styleB.palette = 2;
+    styleB.primaryColor = 0x0000ff00u;
+    styleB.borderColor = 0x00000000u;
+    styleB.borderWidth = 2.0;
+    styleB.opacity = 50.0;
+    StyleInstanceState styleC;
+    styleC.colorMode = ColorRules::ColorMode::Palette;
+    styleC.palette = 1;
+    styleC.primaryColor = 0x000000ffu;
+    styleC.borderColor = 0x00000000u;
+    styleC.borderWidth = 3.0;
+    styleC.opacity = 75.0;
     Require(model.InstanceStore().SetStyleState(*chartA, styleA) == InstanceStateError::None &&
         model.InstanceStore().SetStyleState(*chartB, styleB) == InstanceStateError::None &&
         model.InstanceStore().SetStyleState(*chartC, styleC) == InstanceStateError::None,
@@ -1893,11 +2184,14 @@ void TestMultiTargetVisualModifiers()
         model.InstanceStore().FindVisual(*chartC)};
     auto styleDraft = BuildStyleModifierDraft(targets);
     Require(styleDraft && styleDraft->primaryColor.mixed &&
+        !styleDraft->colorMode.mixed && styleDraft->palette.mixed &&
         styleDraft->borderWidth.mixed && styleDraft->opacity.mixed &&
         !styleDraft->borderColor.mixed,
         "Style draft distinguishes mixed values from a common value");
     styleDraft->opacity.value = 90.0;
     styleDraft->opacity.dirty = true;
+    styleDraft->palette.value = 2;
+    styleDraft->palette.dirty = true;
     Require(ApplyStyleModifierDraft(model.InstanceStore(),
         {*chartC, *chartA, *chartB, *chartA}, *styleDraft) ==
             InstanceStateError::None,
@@ -1908,6 +2202,11 @@ void TestMultiTargetVisualModifiers()
             styleB.primaryColor &&
         model.InstanceStore().FindVisual(*chartC)->style.primaryColor ==
             styleC.primaryColor &&
+        model.InstanceStore().FindVisual(*chartA)->style.colorMode ==
+            ColorRules::ColorMode::Palette &&
+        model.InstanceStore().FindVisual(*chartA)->style.palette == 2 &&
+        model.InstanceStore().FindVisual(*chartB)->style.palette == 2 &&
+        model.InstanceStore().FindVisual(*chartC)->style.palette == 2 &&
         model.InstanceStore().FindVisual(*chartA)->style.opacity == 90.0 &&
         model.InstanceStore().FindVisual(*chartB)->style.opacity == 90.0 &&
         model.InstanceStore().FindVisual(*chartC)->style.opacity == 90.0,
@@ -2245,6 +2544,26 @@ void TestFunctionWorkspaceLayout()
     Require(BuildProjectionDamageRects(previewTransition) ==
         std::vector<ProjectionSpatialRect>{previewOld, previewNew},
         "Preview damage remains an independent old/new child transition");
+
+    const ProjectionSpatialRect client{0, 0, 800, 600};
+    const ProjectionSpatialRect priorClient{0, 0, 760, 600};
+    const auto firstPresentation = BuildHostedProjectionPresentationDamage(
+        unchanged, client, std::nullopt);
+    Require(firstPresentation == std::vector<ProjectionSpatialRect>{client},
+        "first hosted presentation restores the complete client background");
+    const auto resizedPresentation = BuildHostedProjectionPresentationDamage(
+        unchanged, client, priorClient);
+    Require(resizedPresentation == std::vector<ProjectionSpatialRect>{client},
+        "hosted resize restores newly exposed client background");
+    Require(BuildHostedProjectionPresentationDamage(unchanged, client,
+            client).empty(),
+        "unchanged hosted geometry and client do not redraw the full page");
+    const auto movedPresentation = BuildHostedProjectionPresentationDamage(
+        moved, client, client);
+    Require(movedPresentation ==
+        std::vector<ProjectionSpatialRect>{firstOld, firstNew, secondOld,
+            secondNew},
+        "shared hosted presentation keeps exact old/new move damage");
 }
 
 void TestTransitionPrototype()
@@ -2267,10 +2586,13 @@ void TestTransitionPrototype()
         node->FindPort(kTransitionInputBPortId) &&
         node->FindPort(kTransitionVisualOutputPortId),
         "Transition owns typed A/B inputs and one VisualOutput");
-    Require(node->FindPort(kTransitionInputAPortId)->side == PortSide::Top &&
-        node->FindPort(kTransitionInputBPortId)->side == PortSide::Bottom &&
+    Require(node->FindPort(kTransitionInputAPortId)->side == PortSide::Automatic &&
+        node->FindPort(kTransitionInputBPortId)->side == PortSide::Automatic &&
+        node->FindPort(kTransitionRelationInputAPortId)->side == PortSide::Automatic &&
+        node->FindPort(kTransitionRelationInputBPortId)->side == PortSide::Automatic &&
+        node->FindPort(kTransitionMatrixInputPortId)->side == PortSide::Automatic &&
         node->FindPort(kTransitionVisualOutputPortId)->side == PortSide::Right,
-        "Transition port identities own top/bottom/right orientation");
+        "Transition typed inputs use distinct distributed anchors and output remains right-aligned");
     const auto page = BuildWorkflowProjectionPageModel(
         PageContext(WorkflowId{"workflow.transition.prototype"}, *transition,
             NodeKind::Transition, EditorTarget::Transition),
@@ -2278,16 +2600,21 @@ void TestTransitionPrototype()
     Require(page.CanMutate() && page.pageKind == EditorTarget::Transition,
         "Transition resolves its native hosted projection page");
     const auto& presentation = model.Presentations().at(*transition);
-    const auto top = CalculateNodePortAnchor(presentation,
-        PortDirection::Input, 0, 2, PortSide::Top);
-    const auto bottom = CalculateNodePortAnchor(presentation,
-        PortDirection::Input, 1, 2, PortSide::Bottom);
+    std::vector<WorkflowPoint> inputAnchors;
+    std::size_t inputIndex = 0;
+    for (const auto& port : node->Ports())
+        if (port.direction == PortDirection::Input)
+            inputAnchors.push_back(CalculateNodePortAnchor(presentation,
+                PortDirection::Input, inputIndex++, 5, port.side));
     const auto right = CalculateNodePortAnchor(presentation,
         PortDirection::Output, 0, 1, PortSide::Right);
-    Require(Near(top.y, presentation.position.y) &&
-        Near(bottom.y, presentation.position.y + presentation.height) &&
+    Require(inputAnchors.size() == 5 &&
+        std::adjacent_find(inputAnchors.begin(), inputAnchors.end(),
+            [](const auto& left, const auto& right)
+            { return Near(left.x, right.x) && Near(left.y, right.y); }) ==
+                inputAnchors.end() &&
         Near(right.x, presentation.position.x + presentation.width),
-        "Transition port anchors follow explicit side geometry");
+        "Transition input connectors have unique positions and no typed-port overlap");
 
     auto& runtime = model.Runtime();
     Require(runtime.AddConnection({ConnectionId{"transition.a"}, *first,
@@ -2315,6 +2642,8 @@ void TestTransitionPrototype()
     transitionState.appearance.fluidity = 0.75;
     transitionState.appearance.quality = LiquidQuality::High;
     transitionState.appearance.splitMergeEventProgress = 0.4;
+    transitionState.appearance.colorInteraction.mode =
+        SpatialColorInteractionMode::GradientFuse;
     Require(model.InstanceStore().SetTransitionState(*transition,
             transitionState),
         "Transition state has one node-keyed canonical authority");
@@ -2383,19 +2712,59 @@ void TestTransitionPrototype()
     const auto functionChart = ResolveGeneratedVisual(runtime.Graph(),
         model.InstanceStore(), *transition, TemporalEvaluationContext{0.5});
     Require(functionChart.IsResolved() && functionChart.result->kind ==
-            GeneratedVisualKind::ChartTransition &&
+            GeneratedVisualKind::FunctionChartTransition &&
             functionChart.result->universalTransition &&
             ResolveContextualTransitionMode(
                 *functionChart.result->universalTransition,
                 transitionState.mode) == TransitionMode::FunctionChartTransition,
-        "Function-Chart inputs resolve the dedicated universal geometry path");
+        "Function-Chart generated result retains dedicated typed identity");
+    const auto roseChart = model.CreateNode(WorkflowNodeFactoryKind::Chart,
+        {0, 780});
+    ChartInstanceState pieState{ChartType::Polar, 600, 400, 0};
+    ChartInstanceState roseState{ChartType::Polar, 600, 400, 1};
+    Require(roseChart &&
+            model.InstanceStore().SetChartState(*chart, pieState) ==
+                InstanceStateError::None &&
+            model.InstanceStore().SetChartState(*roseChart, roseState) ==
+                InstanceStateError::None &&
+            model.InstanceStore().FindVisual(*roseChart)->chart.polarStyle == 1,
+        "Polar subtype is retained by canonical workflow chart state");
+    Require(runtime.RemoveConnection(ConnectionId{"transition.a"}) &&
+            runtime.RemoveConnection(ConnectionId{"transition.chart"}) &&
+            runtime.AddConnection({ConnectionId{"transition.pie"}, *chart,
+                kVisualOutputPortId, *transition,
+                kTransitionInputAPortId}).IsValid() &&
+            runtime.AddConnection({ConnectionId{"transition.rose"}, *roseChart,
+                kVisualOutputPortId, *transition,
+                kTransitionInputBPortId}).IsValid(),
+        "Pie/Rose fixture connects two Polar semantic subtypes");
+    transitionState.mode = TransitionMode::ChartTransition;
+    Require(model.InstanceStore().SetTransitionState(*transition,
+            transitionState), "Pie/Rose transition mode is stored");
+    const auto pieRose = ResolveGeneratedVisual(runtime.Graph(),
+        model.InstanceStore(), *transition, TemporalEvaluationContext{0.5});
+    Require(pieRose.IsResolved() && pieRose.result->universalTransition &&
+            pieRose.result->universalTransition->source.kind ==
+                VisualEndpointKind::Pie &&
+            pieRose.result->universalTransition->target.kind ==
+                VisualEndpointKind::Rose &&
+            pieRose.result->universalTransition->bridge.kind ==
+                RepresentationBridgeKind::Fuse &&
+            pieRose.result->universalTransition->spatialInteraction.kind ==
+                SpatialInteractionKind::SpatialFuse,
+        "generated resolver preserves Pie/Rose identity and selects generic radial SpatialFuse");
+    Require(runtime.RemoveConnection(ConnectionId{"transition.pie"}) &&
+            runtime.RemoveConnection(ConnectionId{"transition.rose"}) &&
+            runtime.AddConnection({ConnectionId{"transition.a"}, *first,
+                kFunctionVisualOutputPortId, *transition,
+                kTransitionInputAPortId}).IsValid(),
+        "Transition fixture restores Function A after radial coverage");
     transitionState.mode = TransitionMode::FunctionChartTransition;
     Require(model.InstanceStore().SetTransitionState(*transition,
             transitionState) && model.InstanceStore().FindTransition(
                 *transition)->mode == TransitionMode::FunctionChartTransition,
         "Function-Chart mode round-trips through canonical typed state");
-    Require(runtime.RemoveConnection(ConnectionId{"transition.chart"}) &&
-        runtime.AddConnection({ConnectionId{"transition.b"}, *second,
+    Require(runtime.AddConnection({ConnectionId{"transition.b"}, *second,
             kFunctionVisualOutputPortId, *transition,
             kTransitionInputBPortId}).IsValid(),
         "Transition fixture restores Function B after contextual-mode coverage");
@@ -2431,6 +2800,8 @@ void TestTransitionPrototype()
             strategySelection == TransitionStrategySelection::CurveMorph &&
         model.InstanceStore().FindTransition(clones.front())->appearance.mode ==
             TransitionAppearanceMode::Liquid &&
+        model.InstanceStore().FindTransition(clones.front())->appearance.
+            colorInteraction.mode == SpatialColorInteractionMode::GradientFuse &&
         Near(model.InstanceStore().FindTransition(clones.front())->
             appearance.splitMergeEventProgress, 0.4),
         "Transition clone preserves typed strategy and appearance state");
@@ -2468,16 +2839,33 @@ void TestTransitionPrototype()
         [](const WorkflowSceneCommand& command)
         {
             return command.primitive == WorkflowScenePrimitive::Text &&
-                command.text == "A";
+                command.text == "VISUAL A";
         });
     const bool hasB = std::any_of(scene.commands.begin(), scene.commands.end(),
         [](const WorkflowSceneCommand& command)
         {
             return command.primitive == WorkflowScenePrimitive::Text &&
-                command.text == "B";
+                command.text == "VISUAL B";
         });
-    Require(hasA && hasB,
-        "Workflow scene/export presents stable Transition A/B port labels");
+    const bool hasFormulaA = std::any_of(scene.commands.begin(), scene.commands.end(),
+        [](const WorkflowSceneCommand& command)
+        { return command.primitive == WorkflowScenePrimitive::Text &&
+            command.text == "FORMULA A"; });
+    const bool hasFormulaB = std::any_of(scene.commands.begin(), scene.commands.end(),
+        [](const WorkflowSceneCommand& command)
+        { return command.primitive == WorkflowScenePrimitive::Text &&
+            command.text == "FORMULA B"; });
+    const bool hasMatrix = std::any_of(scene.commands.begin(), scene.commands.end(),
+        [](const WorkflowSceneCommand& command)
+        { return command.primitive == WorkflowScenePrimitive::Text &&
+            command.text == "MATRIX"; });
+    const bool hasFunctionFormula = std::any_of(scene.commands.begin(),
+        scene.commands.end(), [](const WorkflowSceneCommand& command)
+        { return command.primitive == WorkflowScenePrimitive::Text &&
+            command.text == "FORMULA"; });
+    Require(hasA && hasB && hasFormulaA && hasFormulaB && hasMatrix &&
+        hasFunctionFormula,
+        "Workflow scene presents Function and Transition typed port labels");
     Require(model.DeleteNode(clones.front()) &&
         !model.InstanceStore().FindTransition(clones.front()),
         "Transition delete clears presentation, runtime, and instance state");
@@ -2507,6 +2895,421 @@ void TestTransitionPrototype()
     Require(ResolveVisualTargetSet(cyclic.Runtime().Graph(), *cycleA).status ==
             VisualProjectionResolutionStatus::Cycle,
         "generated Visual projection cycles fail closed");
+}
+
+void TestMathematicalAnimationWorkflowIntegration()
+{
+    WorkflowCanvasModel model(WorkflowId{"workflow.math.animation"});
+    const auto a = model.CreateNode(WorkflowNodeFactoryKind::Function, {0, 0});
+    const auto b = model.CreateNode(WorkflowNodeFactoryKind::Function, {0, 220});
+    const auto matrix = model.CreateNode(
+        WorkflowNodeFactoryKind::MatrixSource, {0, 440});
+    const auto transition = model.CreateNode(
+        WorkflowNodeFactoryKind::Transition, {380, 180});
+    const auto output = model.CreateNode(WorkflowNodeFactoryKind::Output,
+        {720, 180});
+    Require(a && b && matrix && transition && output,
+        "mathematical animation fixture creates production Workflow nodes");
+    const auto* functionNode = model.Runtime().Graph().FindNode(*a);
+    const auto* transitionNode = model.Runtime().Graph().FindNode(*transition);
+    Require(functionNode &&
+        functionNode->FindPort(kFunctionVisualOutputPortId) &&
+        functionNode->FindPort(kFunctionRelationOutputPortId) &&
+        functionNode->FindPort(kFunctionVisualOutputPortId)->type ==
+            ValueType::VisualOutput &&
+        functionNode->FindPort(kFunctionRelationOutputPortId)->type ==
+            ValueType::MathematicalRelation && transitionNode &&
+        transitionNode->FindPort(kTransitionRelationInputAPortId) &&
+        transitionNode->FindPort(kTransitionRelationInputBPortId) &&
+        transitionNode->FindPort(kTransitionMatrixInputPortId) &&
+        transitionNode->FindPort(kTransitionInputAPortId) &&
+        transitionNode->FindPort(kTransitionInputBPortId) &&
+        !transitionNode->FindPort(kTransitionInputAPortId)->required &&
+        !transitionNode->FindPort(kTransitionInputBPortId)->required,
+        "production Function and Transition enumerate every distinct typed canvas port");
+
+    const auto relationA = Mathematics::ParseMathematicalRelation(L"y=x+1");
+    const auto relationB = Mathematics::ParseMathematicalRelation(L"y=x+2");
+    Require(relationA.valid && relationB.valid &&
+        model.InstanceStore().SetVisualMathematicalRelation(*a,
+            Mathematics::SerializeMathematicalRelation(relationA.relation)) ==
+                InstanceStateError::None &&
+        model.InstanceStore().SetVisualMathematicalRelation(*b,
+            Mathematics::SerializeMathematicalRelation(relationB.relation)) ==
+                InstanceStateError::None,
+        "formula producers retain canonical serialized mathematical relations");
+    auto& runtime = model.Runtime();
+    Require(runtime.AddConnection({ConnectionId{"math.output"}, *transition,
+            kTransitionVisualOutputPortId, *output,
+            kOutputVisualInputPortId}).IsValid(),
+        "mathematical Transition connects to production Output");
+
+    auto state = *model.InstanceStore().FindTransition(*transition);
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::FormulaConstruction;
+    auto requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.valid && requirements.relationA &&
+        !requirements.relationB && !requirements.visualA &&
+        !requirements.matrix,
+        "shared Formula Construction contract requires relation.a only");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::FormulaTransition;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.relationA && requirements.relationB &&
+        !requirements.visualA && !requirements.matrix,
+        "shared Formula Transition contract requires relation.a and relation.b");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::MatrixConstruction;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.matrix && !requirements.relationA &&
+        !requirements.visualA,
+        "shared Matrix Construction contract requires matrix.in only");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::LinearTransformation;
+    state.mathematicalAnimation.linearTransformation.source =
+        Mathematics::MatrixTransformationSource::Custom;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.valid && !requirements.matrix && !requirements.visualA &&
+        !requirements.relationA,
+        "local Linear Transformation is a self-contained mathematical mode");
+    state.mathematicalAnimation.linearTransformation.source =
+        Mathematics::MatrixTransformationSource::ConnectedMatrix;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.valid && requirements.matrix,
+        "Connected Matrix Linear Transformation requires matrix.in");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::MatrixTransformationSequence;
+    state.mathematicalAnimation.matrixTransformationSequence = {};
+    Mathematics::MatrixTransformationStep sequenceStep;
+    sequenceStep.operation.source =
+        Mathematics::MatrixTransformationSource::Custom;
+    (void)Mathematics::AddMatrixTransformationStep(
+        state.mathematicalAnimation.matrixTransformationSequence, sequenceStep);
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.valid && !requirements.matrix,
+        "local Matrix Transformation Sequence is self-contained");
+    state.mathematicalAnimation.matrixTransformationSequence.steps.front().
+        operation.source = Mathematics::MatrixTransformationSource::ConnectedMatrix;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.valid && requirements.matrix,
+        "a sequence with one Connected Matrix step requires matrix.in");
+    (void)Mathematics::AddMatrixTransformationStep(
+        state.mathematicalAnimation.matrixTransformationSequence, sequenceStep);
+    state.mathematicalAnimation.matrixTransformationSequence.steps.back().
+        operation.source = Mathematics::MatrixTransformationSource::ConnectedMatrix;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(!requirements.valid,
+        "more than one Connected Matrix step fails closed without dynamic ports");
+    state.mathematicalAnimation.matrixTransformationSequence = {};
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::None;
+    requirements = RequiredInputsForTransitionMode(state);
+    Require(requirements.visualA && requirements.visualB &&
+        !requirements.relationA && !requirements.matrix,
+        "legacy Transition contract retains both visual endpoints");
+    const auto setMode = [&](Mathematics::MathematicalAnimationMode mode)
+    {
+        state.mathematicalAnimation.mode = mode;
+        return model.InstanceStore().SetTransitionState(*transition, state) &&
+            runtime.MarkNodeDirty(*transition);
+    };
+
+    Require(model.BeginConnectionDrag(*a, kFunctionVisualOutputPortId) &&
+        model.CompleteConnectionDrag(*transition,
+            kTransitionInputAPortId).IsValid(),
+        "canvas connection API stores the explicitly selected visual ports");
+    const auto wrongEdge = std::find_if(runtime.Graph().Connections().begin(),
+        runtime.Graph().Connections().end(), [&](const auto& entry)
+        {
+            return entry.second.sourceNodeId == *a &&
+                entry.second.targetNodeId == *transition;
+        });
+    Require(wrongEdge != runtime.Graph().Connections().end() &&
+        wrongEdge->second.sourcePortId == kFunctionVisualOutputPortId &&
+        wrongEdge->second.targetPortId == kTransitionInputAPortId &&
+        setMode(Mathematics::MathematicalAnimationMode::FormulaConstruction) &&
+        !runtime.Execute(*output).IsSuccess(),
+        "visual.out to visual.a remains typed but cannot satisfy Formula Construction");
+    const ConnectionId wrongEdgeId = wrongEdge->first;
+    Require(runtime.RemoveConnection(wrongEdgeId) &&
+        model.BeginConnectionDrag(*a, kFunctionRelationOutputPortId) &&
+        model.CompleteConnectionDrag(*transition,
+            kTransitionRelationInputAPortId).IsValid(),
+        "normal canvas drag API connects FORMULA to FORMULA A");
+    const auto relationEdge = std::find_if(runtime.Graph().Connections().begin(),
+        runtime.Graph().Connections().end(), [&](const auto& entry)
+        {
+            return entry.second.sourceNodeId == *a &&
+                entry.second.targetNodeId == *transition;
+        });
+    Require(relationEdge != runtime.Graph().Connections().end() &&
+        relationEdge->second.sourcePortId == kFunctionRelationOutputPortId &&
+        relationEdge->second.targetPortId == kTransitionRelationInputAPortId &&
+        runtime.Execute(*output).IsSuccess(),
+        "stored relation.out to relation.a edge satisfies Formula Construction and Output");
+    const ConnectionId relationAEdgeId = relationEdge->first;
+    WorkflowSceneBuildOptions sceneOptions;
+    sceneOptions.clip = {-100, -100, 1200, 900};
+    const auto formulaScene = BuildWorkflowScene(model, sceneOptions);
+    const auto formulaACommand = std::find_if(formulaScene.commands.begin(),
+        formulaScene.commands.end(), [](const auto& command)
+        { return command.primitive == WorkflowScenePrimitive::Text &&
+            command.text == "FORMULA A"; });
+    const auto visualACommand = std::find_if(formulaScene.commands.begin(),
+        formulaScene.commands.end(), [](const auto& command)
+        { return command.primitive == WorkflowScenePrimitive::Text &&
+            command.text == "VISUAL A"; });
+    Require(formulaACommand != formulaScene.commands.end() &&
+        visualACommand != formulaScene.commands.end() &&
+        formulaACommand->color.green > visualACommand->color.green,
+        "Formula Construction emphasizes FORMULA A while retaining visible incompatible ports");
+    auto generated = ResolveGeneratedVisual(runtime.Graph(),
+        model.InstanceStore(), *transition, TemporalEvaluationContext{0.5});
+    Require(generated.IsResolved() && generated.result->mathematicalGeometry,
+        "single-input Formula Construction resolves Preview/Formal geometry");
+
+    Require(setMode(Mathematics::MathematicalAnimationMode::FormulaTransition) &&
+        !runtime.Execute(*output).IsSuccess(),
+        "Formula Transition fails closed when relation.b is missing");
+    generated = ResolveGeneratedVisual(runtime.Graph(), model.InstanceStore(),
+        *transition, TemporalEvaluationContext{0.5});
+    Require(generated.status == GeneratedVisualResolutionStatus::MissingInput,
+        "resolver agrees that two-input Formula Transition is incomplete");
+    Require(runtime.AddConnection({ConnectionId{"math.b"}, *b,
+            kFunctionRelationOutputPortId, *transition,
+            kTransitionRelationInputBPortId}).IsValid() &&
+        runtime.Execute(*output).IsSuccess(),
+        "Formula Transition succeeds after relation.b is connected");
+
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::FormulaTransition;
+    state.mathematicalAnimation.formulaStepDelay = 0.35;
+    state.mathematicalAnimation.durationSeconds = 6.0;
+    state.easing = Animation::AnimationCurve::EaseInOut;
+    Require(model.InstanceStore().SetTransitionState(*transition, state) &&
+        runtime.MarkNodeDirty(*transition) &&
+        Near(model.InstanceStore().FindTransition(*transition)->
+            mathematicalAnimation.formulaStepDelay, 0.35),
+        "Formula Step Delay and animation configuration round-trip through canonical state");
+    for (double progress : {0.0, 0.5, 1.0})
+    {
+        const auto generatedFrame = ResolveGeneratedVisual(runtime.Graph(),
+            model.InstanceStore(), *transition,
+            TemporalEvaluationContext{progress});
+        Require(generatedFrame.IsResolved() &&
+            generatedFrame.result->mathematicalGeometry &&
+            generatedFrame.result->mathematicalGeometry->valid,
+            "formula transition resolves shared evaluated mathematical geometry");
+    }
+
+    Require(runtime.RemoveConnection(relationAEdgeId) &&
+        runtime.RemoveConnection(ConnectionId{"math.b"}) &&
+        runtime.AddConnection({ConnectionId{"math.matrix"}, *matrix,
+            kMatrixSourceOutputPortId, *transition,
+            kTransitionMatrixInputPortId}).IsValid(),
+        "Matrix source replaces formula inputs through its typed port");
+    MatrixSourceController matrixController(*matrix, model.InstanceStore(),
+        runtime);
+    Require(matrixController.Import(MatrixData(2, 2, {1, 2, 3, 4})),
+        "Matrix source stores canonical 2x2 input");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::MatrixConstruction;
+    state.mathematicalAnimation.cellOrder = Mathematics::MatrixCellOrder::RowMajor;
+    Require(model.InstanceStore().SetTransitionState(*transition, state) &&
+        runtime.MarkNodeDirty(*transition) && runtime.Execute(*output).IsSuccess(),
+        "matrix-only Transition evaluates through the production Output graph");
+    for (double offset : {-0.25, 0.0, 0.25})
+    {
+        state.mathematicalAnimation.frameElementOffset = offset;
+        Require(model.InstanceStore().SetTransitionState(*transition, state) &&
+            runtime.MarkNodeDirty(*transition) &&
+            Near(model.InstanceStore().FindTransition(*transition)->
+                mathematicalAnimation.frameElementOffset, offset),
+            "signed Matrix frame/element offset round-trips");
+        const auto generated = ResolveGeneratedVisual(runtime.Graph(),
+            model.InstanceStore(), *transition, TemporalEvaluationContext{0.5});
+        Require(generated.IsResolved() && generated.result->mathematicalGeometry &&
+            generated.result->mathematicalGeometry->valid,
+            "Matrix construction resolves shared evaluated geometry");
+    }
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::LinearTransformation;
+    state.mathematicalAnimation.linearTransformation.source =
+        Mathematics::MatrixTransformationSource::ConnectedMatrix;
+    Require(model.InstanceStore().SetTransitionState(*transition, state) &&
+        runtime.MarkNodeDirty(*transition) && runtime.Execute(*output).IsSuccess(),
+        "connected 2x2 Linear Transformation executes through typed Matrix port");
+    auto linearFrame = ResolveGeneratedVisual(runtime.Graph(),
+        model.InstanceStore(), *transition, TemporalEvaluationContext{0.5});
+    Require(linearFrame.IsResolved() && linearFrame.result->mathematicalGeometry &&
+        linearFrame.result->mathematicalGeometry->valid,
+        "connected 2x2 Linear Transformation produces shared geometry");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::MatrixTransformationSequence;
+    state.mathematicalAnimation.matrixTransformationSequence = {};
+    Mathematics::MatrixTransformationStep connectedStep;
+    connectedStep.operation.source =
+        Mathematics::MatrixTransformationSource::ConnectedMatrix;
+    connectedStep.durationSeconds = 1.0;
+    Mathematics::MatrixTransformationStep shearStep;
+    shearStep.operation.source = Mathematics::MatrixTransformationSource::Shear;
+    shearStep.operation.shearFactor = 0.5;
+    shearStep.durationSeconds = 2.0;
+    (void)Mathematics::AddMatrixTransformationStep(
+        state.mathematicalAnimation.matrixTransformationSequence, connectedStep);
+    (void)Mathematics::AddMatrixTransformationStep(
+        state.mathematicalAnimation.matrixTransformationSequence, shearStep);
+    Require(model.InstanceStore().SetTransitionState(*transition,state) &&
+        runtime.MarkNodeDirty(*transition) && runtime.Execute(*output).IsSuccess(),
+        "multi-stage sequence resolves through the existing typed Matrix input");
+    const auto sequenceFrame=ResolveGeneratedVisual(runtime.Graph(),
+        model.InstanceStore(),*transition,TemporalEvaluationContext{0.5});
+    Require(sequenceFrame.IsResolved() &&
+        sequenceFrame.result->mathematicalGeometry &&
+        sequenceFrame.result->mathematicalGeometry->valid,
+        "multi-stage sequence Preview uses shared cumulative geometry");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::LinearTransformation;
+    state.mathematicalAnimation.linearTransformation.source =
+        Mathematics::MatrixTransformationSource::ConnectedMatrix;
+    Require(matrixController.Import(MatrixData(1,4,{1,0,0,1})) &&
+        runtime.MarkNodeDirty(*transition) && runtime.Execute(*output).IsSuccess(),
+        "non-2x2 typed Matrix remains a valid upstream runtime value");
+    linearFrame = ResolveGeneratedVisual(runtime.Graph(), model.InstanceStore(),
+        *transition, TemporalEvaluationContext{0.5});
+    Require(!linearFrame.IsResolved(),
+        "connected non-2x2 Linear Transformation fails closed in resolver");
+
+    state.mathematicalAnimation.durationSeconds = 0.0;
+    Require(!model.InstanceStore().SetTransitionState(*transition, state),
+        "invalid mathematical animation configuration fails closed");
+    state.mathematicalAnimation.durationSeconds = 6.0;
+    state.mathematicalAnimation.frameElementOffset = -0.25;
+    Require(model.InstanceStore().SetTransitionState(*transition, state),
+        "valid mathematical state restores after fail-closed coverage");
+
+    Require(runtime.RemoveConnection(ConnectionId{"math.matrix"}) &&
+        setMode(Mathematics::MathematicalAnimationMode::FormulaConstruction) &&
+        !runtime.Execute(*output).IsSuccess(),
+        "Formula Construction with no typed relation input fails closed");
+
+    Require(runtime.AddConnection({ConnectionId{"legacy.a"}, *a,
+            kFunctionVisualOutputPortId, *transition,
+            kTransitionInputAPortId}).IsValid() &&
+        setMode(Mathematics::MathematicalAnimationMode::None) &&
+        !runtime.Execute(*output).IsSuccess(),
+        "legacy visual Transition retains its required A/B endpoint contract");
+    Require(runtime.AddConnection({ConnectionId{"legacy.b"}, *b,
+            kFunctionVisualOutputPortId, *transition,
+            kTransitionInputBPortId}).IsValid() &&
+        runtime.Execute(*output).IsSuccess(),
+        "legacy visual Transition succeeds with both typed visual endpoints");
+
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::MatrixConstruction;
+    Require(model.InstanceStore().SetTransitionState(*transition, state),
+        "Matrix state restores before clone/copy persistence coverage");
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::LinearTransformation;
+    state.mathematicalAnimation.linearTransformation.source =
+        Mathematics::MatrixTransformationSource::Shear;
+    state.mathematicalAnimation.linearTransformation.shearAxis =
+        Mathematics::MatrixShearAxis::Y;
+    state.mathematicalAnimation.linearTransformation.shearFactor = 1.75;
+    state.mathematicalAnimation.linearTransformation.customExpressionsEnabled=true;
+    state.mathematicalAnimation.linearTransformation.customExpressions={
+        L"cos(2*pi*t)",L"-sin(2*pi*t)",L"sin(2*pi*t)",L"cos(2*pi*t)"};
+    state.mathematicalAnimation.linearTransformation.view.showSourceGhost = false;
+    state.mathematicalAnimation.linearTransformation.shape =
+        Mathematics::LinearTransformShape::Triangle;
+    state.mathematicalAnimation.linearTransformation.object.type =
+        Mathematics::MatrixTransformObjectType::FunctionCurve;
+    state.mathematicalAnimation.linearTransformation.object.functionExpression=L"x^2";
+    state.mathematicalAnimation.linearTransformation.object.functionXMin=-2.0;
+    state.mathematicalAnimation.linearTransformation.object.functionXMax=3.0;
+    state.mathematicalAnimation.linearTransformation.view.showReferenceAxes=false;
+    state.mathematicalAnimation.linearTransformation.view.showBasisGrid=true;
+    state.mathematicalAnimation.linearTransformation.object.vectorMode=
+        Mathematics::VectorTransformationMode::DirectTransition;
+    state.mathematicalAnimation.linearTransformation.object.vectorTransition=
+        {{-2.0,1.0},{4.0,-3.0}};
+    Require(model.InstanceStore().SetTransitionState(*transition, state),
+        "Linear Transformation canonical state commits before clone");
+    const auto clones = model.CloneNodes({*transition}, {80, 80});
+    const auto* cloned = clones.size() == 1
+        ? model.InstanceStore().FindTransition(clones.front()) : nullptr;
+    Require(cloned && cloned->mathematicalAnimation.mode ==
+            Mathematics::MathematicalAnimationMode::LinearTransformation &&
+        cloned->mathematicalAnimation.cellOrder ==
+            Mathematics::MatrixCellOrder::RowMajor &&
+        Near(cloned->mathematicalAnimation.formulaStepDelay, 0.35) &&
+        Near(cloned->mathematicalAnimation.frameElementOffset, -0.25) &&
+        Near(cloned->mathematicalAnimation.durationSeconds, 6.0) &&
+        cloned->mathematicalAnimation.linearTransformation.source ==
+            Mathematics::MatrixTransformationSource::Shear &&
+        cloned->mathematicalAnimation.linearTransformation.shearAxis ==
+            Mathematics::MatrixShearAxis::Y &&
+        Near(cloned->mathematicalAnimation.linearTransformation.shearFactor, 1.75) &&
+        cloned->mathematicalAnimation.linearTransformation.
+            customExpressionsEnabled &&
+        cloned->mathematicalAnimation.linearTransformation.
+            customExpressions.a==L"cos(2*pi*t)" &&
+        !cloned->mathematicalAnimation.linearTransformation.view.showSourceGhost &&
+        !cloned->mathematicalAnimation.linearTransformation.view.showReferenceAxes &&
+        cloned->mathematicalAnimation.linearTransformation.view.showBasisGrid &&
+        cloned->mathematicalAnimation.linearTransformation.shape ==
+            Mathematics::LinearTransformShape::Triangle &&
+        cloned->mathematicalAnimation.linearTransformation.object.type==
+            Mathematics::MatrixTransformObjectType::FunctionCurve &&
+        cloned->mathematicalAnimation.linearTransformation.object.functionExpression==L"x^2" &&
+        cloned->mathematicalAnimation.linearTransformation.object.vectorMode==
+            Mathematics::VectorTransformationMode::DirectTransition &&
+        Near(cloned->mathematicalAnimation.linearTransformation.object.
+            vectorTransition.target.y,-3.0) &&
+        Near(cloned->mathematicalAnimation.linearTransformation.object.functionXMax,3.0),
+        "clone/copy persistence retains canonical mathematical animation configuration");
+
+    state.mathematicalAnimation.mode =
+        Mathematics::MathematicalAnimationMode::MatrixTransformationSequence;
+    state.mathematicalAnimation.matrixTransformationSequence = {};
+    Mathematics::MatrixTransformationStep persisted;
+    persisted.operation.source = Mathematics::MatrixTransformationSource::Custom;
+    persisted.operation.customExpressionsEnabled=true;
+    persisted.operation.customExpressions={L"1",L"t",L"0",L"1"};
+    persisted.durationSeconds = 2.5;
+    persisted.easing = 3;
+    const auto persistedId=Mathematics::AddMatrixTransformationStep(
+        state.mathematicalAnimation.matrixTransformationSequence,persisted);
+    state.mathematicalAnimation.matrixTransformationSequence.presentation.
+        view.showSourceGhost=false;
+    state.mathematicalAnimation.matrixTransformationSequence.object.type=
+        Mathematics::MatrixTransformObjectType::Image;
+    state.mathematicalAnimation.matrixTransformationSequence.object.imagePath=
+        L"sequence-operand.png";
+    Require(persistedId!=0 &&
+        model.InstanceStore().SetTransitionState(*transition,state),
+        "canonical sequence commits before clone/copy coverage");
+    const auto sequenceClones=model.CloneNodes({*transition},{120,120});
+    const auto* sequenceClone=sequenceClones.size()==1?
+        model.InstanceStore().FindTransition(sequenceClones.front()):nullptr;
+    Require(sequenceClone && sequenceClone->mathematicalAnimation.mode==
+            Mathematics::MathematicalAnimationMode::MatrixTransformationSequence &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.steps.size()==1 &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.steps[0].id==persistedId &&
+        Near(sequenceClone->mathematicalAnimation.matrixTransformationSequence.steps[0].
+            durationSeconds,2.5) &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.steps[0].easing==3 &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.steps[0].
+            operation.customExpressionsEnabled &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.steps[0].
+            operation.customExpressions.b==L"t" &&
+        !sequenceClone->mathematicalAnimation.matrixTransformationSequence.presentation.
+            view.showSourceGhost &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.object.type==
+            Mathematics::MatrixTransformObjectType::Image &&
+        sequenceClone->mathematicalAnimation.matrixTransformationSequence.object.imagePath==
+            L"sequence-operand.png",
+        "clone/copy retains step ids, timing, easing and sequence presentation");
 }
 
 void TestEditorLocalPreviewRuntime()
@@ -2637,6 +3440,701 @@ void TestEditorLocalPreviewRuntime()
             PreviewDirtyReason::TransitionTime) && !dirty.IsDirty(),
         "Preview invalidation combines reasons and consumes them once");
 }
+
+void TestWorkflowOrganizationAndRouting()
+{
+    WorkflowCanvasModel model(WorkflowId{"workflow.organization"});
+    const auto data = model.CreateNode(WorkflowNodeFactoryKind::Data, {0, 80});
+    const auto chart = model.CreateNode(WorkflowNodeFactoryKind::Chart, {360, 80});
+    const auto style = model.CreateNode(WorkflowNodeFactoryKind::Style, {720, 220});
+    Require(data && chart && style, "organization fixture nodes created");
+    Require(model.BeginConnectionDrag(*data, PortId{"series.out"}) &&
+        model.CompleteConnectionDrag(*chart, PortId{"series.in"}).IsValid(),
+        "organization fixture semantic edge created");
+    const ConnectionId edge = model.Runtime().Graph().Connections().begin()->first;
+    const std::size_t semanticNodes = model.Runtime().Graph().Nodes().size();
+    const std::size_t semanticEdges = model.Runtime().Graph().Connections().size();
+
+    const std::array<WorkflowPoint, 2> controls{{{210, 10}, {300, 260}}};
+    Require(model.SetConnectionManualRoute(edge, controls) &&
+        model.ConnectionRoute(edge).mode == EdgeRouteMode::Manual,
+        "manual route is typed presentation state");
+    Require(model.Runtime().Graph().Nodes().size() == semanticNodes &&
+        model.Runtime().Graph().Connections().size() == semanticEdges,
+        "manual routing cannot mutate semantic graph");
+    const WorkflowSceneTransform identity{};
+    const auto manual = ResolveWorkflowConnectionPresentation(model,
+        model.Runtime().Graph().Connections().begin()->second, identity);
+    Require(manual.visible && manual.manualHandles.size() == 2 &&
+        manual.route.points[1] == controls[0] && manual.route.points[2] == controls[1],
+        "manual canvas-space controls deterministically define visible route");
+    Require(manual.controlGuides.size() == 2 && manual.curveSegments.size() == 1,
+        "selected Curve Manual presentation exposes guides and a cubic segment");
+
+    const WorkflowPoint source = manual.curveSegments.front().points[0];
+    const WorkflowPoint target = manual.curveSegments.back().points[3];
+    const auto automatic = CalculateWorkflowConnectionRoute(source, target,
+        WorkflowConnectionStyle::Curve);
+    auto curveRoute = MaterializeManualRoute(WorkflowConnectionStyle::Curve,
+        source, target, automatic);
+    Require(curveRoute.curve && curveRoute.curve->segments.size() == 1 &&
+        curveRoute.curve->segments[0].control1 == automatic.points[1] &&
+        curveRoute.curve->segments[0].control2 == automatic.points[2],
+        "Auto to Curve Manual preserves the exact initial cubic geometry");
+    Require(MoveCurveManualHandle(curveRoute,
+        WorkflowConnectionPresentation::HandleKind::CurveControl1, 0,
+        {controls[0].x + 15, controls[0].y + 10}),
+        "Curve control handle drag updates typed curve state");
+    Require(InsertCurveManualAnchor(curveRoute, source, target,
+        {(source.x + target.x) * 0.5, (source.y + target.y) * 0.5}) &&
+        curveRoute.curve->segments.size() == 2,
+        "nearest-segment De Casteljau insertion creates two cubic segments");
+    const WorkflowPoint split = curveRoute.curve->segments[0].endAnchor;
+    Require(split == curveRoute.curve->segments[0].endAnchor &&
+        curveRoute.curve->segments[1].endAnchor == target,
+        "curve insertion preserves exact endpoints and a shared interior anchor");
+    Require(RemoveCurveManualAnchor(curveRoute, 0) &&
+        curveRoute.curve->segments.size() == 1 &&
+        !RemoveCurveManualAnchor(curveRoute, 0),
+        "curve anchor removal merges locally and protects the minimum segment");
+
+    const auto orthAuto = CalculateWorkflowConnectionRoute(source, target,
+        WorkflowConnectionStyle::Orthogonal);
+    auto orthRoute = MaterializeManualRoute(WorkflowConnectionStyle::Orthogonal,
+        source, target, orthAuto);
+    Require(orthRoute.orthogonal && orthRoute.orthogonal->interiorPoints.size() >= 2,
+        "Auto to Orthogonal Manual materializes ordered bend points");
+    const auto orthBefore = orthRoute.orthogonal->interiorPoints;
+    Require(MoveOrthogonalManualSegment(orthRoute, 1,
+        orthBefore[0].x + 25.0),
+        "orthogonal interior segment drag updates its single axis");
+    const auto& orthAfter = orthRoute.orthogonal->interiorPoints;
+    Require((Near(orthAfter[0].x, orthAfter[1].x) ||
+        Near(orthAfter[0].y, orthAfter[1].y)),
+        "orthogonal segment remains axis aligned after drag");
+
+    EdgeRoutePresentation separated = curveRoute;
+    separated.orthogonal = orthRoute.orthogonal;
+    Require(model.SetConnectionRoutePresentation(edge, separated),
+        "style-specific manual states can coexist on one presentation edge");
+    const auto separatedStored = model.ConnectionRoute(edge);
+    Require(separatedStored.curve == separated.curve &&
+        separatedStored.orthogonal == separated.orthogonal,
+        "Curve and Orthogonal manual state are retained without reinterpretation");
+    Require(model.ResetConnectionRoute(edge) &&
+        model.ConnectionRoute(edge).mode == EdgeRouteMode::Auto,
+        "reset restores deterministic auto routing");
+    Require(model.ConnectionRoute(edge).curve == separated.curve &&
+        model.ConnectionRoute(edge).orthogonal == separated.orthogonal,
+        "Reset Auto preserves independent manual edits for an explicit return");
+    separated.mode = EdgeRouteMode::Manual;
+    Require(model.SetConnectionRoutePresentation(edge, separated) &&
+        model.SetConnectionStyle(edge, WorkflowConnectionStyle::Orthogonal),
+        "manual route can switch to its retained Orthogonal state");
+    const auto orthPresentation = ResolveWorkflowConnectionPresentation(model,
+        model.Runtime().Graph().Connections().begin()->second, identity);
+    Require(orthPresentation.route.style == WorkflowConnectionStyle::Orthogonal &&
+        orthPresentation.curveSegments.empty(),
+        "style switching resolves only the matching typed route representation");
+    Require(model.SetConnectionStyle(edge, WorkflowConnectionStyle::Curve),
+        "manual route switches back to Curve");
+    const auto curvePresentation = ResolveWorkflowConnectionPresentation(model,
+        model.Runtime().Graph().Connections().begin()->second, identity);
+    Require(curvePresentation.curveSegments.size() == 1 &&
+        model.ConnectionRoute(edge).orthogonal == separated.orthogonal,
+        "switching back restores Curve while retaining Orthogonal state");
+
+    const auto first = model.CreateSection({-30, 20});
+    const auto second = model.CreateSection({680, 180});
+    Require(first && second && model.AddNodesToSection(*first, {*data}) &&
+        model.AddNodesToSection(*second, {*style}),
+        "explicit section membership accepts nodes");
+    Require(model.SetSectionCollapsed(*first, true) && !model.IsNodeVisible(*data),
+        "collapsed section hides members in presentation only");
+    const auto collapsed = ResolveWorkflowConnectionPresentation(model,
+        model.Runtime().Graph().Connections().begin()->second, identity);
+    Require(collapsed.visible && collapsed.boundaryProxyCount == 1,
+        "cross-boundary semantic edge derives one collapsed boundary proxy");
+    Require(model.Runtime().Graph().Nodes().size() == semanticNodes &&
+        model.Runtime().Graph().Connections().size() == semanticEdges,
+        "collapse and proxy derivation preserve semantic graph");
+    Require(model.SetSectionCollapsed(*first, false) && model.IsNodeVisible(*data),
+        "expand restores member presentation");
+    const auto expanded = ResolveWorkflowConnectionPresentation(model,
+        model.Runtime().Graph().Connections().begin()->second, identity);
+    Require(expanded.curveSegments.size() == curvePresentation.curveSegments.size() &&
+        expanded.curveSegments.front().points ==
+            curvePresentation.curveSegments.front().points &&
+        model.ConnectionRoute(edge) == separated,
+        "collapsed boundary proxy is temporary and expansion restores manual geometry");
+    const auto merged = model.MergeSections({*first, *second});
+    Require(merged && model.Sections().size() == 1 &&
+        model.Sections().at(*merged).members.contains(*data) &&
+        model.Sections().at(*merged).members.contains(*style),
+        "section merge preserves explicit membership union");
+
+    std::vector<NodeId> selection{*data, *chart, *style};
+    Require(model.AlignNodes(selection, WorkflowAlignment::Top),
+        "multi-selection alignment succeeds");
+    Require(Near(model.Presentations().at(*data).position.y,
+        model.Presentations().at(*chart).position.y) &&
+        Near(model.Presentations().at(*chart).position.y,
+            model.Presentations().at(*style).position.y),
+        "alignment is deterministic");
+    Require(model.DistributeNodes(selection, WorkflowDistribution::Horizontal),
+        "three-node distribution succeeds");
+    Require(model.FitSelection(selection, 900, 600),
+        "fit selection updates viewport without semantic mutation");
+    Require(model.Runtime().Graph().Nodes().size() == semanticNodes &&
+        model.Runtime().Graph().Connections().size() == semanticEdges,
+        "organization commands remain presentation-only");
+
+    const auto clones = model.CloneNodes({*data, *chart}, {40, 40});
+    Require(clones.size() == 2,
+        "existing canonical clone path supports duplicate selection");
+    const auto clonedEdge = std::find_if(
+        model.Runtime().Graph().Connections().begin(),
+        model.Runtime().Graph().Connections().end(),
+        [&](const auto& entry) { return entry.first != edge; });
+    Require(clonedEdge != model.Runtime().Graph().Connections().end(),
+        "duplicate selection clones the internal connection");
+    const auto clonedRoute = model.ConnectionRoute(clonedEdge->first);
+    Require(clonedRoute.mode == EdgeRouteMode::Manual && clonedRoute.curve &&
+        clonedRoute.orthogonal &&
+        Near(clonedRoute.curve->segments[0].control1.x,
+            separated.curve->segments[0].control1.x + 40.0) &&
+        Near(clonedRoute.orthogonal->interiorPoints[0].y,
+            separated.orthogonal->interiorPoints[0].y + 40.0),
+        "duplicate copies both style-specific manual states with the node offset");
+
+    WorkflowSceneBuildOptions editorOptions;
+    editorOptions.clip = {-100, -100, 1400, 900};
+    editorOptions.target = WorkflowPresentationTarget::Editor;
+    const std::optional<ConnectionId> selectedEdge{edge};
+    editorOptions.selectedConnection = &selectedEdge;
+    const auto editorScene = BuildWorkflowScene(model, editorOptions);
+    Require(std::any_of(editorScene.commands.begin(), editorScene.commands.end(),
+        [](const auto& command) { return command.role == WorkflowSceneRole::RouteGuide; }),
+        "selected Curve Manual editor scene contains control guides");
+    editorOptions.target = WorkflowPresentationTarget::Export;
+    const auto exportScene = BuildWorkflowScene(model, editorOptions);
+    Require(std::none_of(exportScene.commands.begin(), exportScene.commands.end(),
+        [](const auto& command) { return command.role == WorkflowSceneRole::RouteGuide ||
+            command.role == WorkflowSceneRole::RouteHandle; }),
+        "export renders the actual manual path without editor guides or handles");
+}
+
+void TestWorkflowPresentationPersistenceAndHistory()
+{
+    WorkflowCanvasModel model(WorkflowId{"workflow.presentation.persistence"});
+    const auto data = model.CreateNode(WorkflowNodeFactoryKind::Data, {20, 40});
+    const auto chart = model.CreateNode(WorkflowNodeFactoryKind::Chart, {420, 180});
+    Require(data && chart && model.BeginConnectionDrag(*data, PortId{"series.out"}) &&
+        model.CompleteConnectionDrag(*chart, PortId{"series.in"}).IsValid(),
+        "presentation fixture creates stable semantic graph");
+    const ConnectionId edge = model.Runtime().Graph().Connections().begin()->first;
+    EdgeRoutePresentation route;
+    route.mode = EdgeRouteMode::Manual;
+    route.curve = EdgeRoutePresentation::CurveManualRoute{{
+        {{120, 60}, {220, 120}, {420, 180}}}};
+    route.orthogonal = EdgeRoutePresentation::OrthogonalManualRoute{
+        {{140, 80}, {300, 80}, {300, 160}}, true, false};
+    Require(model.SetConnectionRoutePresentation(edge, route) &&
+        model.SetConnectionStyle(edge, WorkflowConnectionStyle::Orthogonal),
+        "both style-specific manual route drafts are retained");
+    Require(model.ResizeNode(*data, 310, 170), "node size is durable presentation");
+    const auto section = model.CreateSection({-40, -30});
+    Require(section && model.RenameSection(*section, "Analysis") &&
+        model.AddNodesToSection(*section, {*data, *chart}),
+        "section identity title and membership are configured");
+    WorkflowSectionStyle sectionStyle;
+    sectionStyle.backgroundColor = {10, 20, 30};
+    sectionStyle.backgroundOpacity = 0.42;
+    sectionStyle.borderColor = {40, 50, 60};
+    sectionStyle.borderOpacity = 0.75;
+    sectionStyle.borderWidth = 3.0;
+    sectionStyle.titleColor = {70, 80, 90};
+    Require(model.SetSectionStyle(*section, sectionStyle) &&
+        model.SetSectionCollapsed(*section, true),
+        "section collapse and style are durable presentation");
+    model.Viewport().SetView({63, -27}, 1.4);
+
+    const auto document = CaptureWorkflowPresentation(model);
+    const auto bytes = SerializeWorkflowPresentation(document);
+    Require(!bytes.empty() && bytes == SerializeWorkflowPresentation(document),
+        "presentation serialization is deterministic");
+    WorkflowPresentationDocument decoded;
+    Require(DeserializeWorkflowPresentation(bytes, decoded).IsSuccess() && decoded == document,
+        "versioned presentation document round-trips exactly");
+
+    WorkflowCanvasModel restored(WorkflowId{"workflow.presentation.restored"});
+    const auto restoredData = restored.CreateNode(WorkflowNodeFactoryKind::Data, {0, 0});
+    const auto restoredChart = restored.CreateNode(WorkflowNodeFactoryKind::Chart, {0, 0});
+    Require(restoredData && restoredChart &&
+        restored.BeginConnectionDrag(*restoredData, PortId{"series.out"}) &&
+        restored.CompleteConnectionDrag(*restoredChart, PortId{"series.in"}).IsValid(),
+        "restore fixture reproduces stable semantic identities");
+    const auto load = RestoreWorkflowPresentation(restored, decoded);
+    Require(load.IsSuccess() && CaptureWorkflowPresentation(restored) == document,
+        "node edge section and viewport presentation restore atomically");
+    Require(restored.ConnectionRoute(edge).curve == route.curve &&
+        restored.ConnectionRoute(edge).orthogonal == route.orthogonal,
+        "Curve and Orthogonal manual drafts both survive reload");
+    Require(!restored.IsNodeVisible(*restoredData) &&
+        restored.SetSectionCollapsed(*section, false) &&
+        restored.IsNodeVisible(*restoredData),
+        "collapsed section proxy state is derived and expansion restores members");
+
+    auto invalidIdentity = document;
+    invalidIdentity.nodes.front().nodeId = NodeId{"missing.node"};
+    const auto beforeRejectedLoad = CaptureWorkflowPresentation(restored);
+    Require(RestoreWorkflowPresentation(restored, invalidIdentity).status ==
+        WorkflowPresentationLoadStatus::IdentityMismatch &&
+        CaptureWorkflowPresentation(restored) == beforeRejectedLoad,
+        "missing presentation identity fails closed without partial mutation");
+    auto newer = bytes;
+    const std::uint32_t newerVersion = kWorkflowPresentationSchemaVersion + 1;
+    std::memcpy(newer.data() + sizeof(std::uint32_t), &newerVersion,
+        sizeof(newerVersion));
+    Require(DeserializeWorkflowPresentation(newer, decoded).status ==
+        WorkflowPresentationLoadStatus::UnsupportedVersion,
+        "unknown presentation schema version fails closed");
+    auto truncated = bytes;
+    truncated.pop_back();
+    Require(DeserializeWorkflowPresentation(truncated, decoded).status ==
+        WorkflowPresentationLoadStatus::Malformed,
+        "malformed bounded payload fails safely");
+    Require(DeserializeWorkflowPresentation({}, decoded).status ==
+        WorkflowPresentationLoadStatus::NotPresent,
+        "legacy project without presentation payload remains an explicit no-op fallback");
+    auto recoverable = document;
+    recoverable.connections.front().route.mode = EdgeRouteMode::Manual;
+    recoverable.connections.front().route.orthogonal.reset();
+    const auto recovered = RestoreWorkflowPresentation(restored, recoverable);
+    Require(recovered.IsSuccess() && recovered.recoveredAutoRoutes == 1 &&
+        restored.ConnectionRoute(edge).mode == EdgeRouteMode::Auto,
+        "invalid style-specific route recovers deterministically to Auto");
+    Require(RestoreWorkflowPresentation(restored, document).IsSuccess(),
+        "valid fixture restores after route recovery test");
+
+    WorkflowPresentationHistory history(restored);
+    history.MarkSaved();
+    DataModel::DatasetChartMapping presentationMapping;
+    presentationMapping.parallelPresentationMode =
+        DataModel::DatasetParallelPresentationMode::Tabbed;
+    presentationMapping.activeSeriesIdentity = "resource:a";
+    presentationMapping.barLayoutMode =
+        DataModel::DatasetBarLayoutMode::Stacked;
+    presentationMapping.histogramMode =
+        DataModel::DatasetHistogramMode::RelativeFrequency;
+    presentationMapping.histogramBinCount = 12;
+    presentationMapping.histogramEdges = {0.0, 2.0, 5.0};
+    presentationMapping.tabType = DataModel::DatasetTabType::DataView;
+    presentationMapping.dataViewDimensionColumnId = "year";
+    presentationMapping.activeDataViewIdentity = "dataset\x1fview\x1fyear\x1fnumeric:2025";
+    presentationMapping.dataViewOrdering =
+        DataModel::DatasetViewOrdering::KeyAscending;
+    presentationMapping.dataViewMissingKeyPolicy =
+        DataModel::DatasetMissingKeyPolicy::SeparateTab;
+    presentationMapping.dataViewTransitionEffect =
+        DataModel::DatasetViewTransitionEffect::Reveal;
+    presentationMapping.dataViewTransitionDurationMilliseconds = 450;
+    presentationMapping.dataViewTransitionEasing = 1;
+    Require(history.Execute("Select Dataset presentation", [&]
+        { return restored.InstanceStore().SetDatasetChartMapping(
+            *restoredChart, presentationMapping) == InstanceStateError::None; }) &&
+        history.Undo() && restored.InstanceStore().FindVisual(*restoredChart)->
+            datasetChartMapping.parallelPresentationMode ==
+                DataModel::DatasetParallelPresentationMode::Combined &&
+        history.Redo() && restored.InstanceStore().FindVisual(*restoredChart)->
+            datasetChartMapping == presentationMapping,
+        "Dataset presentation, Data View, transition, bar layout, and histogram settings participate in canonical Undo/Redo");
+    history.ResetAfterLoad();
+    history.MarkSaved();
+    const auto originalPosition = restored.Presentations().at(*restoredData).position;
+    Require(history.Begin("Move nodes"), "drag transaction begins once");
+    Require(restored.MoveNode(*restoredData, {10, 0}) &&
+        restored.MoveNode(*restoredData, {15, 5}) && history.Commit(),
+        "many drag updates coalesce into one transaction");
+    Require(history.UndoCount() == 1 && history.IsPersistenceDirty() && history.Undo(),
+        "presentation history undo is available and separately dirty");
+    Require(restored.Presentations().at(*restoredData).position == originalPosition &&
+        !history.IsPersistenceDirty() && history.Redo(),
+        "undo returns to saved revision and redo restores edit");
+    Require(history.Undo(), "undo before branch succeeds");
+    Require(history.Execute("Resize node", [&] {
+        return restored.ResizeNode(*restoredData, 360, 190); }) &&
+        !history.CanRedo(), "new edit invalidates redo branch");
+    const auto countBeforeNoOp = history.UndoCount();
+    Require(history.Begin("No-op") && !history.Commit() &&
+        history.UndoCount() == countBeforeNoOp,
+        "no-op presentation edits do not enter history");
+    Require(history.Execute("Reset route", [&] {
+        return restored.ResetConnectionRoute(edge); }) &&
+        history.Undo() && restored.ConnectionRoute(edge) == route,
+        "connection style-specific drafts undo through typed presentation state");
+    const auto semanticNodeCount = restored.Runtime().Graph().Nodes().size();
+    const auto semanticEdgeCount = restored.Runtime().Graph().Connections().size();
+    Require(history.Execute("Move section", [&] {
+        return restored.MoveSection(*section, {30, 25}); }) && history.Undo() &&
+        restored.Runtime().Graph().Nodes().size() == semanticNodeCount &&
+        restored.Runtime().Graph().Connections().size() == semanticEdgeCount,
+        "presentation undo never mutates semantic graph/runtime state");
+    history.ResetAfterLoad();
+    Require(!history.CanUndo() && !history.CanRedo() && !history.IsPersistenceDirty(),
+        "successful load resets bounded history and persistence dirty state");
+    for (std::size_t index = 0;
+        index < WorkflowPresentationHistory::kMaximumTransactions + 8; ++index)
+        Require(history.Execute("Pan", [&] {
+            restored.Viewport().PanBy({1, 0}); return true; }),
+            "bounded history accepts valid viewport edit");
+    Require(history.UndoCount() == WorkflowPresentationHistory::kMaximumTransactions,
+        "presentation history drops oldest entries at its documented bound");
+}
+
+void TestWorkflowStructuralHistory()
+{
+    WorkflowCanvasModel model(WorkflowId{"workflow.structural.history"});
+    WorkflowPresentationHistory emptyHistory(model);
+    Require(!emptyHistory.Undo() && !emptyHistory.Redo() &&
+        !emptyHistory.CanUndo() && !emptyHistory.CanRedo(),
+        "empty structural history is a safe no-op");
+    const auto data = model.CreateNode(WorkflowNodeFactoryKind::Data, {10, 20});
+    Require(data.has_value(), "structural history fixture creates source node");
+    WorkflowPresentationHistory history(model);
+    history.MarkSaved();
+
+    std::optional<NodeId> chart;
+    Require(history.Execute("Create node", [&]
+        {
+            chart = model.CreateNode(WorkflowNodeFactoryKind::Chart, {320, 20});
+            return chart.has_value();
+        }) && chart && history.UndoCount() == 1,
+        "node creation is one structural history transaction");
+    Require(history.Undo() && !model.Runtime().Graph().FindNode(*chart),
+        "undo removes the newly created node");
+    Require(history.Redo() && model.Runtime().Graph().FindNode(*chart) &&
+        model.Presentations().at(*chart).position == (WorkflowPoint{320, 20}),
+        "redo restores node identity and presentation");
+
+    std::optional<ConnectionId> connection;
+    Require(history.Execute("Connect nodes", [&]
+        {
+            if (!model.BeginConnectionDrag(*data, PortId{"series.out"})) return false;
+            const auto result = model.CompleteConnectionDrag(
+                *chart, PortId{"series.in"});
+            if (!result.IsValid()) return false;
+            connection = model.Runtime().Graph().Connections().begin()->first;
+            return true;
+        }) && connection,
+        "connect is one structural history transaction");
+    Require(history.Undo() && model.Runtime().Graph().Connections().empty(),
+        "connect undo restores the disconnected graph");
+    const auto postUndoEvaluation = model.Runtime().Execute(*data);
+    Require(postUndoEvaluation.IsSuccess() &&
+        model.Runtime().Output(*data, PortId{"series.out"}) != nullptr,
+        "connect undo leaves evaluators bound to the live instance store");
+    Require(history.Redo() && model.Runtime().Graph().FindConnection(*connection),
+        "connect undo/redo preserves the connection identity");
+
+    Require(history.Execute("Disconnect nodes", [&]
+        { return model.Disconnect(*connection); }) &&
+        model.Runtime().Graph().Connections().empty() && history.Undo() &&
+        model.Runtime().Graph().FindConnection(*connection) && history.Redo() &&
+        model.Runtime().Graph().Connections().empty(),
+        "disconnect undo/redo restores and removes the same edge");
+    Require(history.Undo(), "restore edge before batch delete");
+
+    const std::size_t beforeBatchDelete = history.UndoCount();
+    Require(history.Execute("Delete nodes", [&]
+        { return model.DeleteNode(*data) && model.DeleteNode(*chart); }) &&
+        history.UndoCount() == beforeBatchDelete + 1 &&
+        model.Runtime().Graph().Nodes().empty(),
+        "multi-selection delete is one history transaction");
+    Require(history.Undo() && model.Runtime().Graph().FindNode(*data) &&
+        model.Runtime().Graph().FindNode(*chart) &&
+        model.Runtime().Graph().FindConnection(*connection),
+        "batch-delete undo restores nodes and incident edge identities");
+    Require(history.Redo() && model.Runtime().Graph().Nodes().empty() &&
+        history.Undo(), "batch-delete redo is deterministic");
+
+    const auto originalData = model.Presentations().at(*data).position;
+    const auto originalChart = model.Presentations().at(*chart).position;
+    const std::size_t beforeMove = history.UndoCount();
+    Require(history.Begin("Move nodes") &&
+        model.MoveNode(*data, {12, 6}) && model.MoveNode(*chart, {12, 6}) &&
+        model.MoveNode(*data, {8, 4}) && model.MoveNode(*chart, {8, 4}) &&
+        history.Commit() && history.UndoCount() == beforeMove + 1,
+        "multi-node drag updates coalesce into one gesture transaction");
+    Require(history.Undo() &&
+        model.Presentations().at(*data).position == originalData &&
+        model.Presentations().at(*chart).position == originalChart,
+        "multi-node move undo restores all positions atomically");
+
+    const auto beforeFailedMutation = CaptureWorkflowDocumentSnapshot(model);
+    Require(!history.Execute("Rejected structural edit", [&]
+        { (void)model.DeleteNode(*data); return false; }) &&
+        model.Runtime().Graph().FindNode(*data) &&
+        model.Runtime().Graph().FindNode(*chart) &&
+        CaptureWorkflowDocumentSnapshot(model).nodes.size() ==
+            beforeFailedMutation.nodes.size(),
+        "failed structural transaction rolls back partial mutation safely");
+
+    Require(history.Redo(), "redo branch exists after undoing multi-node move");
+    Require(history.Undo() && history.Execute("New branch", [&]
+        { return model.MoveNode(*data, {1, 0}); }) && !history.CanRedo(),
+        "new structural/presentation edit invalidates redo branch");
+
+    const auto saved = CaptureWorkflowDocumentSnapshot(model);
+    std::unique_ptr<WorkflowCanvasModel> loaded;
+    Require(BuildWorkflowDocumentReplacement(saved, loaded).IsSuccess() && loaded &&
+        loaded->Runtime().Graph().FindNode(*data) &&
+        loaded->Runtime().Graph().FindNode(*chart) &&
+        loaded->Runtime().Graph().FindConnection(*connection) &&
+        loaded->Presentations().at(*data).position ==
+            model.Presentations().at(*data).position,
+        "save/load after structural history preserves graph identities and positions");
+}
+
+void TestRepeatedInsertionVisibility()
+{
+    WorkflowCanvasModel model(WorkflowId{"workflow.insertion.visibility"});
+    const WorkflowPoint requested{120, 80};
+    std::vector<NodeId> inserted;
+    for (int index = 0; index < 5; ++index)
+    {
+        const WorkflowPoint position = model.AvailableInsertionPosition(
+            WorkflowNodeFactoryKind::Chart, requested);
+        const auto node = model.CreateNode(
+            WorkflowNodeFactoryKind::Chart, position);
+        Require(node.has_value(), "repeated insertion creates each node");
+        for (const auto& previous : inserted)
+            Require(!WorkflowRectsIntersect(
+                    NodePresentationBounds(model.Presentations().at(previous)),
+                    NodePresentationBounds(model.Presentations().at(*node))),
+                "repeated insertion selects a visible non-overlapping slot");
+        inserted.push_back(*node);
+    }
+    Require(model.AvailableInsertionPosition(
+            WorkflowNodeFactoryKind::Chart, {900, 700}) ==
+            (WorkflowPoint{900, 700}),
+        "free insertion position remains unchanged");
+
+    WorkflowCanvasModel many(WorkflowId{"workflow.double-digit.identity"});
+    std::vector<NodeId> identities;
+    for (int index = 0; index < 12; ++index)
+    {
+        const auto node = many.CreateNode(WorkflowNodeFactoryKind::Data,
+            {static_cast<double>(index * 220), 0});
+        Require(node.has_value(), "double-digit identity fixture creates node");
+        identities.push_back(*node);
+    }
+    const auto snapshot = CaptureWorkflowDocumentSnapshot(many);
+    std::unique_ptr<WorkflowCanvasModel> restored;
+    Require(BuildWorkflowDocumentReplacement(snapshot, restored).IsSuccess() &&
+        restored && restored->Runtime().Graph().Nodes().size() == 12,
+        "snapshot rebuild restores double-digit identities independent of lexical order");
+    const auto next = restored->CreateNode(WorkflowNodeFactoryKind::Data, {0, 300});
+    Require(next && next->Value() == "workflow.data.13",
+        "restored identity counter continues after the maximum ordinal");
+}
+
+void TestWorkflowDocumentSnapshotTransactionalRestore()
+{
+    WorkflowCanvasModel source(WorkflowId{"workflow.document.test"});
+    const auto data = source.CreateNode(WorkflowNodeFactoryKind::Data, {10, 20});
+    const auto chart = source.CreateNode(WorkflowNodeFactoryKind::Chart, {260, 30});
+    const auto matrix = source.CreateNode(
+        WorkflowNodeFactoryKind::MatrixSource, {20, 250});
+    const auto composite = source.CreateNode(
+        WorkflowNodeFactoryKind::Composite, {520, 30});
+    const auto transition = source.CreateNode(
+        WorkflowNodeFactoryKind::Transition, {520, 260});
+    const auto sampling = source.CreateNode(
+        WorkflowNodeFactoryKind::RelationSampling, {260, 260});
+    Require(data && chart && matrix && composite && transition && sampling,
+        "document fixture creates all persistent instance categories");
+    Require(source.BeginConnectionDrag(*data, PortId{"series.out"}) &&
+        source.CompleteConnectionDrag(*chart, PortId{"series.in"}).IsValid(),
+        "document fixture creates typed connection");
+    Require(source.MoveNode(*chart, {17, 9}) &&
+        source.ResizeNode(*chart, 310, 180),
+        "document fixture changes persisted presentation");
+    auto* visual = source.InstanceStore().FindVisual(*chart);
+    Require(visual != nullptr, "chart state is available");
+    auto style = visual->style;
+    style.primaryColor = 0x00123456u;
+    Require(source.InstanceStore().SetStyleState(*chart, style) ==
+        InstanceStateError::None, "chart semantic state changes");
+    auto* matrixState = source.InstanceStore().FindMatrixSource(*matrix);
+    Require(matrixState != nullptr, "matrix source state is available");
+    matrixState->matrix = MatrixData(2, 2, {1.0, 2.0, 3.0, 4.0});
+    matrixState->mode = MatrixSourceMode::Imported;
+    matrixState->importedOneDimensional = false;
+    Require(source.InstanceStore().AddCompositeElement(*composite,
+        ConnectionId{"snapshot.composite.1"}, *chart) ==
+        InstanceStateError::None,
+        "composite semantic element is available to the snapshot");
+    Require(source.InstanceStore().SetCompositeElementRect(*composite,
+        ConnectionId{"snapshot.composite.1"}, 31.0, 47.0, 222.0, 133.0),
+        "composite geometry is canonical persistent state");
+    auto* transitionState = source.InstanceStore().FindTransition(*transition);
+    Require(transitionState != nullptr, "transition state is available");
+    transitionState->previewDurationSeconds = 7.25;
+    transitionState->appearance.mode = TransitionAppearanceMode::Liquid;
+    transitionState->appearance.fluidity = 0.73;
+    if (const auto relation = source.FindRelationSamplingState(*sampling))
+        relation->specification.sampleCount = 321;
+
+    const auto snapshot = CaptureWorkflowDocumentSnapshot(source);
+    // Mutable shared state must have value-copy snapshot semantics.
+    if (const auto relation = source.FindRelationSamplingState(*sampling))
+        relation->specification.sampleCount = 99;
+    Require(snapshot.instances.RelationSamplingInstances().at(*sampling)->
+        specification.sampleCount == 321,
+        "snapshot deep-copies relation sampling state");
+
+    std::unique_ptr<WorkflowCanvasModel> replacement;
+    const auto restored = BuildWorkflowDocumentReplacement(snapshot, replacement);
+    Require(restored.IsSuccess() && replacement,
+        "validated document snapshot builds a complete temporary replacement");
+    const auto roundTrip = CaptureWorkflowDocumentSnapshot(*replacement);
+    Require(roundTrip.workflowId == snapshot.workflowId &&
+        roundTrip.nodes.size() == snapshot.nodes.size() &&
+        roundTrip.connections.size() == snapshot.connections.size() &&
+        roundTrip.presentation == snapshot.presentation &&
+        roundTrip.instances.DataCount() == snapshot.instances.DataCount() &&
+        roundTrip.instances.VisualCount() == snapshot.instances.VisualCount() &&
+        roundTrip.instances.MatrixCount() == snapshot.instances.MatrixCount() &&
+        roundTrip.instances.CompositeCount() == snapshot.instances.CompositeCount() &&
+        roundTrip.instances.TransitionCount() == snapshot.instances.TransitionCount(),
+        "capture-restore-capture preserves workflow semantic identities");
+    Require(roundTrip.instances.VisualInstances().at(*chart).style.primaryColor ==
+        0x00123456u, "visual style state round-trips through canonical store");
+    const auto& restoredMatrix = roundTrip.instances.MatrixSourceInstances().at(
+        *matrix);
+    Require(restoredMatrix.matrix.Rows() == 2 &&
+        restoredMatrix.matrix.Columns() == 2 &&
+        restoredMatrix.matrix.Values() == std::vector<double>({1, 2, 3, 4}) &&
+        restoredMatrix.mode == MatrixSourceMode::Imported,
+        "matrix canonical state round-trips");
+    const auto& restoredComposite = roundTrip.instances.CompositeInstances().at(
+        *composite);
+    Require(restoredComposite.elements.size() == 1 &&
+        Near(restoredComposite.elements.front().x, 31.0) &&
+        Near(restoredComposite.elements.front().height, 133.0),
+        "composite elements and geometry round-trip");
+    const auto& restoredTransition = roundTrip.instances.TransitionInstances().at(
+        *transition);
+    Require(Near(restoredTransition.previewDurationSeconds, 7.25) &&
+        restoredTransition.appearance.mode == TransitionAppearanceMode::Liquid &&
+        Near(restoredTransition.appearance.fluidity, 0.73),
+        "transition generated state round-trips");
+    Require(roundTrip.instances.RelationSamplingInstances().at(*sampling)->
+        specification.sampleCount == 321,
+        "relation sampling state round-trips");
+
+    auto malformed = snapshot;
+    malformed.schemaVersion = kWorkflowDocumentSnapshotVersion + 1;
+    WorkflowCanvasModel* prior = replacement.get();
+    Require(!BuildWorkflowDocumentReplacement(malformed, replacement).IsSuccess() &&
+        replacement.get() == prior,
+        "invalid restore leaves current replacement untouched transactionally");
+}
+
+void TestProjectionSectionVisibilityIsTransient()
+{
+    ProjectionSectionVisibility visibility;
+    Require(!visibility.IsCollapsed(0) &&
+        visibility.CollapsedOrdinals().empty(),
+        "projection sections start expanded");
+    Require(visibility.Toggle(3) && visibility.IsCollapsed(3),
+        "section collapse is explicit window-session state");
+    Require(visibility.Toggle(1) &&
+        visibility.CollapsedOrdinals() == std::vector<int>({1, 3}),
+        "collapsed section ordinals remain deterministic");
+    Require(!visibility.Toggle(3) && !visibility.IsCollapsed(3) &&
+        visibility.IsCollapsed(1),
+        "expanding one section preserves other visibility state");
+    visibility.SetCollapsed(1, false);
+    Require(visibility.CollapsedOrdinals().empty(),
+        "section visibility can be restored without semantic state");
+
+    const auto combined = ResolveDatasetTabControlState(true, 3,
+        DataModel::DatasetParallelPresentationMode::Combined,
+        DataModel::DatasetTabType::DataView);
+    Require(combined.presentationModeEnabled && !combined.tabTypeEnabled &&
+        !combined.activeViewVisible && !combined.dataViewSettingsVisible &&
+        !combined.transitionEnabled && !combined.tabStripVisible,
+        "Combined presentation preserves but deactivates tab-only controls");
+    const auto tabbed = ResolveDatasetTabControlState(true, 3,
+        DataModel::DatasetParallelPresentationMode::Tabbed,
+        DataModel::DatasetTabType::DataView);
+    Require(tabbed.presentationModeEnabled && tabbed.tabTypeEnabled &&
+        tabbed.activeViewVisible && tabbed.dataViewSettingsVisible &&
+        tabbed.transitionEnabled && tabbed.tabStripVisible,
+        "Tabbed Data View presentation exposes one coherent control set");
+    const auto series = ResolveDatasetTabControlState(true, 1,
+        DataModel::DatasetParallelPresentationMode::Tabbed,
+        DataModel::DatasetTabType::Series);
+    Require(!series.presentationModeEnabled && series.tabTypeEnabled &&
+        series.activeViewVisible && !series.dataViewSettingsVisible &&
+        series.transitionEnabled && series.tabStripVisible,
+        "a single Tabbed series remains navigable without enabling mode choice");
+}
+
+void TestDatasetAdditionalValueChoiceSemantics()
+{
+    std::vector<DataModel::DatasetColumn> columns{
+        {"year", "Year", DataModel::DatasetColumnRole::IndependentVariable,
+            DataModel::DatasetValueType::Numeric},
+        {"product.a", "Product_A",
+            DataModel::DatasetColumnRole::DependentVariable,
+            DataModel::DatasetValueType::Numeric},
+        {"product.b", "Product_B", DataModel::DatasetColumnRole::Value,
+            DataModel::DatasetValueType::Numeric},
+        {"region", "Region", DataModel::DatasetColumnRole::Value,
+            DataModel::DatasetValueType::Categorical}};
+    DataModel::DatasetChartMapping mapping;
+    mapping.mode = DataModel::DatasetChartMappingMode::Explicit;
+    mapping.xColumnId = "year";
+    mapping.yColumnId = "product.a";
+    mapping.additionalValueColumnIds = {"product.b"};
+    const auto choices = BuildDatasetAdditionalValueChoices(columns, mapping);
+    Require(choices.size() == 1 && choices.front().columnId == "product.b" &&
+        choices.front().displayName == "Product_B" &&
+        choices.front().selected,
+        "additional-series choices contain numeric measures, not axes or labels");
+
+    columns[0].valueType = DataModel::DatasetValueType::Ordinal;
+    mapping.xColumnId.clear();
+    mapping.categoryColumnId = "year";
+    const auto ordinalChoices = BuildDatasetAdditionalValueChoices(
+        columns, mapping);
+    Require(ordinalChoices.size() == 1 &&
+        ordinalChoices.front().columnId == "product.b",
+        "categorical or ordinal X dimensions are excluded from value choices");
+
+    columns[0].valueType = DataModel::DatasetValueType::Numeric;
+    mapping.categoryColumnId.clear();
+    mapping.xColumnId = "year";
+    mapping.additionalValueColumnIds = {"year", "product.b"};
+    const auto conflicting = BuildDatasetAdditionalValueChoices(columns, mapping);
+    Require(conflicting.size() == 2 &&
+        conflicting[0].columnId == "year" && conflicting[0].selected &&
+        conflicting[1].columnId == "product.b",
+        "a pre-existing conflicting axis selection stays visible for explicit correction");
+
+    mapping.additionalValueColumnIds = {"removed.measure"};
+    const auto unavailable = BuildDatasetAdditionalValueChoices(columns, mapping);
+    Require(unavailable.size() == 2 &&
+        unavailable[0].columnId == "product.b" &&
+        !unavailable[0].selected &&
+        unavailable[1].columnId == "removed.measure" &&
+        unavailable[1].selected &&
+        unavailable[1].displayName == "Unavailable [removed.measure]",
+        "an unavailable persisted value ID stays visible for explicit repair");
+}
 }
 
 int main()
@@ -2656,11 +4154,20 @@ int main()
     TestSectionAndConnectionPresentationStyles();
     TestWorkflowWorkspaceTabs();
     TestWorkflowProjectionPages();
+    TestNaturalMatrixEditorLayout();
     TestMultiTargetVisualModifiers();
     TestTargetSelectionAndFunctionProducer();
     TestFunctionWorkspaceLayout();
     TestTransitionPrototype();
+    TestMathematicalAnimationWorkflowIntegration();
     TestEditorLocalPreviewRuntime();
     TestWorkflowLegacyMigrationAndNodeLibrary();
+    TestWorkflowOrganizationAndRouting();
+    TestWorkflowPresentationPersistenceAndHistory();
+    TestWorkflowStructuralHistory();
+    TestRepeatedInsertionVisibility();
+    TestWorkflowDocumentSnapshotTransactionalRestore();
+    TestProjectionSectionVisibilityIsTransient();
+    TestDatasetAdditionalValueChoiceSemantics();
     std::cout << "WorkflowCanvasModelTests passed\n";
 }

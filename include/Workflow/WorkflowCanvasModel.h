@@ -2,9 +2,12 @@
 
 #include "WorkflowEditorContext.h"
 #include "WorkflowInstanceState.h"
+#include "RelationSamplingWorkflowNode.h"
 
 #include <cstdint>
+#include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -12,6 +15,15 @@
 
 namespace Workflow
 {
+struct WorkflowDocumentSnapshot;
+struct WorkflowDocumentRestoreResult;
+[[nodiscard]] WorkflowDocumentSnapshot CaptureWorkflowDocumentSnapshot(
+    const class WorkflowCanvasModel& model);
+[[nodiscard]] WorkflowDocumentRestoreResult BuildWorkflowDocumentReplacement(
+    const WorkflowDocumentSnapshot& snapshot,
+    std::unique_ptr<class WorkflowCanvasModel>& replacement);
+struct WorkflowPresentationDocument;
+struct WorkflowPresentationLoadResult;
 struct WorkflowPoint
 {
     double x = 0.0;
@@ -43,6 +55,7 @@ struct NodePresentation
     WorkflowPoint position;
     double width = kDefaultWidth;
     double height = kDefaultHeight;
+    auto operator<=>(const NodePresentation&) const = default;
 };
 
 struct WorkflowSectionId
@@ -81,6 +94,56 @@ enum class WorkflowConnectionStyle
     Orthogonal
 };
 
+enum class EdgeRouteMode
+{
+    Auto,
+    Manual
+};
+
+struct EdgeRoutePresentation
+{
+    EdgeRouteMode mode = EdgeRouteMode::Auto;
+    struct CurveSegment
+    {
+        WorkflowPoint control1{};
+        WorkflowPoint control2{};
+        WorkflowPoint endAnchor{};
+        auto operator<=>(const CurveSegment&) const = default;
+    };
+    struct CurveManualRoute
+    {
+        std::vector<CurveSegment> segments;
+        auto operator<=>(const CurveManualRoute&) const = default;
+    };
+    struct OrthogonalManualRoute
+    {
+        std::vector<WorkflowPoint> interiorPoints;
+        bool firstSegmentHorizontal = true;
+        bool lastSegmentHorizontal = true;
+        auto operator<=>(const OrthogonalManualRoute&) const = default;
+    };
+    std::optional<CurveManualRoute> curve;
+    std::optional<OrthogonalManualRoute> orthogonal;
+
+    auto operator<=>(const EdgeRoutePresentation&) const = default;
+};
+
+enum class WorkflowAlignment
+{
+    Left,
+    HorizontalCenter,
+    Right,
+    Top,
+    VerticalCenter,
+    Bottom
+};
+
+enum class WorkflowDistribution
+{
+    Horizontal,
+    Vertical
+};
+
 struct WorkflowSectionPresentation
 {
     static constexpr double kDefaultWidth = 480.0;
@@ -97,6 +160,8 @@ struct WorkflowSectionPresentation
     std::string title;
     std::set<NodeId> members;
     WorkflowSectionStyle style{};
+    bool collapsed = false;
+    auto operator<=>(const WorkflowSectionPresentation&) const = default;
 };
 
 [[nodiscard]] WorkflowRect NodePresentationBounds(
@@ -147,6 +212,7 @@ enum class WorkflowNodeFactoryKind
     Heatmap,
     Composite,
     Transition,
+    RelationSampling,
     Output
 };
 
@@ -164,11 +230,22 @@ public:
     [[nodiscard]] WorkflowViewport& Viewport() noexcept;
     [[nodiscard]] const WorkflowViewport& Viewport() const noexcept;
     [[nodiscard]] const std::map<NodeId, NodePresentation>& Presentations() const noexcept;
+    [[nodiscard]] std::shared_ptr<RelationSamplingNodeState>
+        FindRelationSamplingState(const NodeId& nodeId) const noexcept;
     [[nodiscard]] const std::map<WorkflowSectionId, WorkflowSectionPresentation>&
         Sections() const noexcept;
 
     [[nodiscard]] std::optional<NodeId> CreateNode(
         WorkflowNodeFactoryKind kind, WorkflowPoint worldPosition);
+    // Application/controller entry for a canonical Dataset-backed Data node.
+    // The ordinary Data factory remains the legacy DataSeries path.
+    [[nodiscard]] std::optional<NodeId> CreateDatasetNode(
+        DataModel::TypedDataset dataset, WorkflowPoint worldPosition);
+    // Resolves repeated insertions without changing model state. The preferred
+    // point is retained when free; otherwise deterministic diagonal slots are
+    // tested against the authoritative node presentation bounds.
+    [[nodiscard]] WorkflowPoint AvailableInsertionPosition(
+        WorkflowNodeFactoryKind kind, WorkflowPoint preferred) const noexcept;
     [[nodiscard]] bool SelectNode(const NodeId& nodeId);
     [[nodiscard]] bool MoveNode(const NodeId& nodeId, WorkflowPoint worldDelta);
     [[nodiscard]] bool ResizeNode(const NodeId& nodeId, double width, double height);
@@ -198,6 +275,11 @@ public:
     [[nodiscard]] bool FitSectionToContents(
         const WorkflowSectionId& sectionId, double padding = 28.0,
         double titleHeight = 32.0);
+    [[nodiscard]] bool SetSectionCollapsed(
+        const WorkflowSectionId& sectionId, bool collapsed);
+    [[nodiscard]] std::optional<WorkflowSectionId> MergeSections(
+        const std::vector<WorkflowSectionId>& sectionIds);
+    [[nodiscard]] bool IsNodeVisible(const NodeId& nodeId) const noexcept;
 
     [[nodiscard]] bool BeginConnectionDrag(
         const NodeId& nodeId, const PortId& portId);
@@ -211,12 +293,40 @@ public:
         const ConnectionId& connectionId) const noexcept;
     [[nodiscard]] bool SetConnectionStyle(const ConnectionId& connectionId,
         WorkflowConnectionStyle style);
+    [[nodiscard]] EdgeRoutePresentation ConnectionRoute(
+        const ConnectionId& connectionId) const noexcept;
+    [[nodiscard]] bool SetConnectionManualRoute(const ConnectionId& connectionId,
+        std::array<WorkflowPoint, 2> controlPoints);
+    [[nodiscard]] bool SetConnectionRoutePresentation(
+        const ConnectionId& connectionId, EdgeRoutePresentation presentation);
+    [[nodiscard]] bool ResetConnectionRoute(const ConnectionId& connectionId);
+
+    [[nodiscard]] bool AlignNodes(const std::vector<NodeId>& nodeIds,
+        WorkflowAlignment alignment);
+    [[nodiscard]] bool DistributeNodes(const std::vector<NodeId>& nodeIds,
+        WorkflowDistribution distribution);
+    [[nodiscard]] std::optional<WorkflowRect> SelectionBounds(
+        const std::vector<NodeId>& nodeIds) const noexcept;
+    [[nodiscard]] bool FitSelection(const std::vector<NodeId>& nodeIds,
+        double screenWidth, double screenHeight, double padding = 40.0) noexcept;
 
     [[nodiscard]] std::optional<WorkflowRect> ContentBounds() const noexcept;
     [[nodiscard]] bool FitAll(
         double screenWidth, double screenHeight, double padding = 40.0) noexcept;
 
 private:
+    friend WorkflowPresentationDocument CaptureWorkflowPresentation(
+        const WorkflowCanvasModel& model);
+    friend WorkflowPresentationLoadResult RestoreWorkflowPresentation(
+        WorkflowCanvasModel& model, const WorkflowPresentationDocument& document);
+    friend WorkflowDocumentSnapshot CaptureWorkflowDocumentSnapshot(
+        const WorkflowCanvasModel& model);
+    friend WorkflowDocumentRestoreResult BuildWorkflowDocumentReplacement(
+        const WorkflowDocumentSnapshot& snapshot,
+        std::unique_ptr<WorkflowCanvasModel>& replacement);
+    friend WorkflowDocumentRestoreResult RestoreWorkflowDocumentSnapshot(
+        WorkflowCanvasModel& model, const WorkflowDocumentSnapshot& snapshot);
+
     struct ConnectionOrigin
     {
         NodeId nodeId;
@@ -225,6 +335,9 @@ private:
 
     [[nodiscard]] std::string NextNodeId(WorkflowNodeFactoryKind kind);
     [[nodiscard]] std::string NextConnectionId();
+    void ResetForDocumentRestore(WorkflowId workflowId);
+    [[nodiscard]] WorkflowDocumentRestoreResult PopulateDocumentSnapshot(
+        const WorkflowDocumentSnapshot& snapshot);
 
     WorkflowRuntime runtime_;
     WorkflowInstanceStore instanceStore_;
@@ -233,6 +346,7 @@ private:
     std::map<NodeId, NodePresentation> presentations_;
     std::map<WorkflowSectionId, WorkflowSectionPresentation> sections_;
     std::map<ConnectionId, WorkflowConnectionStyle> connectionStyles_;
+    std::map<ConnectionId, EdgeRoutePresentation> connectionRoutes_;
     std::optional<ConnectionOrigin> connectionOrigin_;
     std::uint64_t nextDataId_ = 1;
     std::uint64_t nextChartId_ = 1;
@@ -245,6 +359,7 @@ private:
     std::uint64_t nextHeatmapId_ = 1;
     std::uint64_t nextCompositeId_ = 1;
     std::uint64_t nextTransitionId_ = 1;
+    std::uint64_t nextRelationSamplingId_ = 1;
     std::uint64_t nextOutputId_ = 1;
     std::uint64_t nextConnectionId_ = 1;
     std::uint64_t nextSectionId_ = 1;

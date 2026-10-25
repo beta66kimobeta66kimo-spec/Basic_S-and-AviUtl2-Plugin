@@ -1,17 +1,14 @@
 #pragma once
-#include <windows.h>
-#include "filter2.h"
+
+#include "Rendering/RenderPrimitive.h"
 
 class IRenderBackend
 {
 public:
     virtual ~IRenderBackend() = default;
 
-    virtual void DrawPolygon(
-        VERTEX_TYPE type,
-        const void* vertices,
-        int vertexCount,
-        LPCWSTR texture = nullptr
-    ) = 0;
-    
+    virtual void DrawColoredPrimitives(
+        RenderPrimitiveType type,
+        const RenderColorVertex* vertices,
+        std::size_t vertexCount) = 0;
 };

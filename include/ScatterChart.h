@@ -23,7 +23,9 @@
 #include "FunctionRuntime.h"
 #include "FunctionViewport.h"
 #include "CartesianNumericMapper.h"
+#include "FunctionAnalysis.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,6 +63,8 @@ public:
         const FunctionLayerStyle& style, const FunctionAsymptoteStyle& asymptoteStyle,
         std::wstring expression, double functionXMinimum, double functionXMaximum);
     void SetFunctionViewport(const FunctionViewportSettings& settings);
+    void SetFunctionAnalysis(const MathematicalAnalysisState& state,
+        const MathematicalAnalysisResult& result);
     void AddValue(float value);
     void AddValue(float value, const Color& color);
     void SetDataSeries(const DataModel::DataSeries& data, const std::vector<Color>& pointColors,
@@ -128,6 +132,8 @@ private:
     double functionXMinimum = 0.0;
     double functionXMaximum = 0.0;
     FunctionViewportSettings functionViewport;
+    std::optional<MathematicalAnalysisState> functionAnalysis;
+    std::optional<MathematicalAnalysisResult> functionAnalysisResult;
     Scale scale;
     TickGenerator tickGenerator;
     std::vector<float> ticks;

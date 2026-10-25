@@ -79,11 +79,13 @@ std::vector<ExplicitXAxisLabelCommand> BuildExplicitXAxisLabelCommands(
         style.opacity = axisOpacity;
         style.renderAlpha = renderAlpha;
         style.horizontalAlignment = TextHorizontalAlignment::Center;
-        style.verticalAlignment = TextVerticalAlignment::Top;
+        style.verticalAlignment = tickLength < 0.0f
+            ? TextVerticalAlignment::Bottom : TextVerticalAlignment::Top;
         style.clipRect = objectClip;
         commands.push_back({std::move(text),
             {plotArea.x + plotArea.width * static_cast<float>(tick.normalizedPosition),
-             axisBaselineY + tickLength + kAxisTickLabelGap},
+             axisBaselineY + tickLength +
+                (tickLength < 0.0f ? -kAxisTickLabelGap : kAxisTickLabelGap)},
             std::move(style), tick.normalizedPosition});
     }
     return commands;

@@ -7,12 +7,98 @@
 
 namespace Workflow
 {
+bool ProjectionSectionVisibility::IsCollapsed(int ordinal) const noexcept
+{
+    return std::binary_search(collapsed_.begin(), collapsed_.end(), ordinal);
+}
+
+bool ProjectionSectionVisibility::Toggle(int ordinal) noexcept
+{
+    const auto found = std::lower_bound(collapsed_.begin(), collapsed_.end(),
+        ordinal);
+    if (found != collapsed_.end() && *found == ordinal)
+    {
+        collapsed_.erase(found);
+        return false;
+    }
+    collapsed_.insert(found, ordinal);
+    return true;
+}
+
+void ProjectionSectionVisibility::SetCollapsed(int ordinal,
+    bool collapsed) noexcept
+{
+    if (IsCollapsed(ordinal) != collapsed) (void)Toggle(ordinal);
+}
+
 std::optional<BarBaselinePreviewDraft> BuildBarBaselinePreviewDraft(
     int mode, double customValue) noexcept
 {
     if (mode < 0 || mode > 3 || !std::isfinite(customValue))
         return std::nullopt;
     return BarBaselinePreviewDraft{mode, customValue};
+}
+
+std::vector<DatasetAdditionalValueChoice>
+BuildDatasetAdditionalValueChoices(
+    std::span<const DataModel::DatasetColumn> columns,
+    const DataModel::DatasetChartMapping& mapping)
+{
+    std::vector<DatasetAdditionalValueChoice> result;
+    result.reserve(columns.size());
+    for (std::size_t index = 0; index < columns.size(); ++index)
+    {
+        const auto& column = columns[index];
+        const bool selected = std::find(
+            mapping.additionalValueColumnIds.begin(),
+            mapping.additionalValueColumnIds.end(), column.id) !=
+                mapping.additionalValueColumnIds.end();
+        const bool axisOrPrimary = column.id == mapping.xColumnId ||
+            column.id == mapping.categoryColumnId ||
+            column.id == mapping.yColumnId;
+        // Ordinary additional series are numeric measures. Never offer an
+        // axis/category dimension or the primary value as a new selection.
+        // A pre-existing invalid selection remains visible and selected so
+        // validation can explain it and the user can explicitly remove it;
+        // reopening the editor must not silently normalize canonical state.
+        if ((!selected && axisOrPrimary) ||
+            (!selected && column.valueType !=
+                DataModel::DatasetValueType::Numeric))
+            continue;
+        result.push_back({index, column.id,
+            column.displayName.empty() ? column.id : column.displayName,
+            selected});
+    }
+    // Preserve unavailable persisted selections as explicit repair choices.
+    // Dropping them during a source rebuild would silently normalize the
+    // canonical mapping and make the validation diagnostic disagree with the
+    // visible editor state.
+    for (const auto& selectedId : mapping.additionalValueColumnIds)
+    {
+        if (selectedId.empty() || std::any_of(result.begin(), result.end(),
+                [&selectedId](const auto& choice)
+                { return choice.columnId == selectedId; }))
+            continue;
+        result.push_back({columns.size(), selectedId,
+            "Unavailable [" + selectedId + "]", true});
+    }
+    return result;
+}
+
+std::vector<std::string> ResolveDatasetAdditionalValueSelection(
+    std::span<const DatasetAdditionalValueChoice> choices,
+    std::span<const std::size_t> selectedChoiceIndices)
+{
+    std::vector<std::string> result;
+    result.reserve(selectedChoiceIndices.size());
+    for (const std::size_t index : selectedChoiceIndices)
+    {
+        if (index >= choices.size() || choices[index].columnId.empty()) continue;
+        if (std::find(result.begin(), result.end(), choices[index].columnId) ==
+            result.end())
+            result.push_back(choices[index].columnId);
+    }
+    return result;
 }
 
 namespace
@@ -194,6 +280,21 @@ std::vector<ProjectionSpatialRect> BuildProjectionDamageRects(
     return damage;
 }
 
+std::vector<ProjectionSpatialRect> BuildHostedProjectionPresentationDamage(
+    std::span<const ProjectionDamageTransition> transitions,
+    ProjectionSpatialRect currentClient,
+    std::optional<ProjectionSpatialRect> previousClient)
+{
+    auto damage = BuildProjectionDamageRects(transitions);
+    const bool validClient = currentClient.width > 0 &&
+        currentClient.height > 0;
+    const bool clientChanged = !previousClient ||
+        previousClient->width != currentClient.width ||
+        previousClient->height != currentClient.height;
+    if (validClient && clientChanged) damage.push_back(currentClient);
+    return damage;
+}
+
 int CalculateFunctionAnalysisContentHeight(
     ProjectionResponsiveLayoutContract::Tier tier,
     FunctionAnalysisLayoutVisibility visibility, int dpi) noexcept
@@ -215,7 +316,11 @@ int CalculateFunctionAnalysisContentHeight(
         toggleGrid +
         pairedFields +  // Integral A/B.
         scale(36) +     // Animate upper bound.
-        (visibility.integralUpperAnimation ? pairedFields : 0);
+        (visibility.integralUpperAnimation ? pairedFields : 0) +
+        scale(38) +     // Decomposition mode.
+        scale(38) +     // Manual split points.
+        scale(82) +     // Mathematical parameter track.
+        scale(74);      // Typed segment summary.
 }
 
 FunctionWorkspaceLayoutContract CalculateFunctionWorkspaceLayout(
@@ -253,20 +358,20 @@ FunctionWorkspaceLayoutContract CalculateFunctionWorkspaceLayout(
             result.appearance = {0, secondGroupTop, half, scale(190)};
             result.analysisControls = {half + halfGap, secondGroupTop,
                 (std::max)(properties - half - halfGap, 1),
-                (std::max)(scale(470), CalculateFunctionAnalysisContentHeight(
+                (std::max)(scale(700), CalculateFunctionAnalysisContentHeight(
                     responsive.tier, {}, safeDpi))};
         }
         else
         {
             result.appearance = {0, secondGroupTop, properties, scale(190)};
             result.analysisControls = {0, result.appearance.Bottom() + gap,
-                properties, (std::max)(scale(470),
+                properties, (std::max)(scale(700),
                     CalculateFunctionAnalysisContentHeight(
                         responsive.tier, {}, safeDpi))};
         }
         result.analysisResults = {properties + gap,
             result.preview.Bottom() + gap,
-            responsive.previewWidth, scale(220)};
+            responsive.previewWidth, scale(460)};
     }
     else
     {
@@ -285,10 +390,10 @@ FunctionWorkspaceLayoutContract CalculateFunctionWorkspaceLayout(
         result.appearance = {0, cursor, contentWidth, scale(190)};
         cursor = result.appearance.Bottom() + gap;
         result.analysisControls = {0, cursor, contentWidth,
-            (std::max)(scale(470), CalculateFunctionAnalysisContentHeight(
+            (std::max)(scale(700), CalculateFunctionAnalysisContentHeight(
                 responsive.tier, {}, safeDpi))};
         cursor = result.analysisControls.Bottom() + gap;
-        result.analysisResults = {0, cursor, contentWidth, scale(220)};
+        result.analysisResults = {0, cursor, contentWidth, scale(460)};
     }
     result.contentHeight = (std::max)({result.definition.Bottom(),
         result.domain.Bottom(), result.displayRange.Bottom(),
@@ -326,6 +431,12 @@ ProjectionControlGroup ProjectionControlsFor(EditorTarget pageKind,
         case ChartType::Heatmap: return result | ProjectionControlGroup::HeatmapStructure;
         case ChartType::NormalDistribution:
             return result | ProjectionControlGroup::DistributionStructure;
+        case ChartType::Violin:
+        case ChartType::Residual:
+        case ChartType::ErrorBar:
+            return result | ProjectionControlGroup::CartesianStructure;
+        case ChartType::CorrelationMatrix:
+            return result | ProjectionControlGroup::HeatmapStructure;
         default: return result | ProjectionControlGroup::CartesianStructure;
         }
     }
@@ -334,22 +445,29 @@ ProjectionControlGroup ProjectionControlsFor(EditorTarget pageKind,
         auto result = ProjectionControlGroup::PrimaryAppearance |
             ProjectionControlGroup::FillAppearance |
             ProjectionControlGroup::BackgroundAppearance;
-        if (chartType == ChartType::Line)
+        if (chartType == ChartType::Line || chartType == ChartType::Area ||
+            chartType == ChartType::StackedArea)
             result = result | ProjectionControlGroup::LineAppearance |
                 ProjectionControlGroup::MarkerAppearance;
-        if (chartType == ChartType::Scatter)
+        if (chartType == ChartType::Scatter ||
+            chartType == ChartType::Residual ||
+            chartType == ChartType::ErrorBar)
             result = result | ProjectionControlGroup::MarkerAppearance;
         if (chartType == ChartType::Bar || chartType == ChartType::Line ||
-            chartType == ChartType::Scatter || chartType == ChartType::BoxPlot)
+            chartType == ChartType::Scatter || chartType == ChartType::BoxPlot ||
+            chartType == ChartType::Area || chartType == ChartType::StackedArea ||
+            chartType == ChartType::Violin || chartType == ChartType::Residual ||
+            chartType == ChartType::ErrorBar)
             result = result | ProjectionControlGroup::AxisAppearance |
                 ProjectionControlGroup::AxisLabels;
         if (chartType == ChartType::Bar)
             result = result | ProjectionControlGroup::BarAppearance;
         if (chartType == ChartType::Polar)
             result = result | ProjectionControlGroup::PolarAppearance;
-        if (chartType == ChartType::BoxPlot)
+        if (chartType == ChartType::BoxPlot || chartType == ChartType::Violin)
             result = result | ProjectionControlGroup::BoxPlotAppearance;
-        if (chartType == ChartType::Heatmap)
+        if (chartType == ChartType::Heatmap ||
+            chartType == ChartType::CorrelationMatrix)
             result = result | ProjectionControlGroup::HeatmapAppearance;
         return result;
     }
@@ -361,7 +479,8 @@ ProjectionControlGroup ProjectionControlsFor(EditorTarget pageKind,
             result = result | ProjectionControlGroup::AnimationReveal;
         if (chartType == ChartType::Bar || chartType == ChartType::Line ||
             chartType == ChartType::Scatter || chartType == ChartType::Polar ||
-            chartType == ChartType::BoxPlot)
+            chartType == ChartType::BoxPlot || chartType == ChartType::Area ||
+            chartType == ChartType::StackedArea)
             result = result | ProjectionControlGroup::AnimationGrow;
         return result;
     }
@@ -371,11 +490,13 @@ ProjectionControlGroup ProjectionControlsFor(EditorTarget pageKind,
             return ProjectionControlGroup::AnalysisMean;
         if (chartType == ChartType::Line)
             return ProjectionControlGroup::AnalysisMean |
-                ProjectionControlGroup::AnalysisDeviation;
+                ProjectionControlGroup::AnalysisDeviation |
+                ProjectionControlGroup::AnalysisFitting;
         if (chartType == ChartType::Scatter)
             return ProjectionControlGroup::AnalysisMean |
                 ProjectionControlGroup::AnalysisRegression |
-                ProjectionControlGroup::AnalysisOutlier;
+                ProjectionControlGroup::AnalysisOutlier |
+                ProjectionControlGroup::AnalysisFitting;
         return ProjectionControlGroup::None;
     }
     return ProjectionControlGroup::None;
@@ -406,6 +527,13 @@ WorkflowProjectionPageModel BuildWorkflowProjectionPageModel(
     if (context.editorTarget == EditorTarget::Transition)
     {
         model.status = store.FindTransition(*context.activeNodeId)
+            ? ProjectionPageStatus::Resolved : ProjectionPageStatus::Missing;
+        return model;
+    }
+
+    if (context.editorTarget == EditorTarget::RelationSampling)
+    {
+        model.status = store.FindRelationSampling(*context.activeNodeId)
             ? ProjectionPageStatus::Resolved : ProjectionPageStatus::Missing;
         return model;
     }

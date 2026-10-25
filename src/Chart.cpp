@@ -4,6 +4,7 @@
 #include "Axis.h"
 #include "Color.h"
 #include "ImageResource.h"
+#include "TextRenderer.h"
 #include <algorithm>
 #include <utility>
 void Chart::SetPosition(float x, float y)
@@ -71,12 +72,16 @@ void Chart::LayoutComponents()
 }
 void Chart::Draw(ChartRenderer& renderer)
 {
+    const ChartPadding initialPadding=padding;
     UpdateLayout();
     PrepareAxisTextLayout(renderer);
+    ApplyHeadingLayout(renderer);
     UpdateLayout();
     // The first measured pass establishes margins; the second resolves title
     // anchors against the resulting plot rectangle without changing semantics.
+    padding=initialPadding;
     PrepareAxisTextLayout(renderer);
+    ApplyHeadingLayout(renderer);
     UpdateLayout();
 
     DrawBackground(renderer);
@@ -86,6 +91,57 @@ void Chart::Draw(ChartRenderer& renderer)
     DrawComponents(renderer);
 
     DrawChart(renderer);
+    DrawHeading(renderer);
+    // Measured margins are frame-local.  Preserve the chart's configured
+    // baseline padding so repeated Preview/export evaluation cannot grow it.
+    padding=initialPadding;
+}
+
+void Chart::SetHeading(std::wstring title,std::wstring subtitle,
+    float titleSize,float subtitleSize,std::uint32_t titleColor,
+    std::uint32_t subtitleColor,float outerPadding)
+{
+    chartTitle=std::move(title);chartSubtitle=std::move(subtitle);
+    chartTitleSize=(std::clamp)(titleSize,8.0f,96.0f);
+    chartSubtitleSize=(std::clamp)(subtitleSize,8.0f,72.0f);
+    chartTitleColor=titleColor;chartSubtitleColor=subtitleColor;
+    headingOuterPadding=(std::clamp)(outerPadding,0.0f,100.0f);
+}
+
+void Chart::ApplyHeadingLayout(ChartRenderer& renderer)
+{
+    if(chartTitle.empty()&&chartSubtitle.empty())return;
+    float required=headingOuterPadding;
+    if(auto* text=renderer.GetTextRenderBackend())
+    {
+        if(!chartTitle.empty()){TextStyle style;style.fontSize=chartTitleSize;
+            required+=text->MeasureText(chartTitle,style).height+4.0f;}
+        if(!chartSubtitle.empty()){TextStyle style;style.fontSize=chartSubtitleSize;
+            required+=text->MeasureText(chartSubtitle,style).height+4.0f;}
+    }
+    else required+=chartTitleSize+chartSubtitleSize+8.0f;
+    padding.top+=required;
+}
+
+void Chart::DrawHeading(ChartRenderer& renderer) const
+{
+    auto* text=renderer.GetTextRenderBackend();if(!text)return;
+    float top=y+headingOuterPadding;
+    const float alpha=renderer.GetRenderState().alpha;
+    const auto draw=[&](const std::wstring& value,float size,
+        std::uint32_t color)
+    {
+        if(value.empty())return;
+        TextStyle style;style.fontSize=size;style.color=color;
+        style.renderAlpha=alpha;style.horizontalAlignment=
+            TextHorizontalAlignment::Center;style.verticalAlignment=
+            TextVerticalAlignment::Top;style.clipRect={x,y,x+width,y+height};
+        const auto metrics=text->MeasureText(value,style);
+        text->DrawFormalText({value,{x+width*.5f,top},style});
+        top+=metrics.height+4.0f;
+    };
+    draw(chartTitle,chartTitleSize,chartTitleColor);
+    draw(chartSubtitle,chartSubtitleSize,chartSubtitleColor);
 }
 
 void Chart::SetAxisTitles(bool xEnabled, std::wstring xText,
@@ -110,19 +166,37 @@ void Chart::ConfigureAxisTextLayout(ChartRenderer& renderer,
 {
     Axis& mutableXAxis = const_cast<Axis&>(xAxis);
     Axis& mutableYAxis = const_cast<Axis&>(yAxis);
-    const Color axisColor = Colors::FromInt(static_cast<int>(axisPresentationStyle.axisColor));
+    const Color xAxisColor = Colors::FromInt(static_cast<int>(
+        axisPresentationStyle.useXAxisOverride ?
+            axisPresentationStyle.xAxisColor : axisPresentationStyle.axisColor));
+    const Color yAxisColor = Colors::FromInt(static_cast<int>(
+        axisPresentationStyle.useYAxisOverride ?
+            axisPresentationStyle.yAxisColor : axisPresentationStyle.axisColor));
+    const Color tickColor = Colors::FromInt(static_cast<int>(
+        axisPresentationStyle.useTickOverride ?
+            axisPresentationStyle.tickColor : axisPresentationStyle.axisColor));
     mutableXAxis.SetVisible(axisPresentationStyle.showXAxis);
     mutableYAxis.SetVisible(axisPresentationStyle.showYAxis);
     mutableXAxis.SetTicksVisible(axisPresentationStyle.showXTicks);
     mutableYAxis.SetTicksVisible(axisPresentationStyle.showYTicks);
     mutableXAxis.SetTickLength(axisPresentationStyle.tickLength);
     mutableYAxis.SetTickLength(axisPresentationStyle.tickLength);
-    mutableXAxis.SetThickness(axisPresentationStyle.axisWidth);
-    mutableYAxis.SetThickness(axisPresentationStyle.axisWidth);
-    mutableXAxis.SetColor(axisColor);
-    mutableYAxis.SetColor(axisColor);
-    mutableXAxis.SetOpacity(static_cast<int>(axisPresentationStyle.axisOpacity));
-    mutableYAxis.SetOpacity(static_cast<int>(axisPresentationStyle.axisOpacity));
+    mutableXAxis.SetThickness(axisPresentationStyle.useXAxisOverride ?
+        axisPresentationStyle.xAxisWidth : axisPresentationStyle.axisWidth);
+    mutableYAxis.SetThickness(axisPresentationStyle.useYAxisOverride ?
+        axisPresentationStyle.yAxisWidth : axisPresentationStyle.axisWidth);
+    mutableXAxis.SetColor(xAxisColor);
+    mutableYAxis.SetColor(yAxisColor);
+    mutableXAxis.SetOpacity(static_cast<int>(axisPresentationStyle.useXAxisOverride ?
+        axisPresentationStyle.xAxisOpacity : axisPresentationStyle.axisOpacity));
+    mutableYAxis.SetOpacity(static_cast<int>(axisPresentationStyle.useYAxisOverride ?
+        axisPresentationStyle.yAxisOpacity : axisPresentationStyle.axisOpacity));
+    mutableXAxis.SetTickColor(tickColor);
+    mutableYAxis.SetTickColor(tickColor);
+    mutableXAxis.SetTickThickness(axisPresentationStyle.useTickOverride ?
+        axisPresentationStyle.tickWidth : axisPresentationStyle.axisWidth);
+    mutableYAxis.SetTickThickness(axisPresentationStyle.useTickOverride ?
+        axisPresentationStyle.tickWidth : axisPresentationStyle.axisWidth);
     ITextRenderBackend* backend = renderer.GetTextRenderBackend();
     TextMetrics xTitleMetrics{}, yTitleMetrics{};
     float maximumYLabelWidth = 0.0f;
@@ -146,9 +220,49 @@ void Chart::ConfigureAxisTextLayout(ChartRenderer& renderer,
         {x, y, x + width, y + height}, plotArea,
         (std::max)(xAxis.GetTickLength(), yAxis.GetTickLength()),
         maximumYLabelWidth, xLabelHeight,
-        xTitleMetrics, yTitleMetrics, axisTitles, axisPresentationStyle);
+        xTitleMetrics, yTitleMetrics, axisTitles, axisPresentationStyle,
+        xAxis.GetTickDirection(), yAxis.GetTickDirection());
+    axisTextLayout.xTitleBelow = xAxis.GetTickDirection() >= 0.0f;
+    axisTextLayout.yTitleLeft = yAxis.GetTickDirection() >= 0.0f;
+    if (axisPresentationStyle.titlePosition == AxisTitlePosition::FollowAxis)
+    {
+        const float xDirection = xAxis.GetTickDirection();
+        const float yDirection = yAxis.GetTickDirection();
+        axisTextLayout.xTitleAnchor.y = xAxis.GetBaselineY() + xDirection *
+            (xAxis.GetTickLength() +
+                (axisTextLayout.drawXLabels ? kAxisTickLabelGap + xLabelHeight : 0.0f) +
+                kAxisTitleGap);
+        axisTextLayout.yTitleAnchor.x = yAxis.GetBaselineX() - yDirection *
+            (yAxis.GetTickLength() +
+                (axisTextLayout.drawYLabels ? kAxisTickLabelGap + maximumYLabelWidth : 0.0f) +
+                kAxisTitleGap);
+    }
     padding.left = axisTextLayout.leftMargin;
+    padding.right = axisTextLayout.rightMargin;
+    padding.top = axisTextLayout.topMargin;
     padding.bottom = axisTextLayout.bottomMargin;
+}
+
+void Chart::ConfigureAxisPlacement(Axis& xAxis, Axis& yAxis,
+    double yMinimum, double yMaximum, double xMinimum, double xMaximum)
+{
+    const AxisLinePlacement xPlacement = ResolveXAxisPlacement(
+        axisPresentationStyle.xPosition, axisPresentationStyle.xCustomValue,
+        yMinimum, yMaximum, plotArea.y, plotArea.y + plotArea.height);
+    const AxisLinePlacement yPlacement = ResolveYAxisPlacement(
+        axisPresentationStyle.yPosition, axisPresentationStyle.yCustomValue,
+        xMinimum, xMaximum, plotArea.x, plotArea.x + plotArea.width);
+    const float xCoordinate = xPlacement.valid
+        ? xPlacement.coordinate : plotArea.y + plotArea.height;
+    const float yCoordinate = yPlacement.valid ? yPlacement.coordinate : plotArea.x;
+    xAxis.SetStart(plotArea.x, xCoordinate);
+    xAxis.SetEnd(plotArea.x + plotArea.width, xCoordinate);
+    xAxis.SetTickDirection(xPlacement.valid ? xPlacement.annotationDirection : 1.0f);
+    yAxis.SetStart(yCoordinate, plotArea.y);
+    yAxis.SetEnd(yCoordinate, plotArea.y + plotArea.height);
+    // Axis' natural vertical perpendicular points left. Negate the shared
+    // left/right annotation direction to preserve that convention.
+    yAxis.SetTickDirection(yPlacement.valid ? -yPlacement.annotationDirection : 1.0f);
 }
 
 void Chart::DrawChart(ChartRenderer&)

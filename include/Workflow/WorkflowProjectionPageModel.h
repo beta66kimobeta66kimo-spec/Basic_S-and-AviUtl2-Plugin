@@ -2,6 +2,7 @@
 
 #include "ChartType.h"
 #include "BarPresentation.h"
+#include "DatasetChartAdapter.h"
 #include "VisualProjectionContextResolver.h"
 #include "WorkflowEditorContext.h"
 #include "WorkflowInstanceState.h"
@@ -9,10 +10,52 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Workflow
 {
+// Window-session-only visibility state. It deliberately owns no editor,
+// Dataset, Chart, or Workflow values, so toggling a section cannot commit or
+// discard candidate edits.
+class ProjectionSectionVisibility
+{
+public:
+    [[nodiscard]] bool IsCollapsed(int ordinal) const noexcept;
+    bool Toggle(int ordinal) noexcept;
+    void SetCollapsed(int ordinal, bool collapsed) noexcept;
+    [[nodiscard]] const std::vector<int>& CollapsedOrdinals() const noexcept
+    { return collapsed_; }
+private:
+    std::vector<int> collapsed_;
+};
+
+struct DatasetTabControlState
+{
+    bool presentationModeEnabled = false;
+    bool tabTypeEnabled = false;
+    bool activeViewVisible = false;
+    bool dataViewSettingsVisible = false;
+    bool transitionEnabled = false;
+    bool tabStripVisible = false;
+};
+
+constexpr DatasetTabControlState ResolveDatasetTabControlState(
+    bool datasetConnected, std::size_t viewCount,
+    DataModel::DatasetParallelPresentationMode presentationMode,
+    DataModel::DatasetTabType tabType) noexcept
+{
+    const bool tabbed = datasetConnected && presentationMode ==
+        DataModel::DatasetParallelPresentationMode::Tabbed;
+    return {
+        datasetConnected && viewCount > 1,
+        tabbed,
+        tabbed && viewCount > 0,
+        tabbed && tabType == DataModel::DatasetTabType::DataView,
+        tabbed,
+        tabbed && viewCount > 0};
+}
+
 // This compact page exposes only Zero and Custom. Unsupported persisted
 // modes have no selected row and remain unchanged until an explicit choice.
 constexpr std::optional<BarPresentation::BaselineMode>
@@ -34,6 +77,27 @@ struct BarBaselinePreviewDraft
     int mode = 0;
     double customValue = 0.0;
 };
+
+// Presentation-only choices for the Workflow Chart page.  The visible name
+// is never used as identity: committing a list selection always resolves
+// back to the Dataset's stable column ID.
+struct DatasetAdditionalValueChoice
+{
+    std::size_t sourceColumnIndex = 0;
+    std::string columnId;
+    std::string displayName;
+    bool selected = false;
+};
+
+[[nodiscard]] std::vector<DatasetAdditionalValueChoice>
+BuildDatasetAdditionalValueChoices(
+    std::span<const DataModel::DatasetColumn> columns,
+    const DataModel::DatasetChartMapping& mapping);
+
+[[nodiscard]] std::vector<std::string>
+ResolveDatasetAdditionalValueSelection(
+    std::span<const DatasetAdditionalValueChoice> choices,
+    std::span<const std::size_t> selectedChoiceIndices);
 
 // Dedicated typed-draft validation. Baseline Preview edits must not depend on
 // unrelated controls on the rest of the Chart page being parseable.
@@ -79,7 +143,8 @@ enum class ProjectionControlGroup : std::uint32_t
     PolarAppearance = 1u << 24,
     BoxPlotAppearance = 1u << 25,
     HeatmapAppearance = 1u << 26,
-    FunctionProperties = 1u << 27
+    FunctionProperties = 1u << 27,
+    AnalysisFitting = 1u << 28
 };
 
 constexpr ProjectionControlGroup operator|(ProjectionControlGroup left,
@@ -181,6 +246,15 @@ struct ProjectionDamageTransition
 // visibility transaction. Unchanged controls produce no damage.
 [[nodiscard]] std::vector<ProjectionSpatialRect> BuildProjectionDamageRects(
     std::span<const ProjectionDamageTransition> transitions);
+
+// Builds the complete hosted-page presentation damage for one committed
+// layout revision. Child transitions restore vacated/occupied rectangles;
+// first layout and client-size changes additionally restore the full client.
+[[nodiscard]] std::vector<ProjectionSpatialRect>
+BuildHostedProjectionPresentationDamage(
+    std::span<const ProjectionDamageTransition> transitions,
+    ProjectionSpatialRect currentClient,
+    std::optional<ProjectionSpatialRect> previousClient);
 
 struct ProjectionSpatialLayoutContract
 {

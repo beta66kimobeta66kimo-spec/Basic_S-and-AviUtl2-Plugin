@@ -26,8 +26,11 @@ CartesianAxisTextLayout BuildCartesianAxisTextLayout(
     TextMetrics xTitleMetrics,
     TextMetrics yTitleMetrics,
     const AxisTitleState& titles,
-    const AxisPresentationStyle& rawStyle) noexcept
+    const AxisPresentationStyle& rawStyle,
+    float xAnnotationDirection,
+    float yAnnotationDirection) noexcept
 {
+    (void)objectBounds;
     const AxisPresentationStyle style = SanitizeAxisPresentationStyle(rawStyle);
     CartesianAxisTextLayout result;
     const auto xVisibility = ResolveAxisPresentationVisibility(style.showXAxis,
@@ -46,20 +49,33 @@ CartesianAxisTextLayout BuildCartesianAxisTextLayout(
         (yVisibility.title ? (std::max)(yTitleMetrics.height, style.titleSize) + kAxisTitleGap : 0.0f);
     const float xContent = xTickSpace + (xVisibility.labels ? kAxisTickLabelGap + labelHeight : 0.0f) +
         (xVisibility.title ? kAxisTitleGap + (std::max)(xTitleMetrics.height, style.titleSize) : 0.0f);
-    result.leftMargin = yVisibility.labels
+    const bool xBelow = xAnnotationDirection >= 0.0f;
+    const bool yLeft = yAnnotationDirection >= 0.0f;
+    const float yRequired = yVisibility.labels
         ? (std::max)(kCartesianYAxisLabelMargin, yContent)
         : (std::max)(50.0f, yContent + 10.0f);
-    result.bottomMargin = (std::max)(40.0f, xContent + 8.0f);
+    const float xRequired = (std::max)(40.0f, xContent + 8.0f);
+    result.leftMargin = yLeft ? yRequired : 50.0f;
+    result.rightMargin = yLeft ? 20.0f : (std::max)(20.0f, yRequired);
+    result.topMargin = xBelow ? 20.0f : (std::max)(20.0f, xRequired);
+    result.bottomMargin = xBelow ? xRequired : 40.0f;
     result.drawXTitle = xVisibility.title;
     result.drawYTitle = yVisibility.title;
     result.drawXLabels = xVisibility.labels;
     result.drawYLabels = yVisibility.labels;
-    result.xTitleAnchor = {plotArea.x + plotArea.width * 0.5f,
-        plotArea.y + plotArea.height + xTickSpace +
+    const float xOffset = xTickSpace +
         (xVisibility.labels ? kAxisTickLabelGap + labelHeight : 0.0f) +
-        (xVisibility.title ? kAxisTitleGap : 0.0f)};
-    result.yTitleAnchor = {objectBounds.left +
-        (std::max)(yTitleMetrics.height, style.titleSize) * 0.5f + 5.0f,
+        (xVisibility.title ? kAxisTitleGap : 0.0f);
+    result.xTitleAnchor = {plotArea.x + plotArea.width * 0.5f,
+        xBelow ? plotArea.y + plotArea.height + xOffset
+               : plotArea.y - xOffset};
+    const float yTitleHalf =
+        (std::max)(yTitleMetrics.height, style.titleSize) * 0.5f;
+    result.yTitleAnchor = {
+        yLeft ? plotArea.x - yTitleHalf - 5.0f
+              : plotArea.x + plotArea.width + yTitleHalf + 5.0f,
         plotArea.y + plotArea.height * 0.5f};
+    result.xTitleBelow = xBelow;
+    result.yTitleLeft = yLeft;
     return result;
 }

@@ -191,12 +191,17 @@ private:
     {
         if (!CheckDepth(depth)) return {};
         auto left = ParseUnary(depth);
-        while (error_ == ParseError::None &&
-            (current_.kind == TokenKind::Star || current_.kind == TokenKind::Slash))
+        while (error_ == ParseError::None)
         {
-            const auto operation = current_.kind == TokenKind::Star
-                ? BinaryOperator::Multiply : BinaryOperator::Divide;
-            Advance();
+            const bool explicitMultiply = current_.kind == TokenKind::Star;
+            const bool explicitDivide = current_.kind == TokenKind::Slash;
+            const bool implicitMultiply = current_.kind == TokenKind::Identifier ||
+                IsOpening(current_.kind);
+            if (!explicitMultiply && !explicitDivide && !implicitMultiply)
+                break;
+            const auto operation = explicitDivide ? BinaryOperator::Divide :
+                BinaryOperator::Multiply;
+            if (!implicitMultiply) Advance();
             auto right = ParseUnary(depth);
             left = Binary(operation, std::move(left), std::move(right));
         }
@@ -286,15 +291,20 @@ private:
     std::unique_ptr<AstNode> ParseIdentifier(std::size_t depth)
     {
         const std::size_t position = current_.position;
-        const std::wstring spelling = current_.text;
         const std::wstring name = Lower(current_.text);
         Advance();
         if (current_.kind != TokenKind::LeftParenthesis)
         {
-            if (spelling == L"x")
+            std::optional<VariableIdentifier> variable;
+            if (name == L"x") variable = VariableIdentifier::X;
+            else if (name == L"y") variable = VariableIdentifier::Y;
+            else if (name == L"z") variable = VariableIdentifier::Z;
+            else if (name == L"t") variable = VariableIdentifier::T;
+            if (variable)
             {
                 auto node = std::make_unique<AstNode>();
                 node->kind = AstNode::Kind::Variable;
+                node->variable = *variable;
                 return node;
             }
             if (name == L"pi" || name == L"π") return Constant(std::acos(-1.0));
@@ -421,25 +431,32 @@ EvaluationResult Checked(double value, bool overflow = false) noexcept
     return {true, value, EvaluationError::None};
 }
 
-EvaluationResult EvaluateNode(const AstNode& node, double x) noexcept
+EvaluationResult EvaluateNode(const AstNode& node,
+    const VariableBindings& variables) noexcept
 {
     switch (node.kind)
     {
     case AstNode::Kind::Constant: return Checked(node.constant);
-    case AstNode::Kind::Variable: return Checked(x);
+    case AstNode::Kind::Variable:
+    {
+        const auto value = variables.Get(node.variable);
+        if (!value) return Failure(EvaluationError::MissingVariable);
+        return std::isfinite(*value) ? Checked(*value) :
+            Failure(EvaluationError::NonFiniteResult);
+    }
     case AstNode::Kind::Unary:
     {
         if (!node.left) return Failure(EvaluationError::NonFiniteResult);
-        auto operand = EvaluateNode(*node.left, x);
+        auto operand = EvaluateNode(*node.left, variables);
         if (!operand.valid) return operand;
         return Checked(node.unary == UnaryOperator::Minus ? -operand.value : operand.value);
     }
     case AstNode::Kind::Binary:
     {
         if (!node.left || !node.right) return Failure(EvaluationError::NonFiniteResult);
-        auto left = EvaluateNode(*node.left, x);
+        auto left = EvaluateNode(*node.left, variables);
         if (!left.valid) return left;
-        auto right = EvaluateNode(*node.right, x);
+        auto right = EvaluateNode(*node.right, variables);
         if (!right.valid) return right;
         switch (node.binary)
         {
@@ -468,7 +485,7 @@ EvaluationResult EvaluateNode(const AstNode& node, double x) noexcept
     case AstNode::Kind::FunctionCall:
     {
         if (!node.left) return Failure(EvaluationError::NonFiniteResult);
-        auto argument = EvaluateNode(*node.left, x);
+        auto argument = EvaluateNode(*node.left, variables);
         if (!argument.valid) return argument;
         const double value = argument.value;
         switch (node.function)
@@ -505,6 +522,16 @@ EvaluationResult EvaluateNode(const AstNode& node, double x) noexcept
     }
     return Failure(EvaluationError::NonFiniteResult);
 }
+
+void CollectNodeVariables(const AstNode* node,
+    std::array<bool, 4>& found) noexcept
+{
+    if (!node) return;
+    if (node->kind == AstNode::Kind::Variable)
+        found[static_cast<std::size_t>(node->variable)] = true;
+    CollectNodeVariables(node->left.get(), found);
+    CollectNodeVariables(node->right.get(), found);
+}
 }
 
 ParseExpressionResult ParseExpression(std::wstring_view expression)
@@ -514,7 +541,26 @@ ParseExpressionResult ParseExpression(std::wstring_view expression)
 
 EvaluationResult EvaluateExpression(const ExpressionAst& ast, double x) noexcept
 {
-    if (!ast.root || !std::isfinite(x)) return Failure(EvaluationError::NonFiniteResult);
-    return EvaluateNode(*ast.root, x);
+    VariableBindings variables;
+    variables.Set(VariableIdentifier::X, x);
+    return EvaluateExpression(ast, variables);
+}
+
+EvaluationResult EvaluateExpression(const ExpressionAst& ast,
+    const VariableBindings& variables) noexcept
+{
+    if (!ast.root) return Failure(EvaluationError::NonFiniteResult);
+    return EvaluateNode(*ast.root, variables);
+}
+
+std::vector<VariableIdentifier> CollectVariables(const ExpressionAst& ast)
+{
+    std::array<bool, 4> found{};
+    CollectNodeVariables(ast.root.get(), found);
+    std::vector<VariableIdentifier> result;
+    for (std::size_t index = 0; index < found.size(); ++index)
+        if (found[index])
+            result.push_back(static_cast<VariableIdentifier>(index));
+    return result;
 }
 }

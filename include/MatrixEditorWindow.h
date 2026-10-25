@@ -10,14 +10,20 @@
 inline constexpr int kMatrixEditorLocalControlIdBase = 23000;
 inline constexpr int kMatrixEditorLocalControlIdEnd = 23200;
 
+using MatrixEditorCommitCallback = void (*)(const Workflow::NodeId&, void*);
+
 void ShowMatrixEditor(HWND owner,
     const Workflow::WorkflowEditorContext& context,
     Workflow::WorkflowInstanceStore& store, Workflow::WorkflowRuntime& runtime,
-    std::wstring_view nodeName);
+    std::wstring_view nodeName,
+    MatrixEditorCommitCallback commitCallback = nullptr,
+    void* callbackContext = nullptr);
 void ShowMatrixEditorHosted(HWND parent, const RECT& bounds,
     const Workflow::WorkflowEditorContext& context,
     Workflow::WorkflowInstanceStore& store, Workflow::WorkflowRuntime& runtime,
-    std::wstring_view nodeName);
+    std::wstring_view nodeName,
+    MatrixEditorCommitCallback commitCallback = nullptr,
+    void* callbackContext = nullptr);
 void SetMatrixEditorHostedBounds(const RECT& bounds);
 void HideMatrixEditor();
 void SynchronizeMatrixEditor();

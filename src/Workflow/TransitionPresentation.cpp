@@ -11,6 +11,26 @@ namespace
 VisualTransitionStrategy SelectAutomatic(
     const UniversalVisualTransitionPlan& plan) noexcept
 {
+    if (plan.bridge.IsValid())
+    {
+        switch (plan.bridge.kind)
+        {
+        case RepresentationBridgeKind::Extrude:
+            if (plan.Supports(VisualTransitionStrategy::Expand))
+                return VisualTransitionStrategy::Expand;
+            break;
+        case RepresentationBridgeKind::Absorb:
+            if (plan.Supports(VisualTransitionStrategy::Collapse))
+                return VisualTransitionStrategy::Collapse;
+            break;
+        case RepresentationBridgeKind::Fuse:
+            if (plan.Supports(VisualTransitionStrategy::RegionMorph))
+                return VisualTransitionStrategy::RegionMorph;
+            break;
+        case RepresentationBridgeKind::None:
+            break;
+        }
+    }
     const bool sourceRegion = HasRepresentation(plan.source.representations,
         VisualRepresentation::Regions2D);
     const bool targetRegion = HasRepresentation(plan.target.representations,
@@ -180,5 +200,26 @@ bool UseHorizontalTransitionEditorLayout(int contentWidth, int dpi) noexcept
     if (contentWidth <= 0 || dpi <= 0) return false;
     const long long threshold = (620ll * dpi + 95ll) / 96ll;
     return contentWidth >= threshold;
+}
+
+TransitionPreviewViewport CalculateTransitionPreviewViewport(
+    int x, int contentTop, int width, int desiredHeight,
+    int clientWidth, int clientHeight, int inset) noexcept
+{
+    TransitionPreviewViewport result;
+    if (clientWidth <= 0 || clientHeight <= 0 || width <= 0 ||
+        desiredHeight <= 0)
+        return result;
+    const int safeInset = (std::max)(inset, 0);
+    const int left = (std::clamp)(x, safeInset,
+        (std::max)(safeInset, clientWidth - safeInset));
+    const int right = (std::clamp)(x + width, left,
+        (std::max)(left, clientWidth - safeInset));
+    const int top = (std::clamp)(contentTop, safeInset,
+        (std::max)(safeInset, clientHeight - safeInset));
+    const int bottom = (std::min)(clientHeight - safeInset,
+        top + desiredHeight);
+    result = {left, top, right - left, bottom - top};
+    return result;
 }
 }

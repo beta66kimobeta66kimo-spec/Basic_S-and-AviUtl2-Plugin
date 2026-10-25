@@ -72,6 +72,9 @@ void TestHeaderSuggestion()
         "numeric first row is not suggested as a header");
     Require(!LooksLikeHeader(Parse("Name,Value\na,10\nb,20"), xy),
         "mixed categorical selected data keeps the conservative no-header suggestion");
+    Require(LooksLikeTypedHeader(Parse(
+        "ID,Group,Before,After\nP01,Treatment,150,140\nP02,Control,145,138")),
+        "complete Dataset header detection considers all physical columns");
 }
 
 void TestNumericContract()
@@ -193,6 +196,125 @@ void TestRuntimeClosureImportMapping()
         large.dataset.dataSeries.points.size() == 49,
         "49-row import is preserved beyond the legacy five-value surface");
 }
+
+void TestTypedMultiColumnImport()
+{
+    const auto result = BuildNumericTypedDataset(Parse(
+        "Year,Product_A,Product_B,Product_C\n"
+        "2020,10,8,12\n2021,12,9,14\n2022,15,11,16"),
+        {0, 1, HeaderMode::FirstRowHeader});
+    Require(result.Succeeded() && result.dataset.IsValid(),
+        "rectangular numeric import produces a canonical TypedDataset");
+    Require(result.dataset.columns.size() == 4 && result.dataset.rows.size() == 3,
+        "all physical columns and rows are retained");
+    Require(result.dataset.columns[0].role ==
+            DataModel::DatasetColumnRole::IndependentVariable &&
+        result.dataset.columns[1].role ==
+            DataModel::DatasetColumnRole::DependentVariable &&
+        result.dataset.columns[2].role == DataModel::DatasetColumnRole::Value,
+        "X/Y selections assign roles without discarding additional values");
+    Require(result.dataset.rows[2].cells[3].value == 16.0 &&
+        result.dataset.originalObservationCount == 3,
+        "typed import preserves values and observation cardinality");
+    const auto invalid = BuildNumericTypedDataset(Parse(
+        "Year,A,B\n2020,1,text"), {0, 1, HeaderMode::FirstRowHeader});
+    Require(!invalid.Succeeded() && invalid.error.column == 3,
+        "nonnumeric physical columns fail explicitly instead of flattening");
+}
+
+void TestMixedTypedDatasetImport()
+{
+    constexpr std::string_view bloodPressure =
+        "ID,Group,Before,After\r\n"
+        "P01,Treatment,150,140\r\nP02,Treatment,145,138\r\n"
+        "P03,Treatment,160,148\r\nP04,Treatment,155,145\r\n"
+        "P05,Treatment,148,140\r\nP06,Control,142,140\r\n"
+        "P07,Control,150,149\r\nP08,Control,146,145\r\n"
+        "P09,Control,155,153\r\nP10,Control,148,148\r\n";
+    TypedImportOptions options;
+    options.headerMode = HeaderMode::FirstRowHeader;
+    options.yColumn = 2;
+    const auto result = BuildTypedDataset(Parse(bloodPressure), options);
+    Require(result.Succeeded() && result.dataset.IsValid(),
+        "mixed blood-pressure fixture builds a valid canonical Dataset");
+    Require(result.dataset.rows.size() == 10 && result.dataset.columns.size() == 4,
+        "mixed import preserves all ten rows and four columns");
+    Require(result.dataset.columns[0].valueType ==
+            DataModel::DatasetValueType::Textual &&
+        result.dataset.columns[1].valueType ==
+            DataModel::DatasetValueType::Categorical &&
+        result.dataset.columns[2].valueType ==
+            DataModel::DatasetValueType::Numeric &&
+        result.dataset.columns[3].valueType ==
+            DataModel::DatasetValueType::Numeric,
+        "full-column inference separates identifier, category and measures");
+    Require(result.dataset.rows[0].cells[0].textValue == "P01" &&
+        result.dataset.rows[5].cells[1].HasCategoryValue() &&
+        result.dataset.rows[9].cells[3].value == 148.0,
+        "mixed payloads preserve source values and ordering");
+
+    const auto missing = BuildTypedDataset(Parse(
+        "ID,Group,Value,Zero\n001,A,NA,0\n002,A,NULL,0\n003,B,,0"), options);
+    Require(missing.Succeeded() &&
+        missing.dataset.columns[0].valueType ==
+            DataModel::DatasetValueType::Textual &&
+        missing.missingValueCounts[2] == 3 &&
+        missing.dataset.rows[0].cells[3].HasFiniteValue() &&
+        missing.dataset.rows[0].cells[3].value == 0.0,
+        "leading-zero IDs stay text and missing tokens remain distinct from zero");
+
+    TypedImportOptions forced;
+    forced.headerMode = HeaderMode::FirstRowHeader;
+    forced.columnTypes = {ImportColumnType::Numeric, ImportColumnType::Auto,
+        ImportColumnType::Auto, ImportColumnType::Auto};
+    const auto invalidOverride = BuildTypedDataset(Parse(bloodPressure), forced);
+    Require(invalidOverride.error.code == ImportErrorCode::InvalidNumber &&
+        invalidOverride.error.row == 2 && invalidOverride.error.column == 1,
+        "incompatible explicit numeric override fails with source location");
+
+    const auto quoted = BuildTypedDataset(Parse(
+        "Name,Note,Value\n\"Doe, Jane\",\"said \"\"ok\"\"\",1\nA,x,2"),
+        {HeaderMode::FirstRowHeader});
+    Require(quoted.Succeeded() &&
+        quoted.dataset.rows[0].cells[0].textValue == "Doe, Jane" &&
+        quoted.dataset.rows[0].cells[1].textValue == "said \"ok\"",
+        "quoted commas and escaped quotation marks survive typed import");
+
+    const auto ragged = BuildTypedDataset(Parse("A,B\n1,2\n3"),
+        {HeaderMode::FirstRowHeader});
+    Require(!ragged.Succeeded() && ragged.error.row == 3,
+        "malformed row width fails instead of silently filling or truncating");
+
+    const auto blankRow = BuildTypedDataset(Parse(
+        "Value,Group\n1,A\n,\n2,A"), {HeaderMode::FirstRowHeader});
+    Require(blankRow.Succeeded() && blankRow.dataset.rows.size() == 3 &&
+        blankRow.dataset.rows[1].cells[0].status ==
+            DataModel::DatasetCellStatus::Missing &&
+        blankRow.dataset.rows[1].cells[1].status ==
+            DataModel::DatasetCellStatus::Missing,
+        "an all-missing logical record is preserved rather than silently deleted");
+
+    auto replacement = result.dataset;
+    replacement.rows[0].cells[2] = DataModel::DatasetCell::Finite(151.0);
+    Require(CheckDatasetReplacementCompatibility(result.dataset, replacement) ==
+            DatasetReplacementCompatibility::Compatible,
+        "same stable column identities and types permit transactional replacement");
+    replacement.columns[0].displayName = "Renamed ID";
+    Require(CheckDatasetReplacementCompatibility(result.dataset, replacement) ==
+            DatasetReplacementCompatibility::Compatible,
+        "display names are presentation metadata rather than replacement identity");
+    replacement.columns[0].id = "unrelated.id";
+    Require(CheckDatasetReplacementCompatibility(result.dataset, replacement) ==
+            DatasetReplacementCompatibility::ColumnIdentityChanged,
+        "matching shape/display cannot substitute for stable column identity");
+    replacement = result.dataset;
+    replacement.columns[0].valueType = DataModel::DatasetValueType::Numeric;
+    Require(CheckDatasetReplacementCompatibility(result.dataset, replacement) ==
+            DatasetReplacementCompatibility::InvalidDataset ||
+        CheckDatasetReplacementCompatibility(result.dataset, replacement) ==
+            DatasetReplacementCompatibility::ColumnTypeChanged,
+        "incompatible replacement type is rejected without mutation");
+}
 }
 
 int main()
@@ -204,6 +326,8 @@ int main()
     TestExplicitXContracts();
     TestCapacity();
     TestRuntimeClosureImportMapping();
+    TestTypedMultiColumnImport();
+    TestMixedTypedDatasetImport();
     std::cout << "DataImportModelTests: PASS\n";
     return EXIT_SUCCESS;
 }

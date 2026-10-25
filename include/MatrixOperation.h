@@ -3,6 +3,7 @@
 #include "MatrixData.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -64,6 +65,22 @@ struct MatrixOperationStep
     MatrixDimensionMetadata dimensions;
 };
 
+inline constexpr std::uint32_t kMatrixOperationHistoryRecordVersion = 1;
+struct MatrixOperationRecord
+{
+    MatrixOperationType operation = MatrixOperationType::Multiply;
+    MatrixData inputA;
+    std::optional<MatrixData> inputB;
+};
+
+struct MatrixOperationHistoryRecord
+{
+    std::uint32_t version = kMatrixOperationHistoryRecordVersion;
+    std::vector<MatrixOperationRecord> entries;
+    std::size_t currentIndex = 0;
+    std::optional<MatrixData> latestAppliedMatrix;
+};
+
 // A self-contained, value-semantic transformation history. MatrixData inputs
 // are copied into each step, so editing/reordering never mutates an upstream
 // resource or an earlier step through shared mutable storage.
@@ -103,6 +120,9 @@ public:
 
     [[nodiscard]] std::optional<MatrixData> CurrentResult() const;
     [[nodiscard]] std::optional<MatrixData> LatestAppliedMatrix() const;
+    [[nodiscard]] MatrixOperationHistoryRecord CapturePersistentRecord() const;
+    [[nodiscard]] static std::optional<MatrixOperationHistory>
+        FromPersistentRecord(const MatrixOperationHistoryRecord& record);
 
 private:
     void BeginEdit();

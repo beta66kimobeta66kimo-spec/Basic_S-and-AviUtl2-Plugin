@@ -78,6 +78,8 @@ ChartAnimationCapabilities GetAnimationCapabilities(
                 Bit(RevealUnit::Bar),
             kTogether | kSequential);
     case ChartType::Line:
+    case ChartType::Area:
+    case ChartType::StackedArea:
         return Make(context, kFade | kGrow | kSweep | kCenter,
             Bit(RevealUnit::Whole) | Bit(RevealUnit::Curve) |
                 Bit(RevealUnit::Point),
@@ -92,7 +94,8 @@ ChartAnimationCapabilities GetAnimationCapabilities(
                 Bit(RevealUnit::Sector),
             kTogether | kSequential);
     case ChartType::BoxPlot:
-        return Make(context, kFade, Bit(RevealUnit::Whole), kTogether);
+        return Make(context, kFade | kGrow,
+            Bit(RevealUnit::Whole) | Bit(RevealUnit::Region), kTogether);
     case ChartType::Heatmap:
     {
         RevealUnit unit = RevealUnit::Cell;
@@ -108,6 +111,11 @@ ChartAnimationCapabilities GetAnimationCapabilities(
             Bit(RevealUnit::Whole) | Bit(RevealUnit::Curve) |
                 Bit(RevealUnit::Region),
             kTogether);
+    case ChartType::Violin:
+    case ChartType::CorrelationMatrix:
+    case ChartType::Residual:
+    case ChartType::ErrorBar:
+        return Make(context, kFade, Bit(RevealUnit::Whole), kTogether);
     default:
         return {};
     }
@@ -128,7 +136,9 @@ bool IsAnimationRequestSupported(
     // The Line renderer has a per-point/segment sequential Fade path. Its
     // geometric Grow/Sweep/CenterExpand helpers intentionally remain a single
     // curve-domain animation and ignore item timing.
-    if (capabilities.context.chartType == ChartType::Line &&
+    if ((capabilities.context.chartType == ChartType::Line ||
+         capabilities.context.chartType == ChartType::Area ||
+         capabilities.context.chartType == ChartType::StackedArea) &&
         request.timing == RevealTiming::Sequential &&
         request.revealMode != SemanticRevealMode::Fade)
         return false;

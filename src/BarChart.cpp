@@ -201,27 +201,11 @@ void BarChart::SetBarSpacing(float spacing)
 void BarChart::LayoutComponents()
 {
     grid->SetBounds(plotArea);
-
-    xAxis->SetStart(
-        plotArea.x,
-        plotArea.y + plotArea.height
-    );
-
-    xAxis->SetEnd(
-        plotArea.x + plotArea.width,
-        plotArea.y + plotArea.height
-    );
-
-    yAxis->SetStart(
-        plotArea.x,
-        plotArea.y
-    );
-
-    yAxis->SetEnd(
-        plotArea.x,
-        plotArea.y + plotArea.height
-    );
     BuildLayout();
+    const double xMaximum = series.GetValues().empty()
+        ? 0.0 : static_cast<double>(series.GetValues().size() - 1);
+    ConfigureAxisPlacement(*xAxis, *yAxis, scale.GetMinimum(),
+        scale.GetMaximum(), 0.0, xMaximum);
 }
 void BarChart::SetBarWidth(float width)
 {

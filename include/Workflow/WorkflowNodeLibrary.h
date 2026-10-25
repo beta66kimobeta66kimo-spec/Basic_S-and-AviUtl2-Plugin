@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace Workflow
@@ -50,12 +51,74 @@ struct NodeLibraryLayout
     int maximumScroll = 0;
 };
 
+struct NodeLibraryViewportRow
+{
+    int top = 0;
+    int height = 0;
+    int clipTop = 0;
+    int clipBottom = 0;
+    bool visible = false;
+    [[nodiscard]] constexpr bool FullyVisible() const noexcept
+    {
+        return visible && clipTop == 0 && clipBottom == height;
+    }
+};
+
+struct NodeLibraryHitResult
+{
+    std::size_t rowIndex = 0;
+    NodeLibraryViewportRow projection;
+};
+
+// Sole logical-to-client projection for Node Library rows.  Placement,
+// clipping and visibility consume this one result so scrollOffset cannot be
+// applied by independent presentation paths.
+[[nodiscard]] inline constexpr NodeLibraryViewportRow
+ProjectNodeLibraryRowToViewport(const NodeLibraryRow& row,
+    const NodeLibraryLayout& layout, int viewportTop) noexcept
+{
+    NodeLibraryViewportRow result;
+    result.top = viewportTop + row.top - layout.scrollOffset;
+    result.height = (std::max)(row.height, 0);
+    const int viewportBottom = viewportTop +
+        (std::max)(layout.viewportHeight, 0);
+    const int intersectionTop = (std::max)(result.top, viewportTop);
+    const int intersectionBottom = (std::min)(result.top + result.height,
+        viewportBottom);
+    result.visible = result.height > 0 &&
+        intersectionBottom > intersectionTop;
+    if (result.visible)
+    {
+        result.clipTop = intersectionTop - result.top;
+        result.clipBottom = intersectionBottom - result.top;
+    }
+    return result;
+}
+
 [[nodiscard]] inline bool NodeLibraryRowIntersectsViewport(
     const NodeLibraryRow& row, const NodeLibraryLayout& layout) noexcept
 {
-    const int visibleTop = row.top - layout.scrollOffset;
-    return row.height > 0 && visibleTop < layout.viewportHeight &&
-        visibleTop + row.height > 0;
+    return ProjectNodeLibraryRowToViewport(row, layout, 0).visible;
+}
+
+// Paint and mouse interaction share this projection/hit-test authority. The
+// caller supplies a point relative to the viewport, so scroll is interpreted
+// exactly once by ProjectNodeLibraryRowToViewport().
+[[nodiscard]] inline std::optional<NodeLibraryHitResult>
+HitTestNodeLibraryLayout(const NodeLibraryLayout& layout,
+    int viewportRelativeY) noexcept
+{
+    if (viewportRelativeY < 0 ||
+        viewportRelativeY >= layout.viewportHeight) return std::nullopt;
+    for (std::size_t index = 0; index < layout.rows.size(); ++index)
+    {
+        const auto projected = ProjectNodeLibraryRowToViewport(
+            layout.rows[index], layout, 0);
+        if (projected.visible && viewportRelativeY >= projected.top &&
+            viewportRelativeY < projected.top + projected.height)
+            return NodeLibraryHitResult{index, projected};
+    }
+    return std::nullopt;
 }
 
 [[nodiscard]] constexpr std::size_t NodeLibraryCategoryIndex(
@@ -132,7 +195,8 @@ NodeKindsForLibraryCategory(NodeLibraryCategory category)
             WorkflowNodeFactoryKind::Function,
             WorkflowNodeFactoryKind::Heatmap};
     case NodeLibraryCategory::Analysis:
-        return {WorkflowNodeFactoryKind::StatisticalAnalysis};
+        return {WorkflowNodeFactoryKind::StatisticalAnalysis,
+            WorkflowNodeFactoryKind::RelationSampling};
     case NodeLibraryCategory::VisualEditing:
         return {WorkflowNodeFactoryKind::Style,
             WorkflowNodeFactoryKind::Animation,

@@ -46,7 +46,8 @@ FunctionEditorLayoutResult CalculateFunctionEditorLayout(
     const int rightMinimum = Scale(286, dpi);
     const int minimumContentWidth = leftMinimum + gap + rightMinimum;
 
-    result.minimumClientWidth = margin * 2 + minimumContentWidth;
+    result.minimumClientWidth = input.definitionOnly ? Scale(300, dpi) :
+        margin * 2 + minimumContentWidth;
 
     // Bottom actions are anchored first. The upper content flow may expand into
     // the remaining height, but never controls the action row's Y coordinate.
@@ -64,67 +65,66 @@ FunctionEditorLayoutResult CalculateFunctionEditorLayout(
         input.clientWidth - margin - closeWidth - gap - applyWidth, bottomY,
         applyWidth, actionHeight);
 
-    const int contentWidth = (std::max)(minimumContentWidth,
-        input.clientWidth - margin * 2);
-    const int leftWidth = (std::max)(leftMinimum,
-        (contentWidth - gap) * 56 / 100);
-    const int rightWidth = contentWidth - gap - leftWidth;
+    const int contentWidth = input.definitionOnly ?
+        (std::max)(1, input.clientWidth - margin * 2) :
+        (std::max)(minimumContentWidth, input.clientWidth - margin * 2);
+    const bool twoColumns = contentWidth >= Scale(560, dpi);
+    const int leftWidth = twoColumns ? (contentWidth - gap) * 56 / 100 :
+        contentWidth;
+    const int rightWidth = twoColumns ? contentWidth - gap - leftWidth :
+        contentWidth;
     const int leftX = margin;
-    const int rightX = leftX + leftWidth + gap;
+    const int rightX = twoColumns ? leftX + leftWidth + gap : leftX;
 
     int y = margin;
     const int modeLabelWidth = Scale(104, dpi);
-    const int modeWidth = (std::max)(Scale(190, dpi),
+    const int modeWidth = (std::max)(1,
         leftWidth - modeLabelWidth - gap);
     Set(result, FunctionEditorLayoutItem::ModeLabel, leftX, y,
         modeLabelWidth, editHeight);
     Set(result, FunctionEditorLayoutItem::Mode, leftX + modeLabelWidth + gap,
         y, modeWidth, Scale(220, dpi));
-    Set(result, FunctionEditorLayoutItem::ModeDescription, rightX, y,
-        rightWidth, descriptionHeight);
-    y += (std::max)(editHeight, descriptionHeight) + gap;
+    const int descriptionY = twoColumns ? y : y + editHeight + smallGap;
+    Set(result, FunctionEditorLayoutItem::ModeDescription, rightX, descriptionY,
+        twoColumns ? rightWidth : contentWidth, descriptionHeight);
+    y = descriptionY + descriptionHeight + gap;
 
     const bool piecewise = input.mode == FunctionEditorLayoutMode::Piecewise;
-    if (!piecewise)
+    const bool relationSystem = input.mode ==
+        FunctionEditorLayoutMode::RelationSystem;
+    const int presentationHeight = Scale(relationSystem || piecewise ? 62 : 38,
+        dpi);
+    if (!piecewise && !relationSystem)
     {
         Set(result, FunctionEditorLayoutItem::Expression, leftX, y,
-            contentWidth, editHeight, true);
-        y += editHeight + gap;
+            contentWidth, presentationHeight, false);
+        Set(result, FunctionEditorLayoutItem::MathPresentation, leftX, y,
+            contentWidth, presentationHeight, true);
+        y += presentationHeight + gap;
     }
     else
     {
-        const int branchListHeight = Scale(132, dpi);
+        Set(result, FunctionEditorLayoutItem::MathPresentation, leftX, y,
+            contentWidth, 1, false);
+        const int requestedRows = (std::max)(input.mathematicalRowCount, 2);
+        const int branchListHeight = (std::clamp)(
+            Scale(24 + requestedRows * 34, dpi), Scale(132, dpi),
+            Scale(relationSystem ? 300 : 360, dpi));
         Set(result, FunctionEditorLayoutItem::BranchList, leftX, y,
-            leftWidth, branchListHeight, true);
-        int branchY = y;
-        Set(result, FunctionEditorLayoutItem::BranchEnabled, rightX, branchY,
-            rightWidth, checkHeight, true);
-        branchY += checkHeight + smallGap;
-        Set(result, FunctionEditorLayoutItem::BranchExpression, rightX, branchY,
-            rightWidth, editHeight, true);
-        branchY += editHeight + gap;
-        const int boundLabelWidth = Scale(98, dpi);
-        const int boundEditWidth = Scale(82, dpi);
-        const int inclusiveX = rightX + boundLabelWidth + smallGap + boundEditWidth + smallGap;
-        const int inclusiveWidth = (std::max)(Scale(70, dpi),
-            rightWidth - (inclusiveX - rightX));
-        Set(result, FunctionEditorLayoutItem::HasLower, rightX, branchY,
-            boundLabelWidth, checkHeight, true);
-        Set(result, FunctionEditorLayoutItem::Lower,
-            rightX + boundLabelWidth + smallGap, branchY - Scale(2, dpi),
-            boundEditWidth, editHeight, true);
-        Set(result, FunctionEditorLayoutItem::LowerInclusive,
-            inclusiveX, branchY, inclusiveWidth, checkHeight, true);
-        branchY += editHeight + smallGap;
-        Set(result, FunctionEditorLayoutItem::HasUpper, rightX, branchY,
-            boundLabelWidth, checkHeight, true);
-        Set(result, FunctionEditorLayoutItem::Upper,
-            rightX + boundLabelWidth + smallGap, branchY - Scale(2, dpi),
-            boundEditWidth, editHeight, true);
-        Set(result, FunctionEditorLayoutItem::UpperInclusive,
-            inclusiveX, branchY, inclusiveWidth, checkHeight, true);
+            contentWidth, branchListHeight, true);
+        Set(result, FunctionEditorLayoutItem::BranchExpression, leftX, y,
+            1, 1, false);
+        Set(result, FunctionEditorLayoutItem::BranchCondition, leftX, y,
+            1, 1, false);
+        for (const auto item : {FunctionEditorLayoutItem::HasLower,
+            FunctionEditorLayoutItem::Lower,
+            FunctionEditorLayoutItem::LowerInclusive,
+            FunctionEditorLayoutItem::HasUpper,
+            FunctionEditorLayoutItem::Upper,
+            FunctionEditorLayoutItem::UpperInclusive})
+            Set(result, item, leftX, y, 1, 1, false);
 
-        const int branchButtonWidth = (leftWidth - gap * 3) / 4;
+        const int branchButtonWidth = (contentWidth - gap * 4) / 5;
         const int branchButtonsY = y + branchListHeight + smallGap;
         Set(result, FunctionEditorLayoutItem::AddBranch, leftX, branchButtonsY,
             branchButtonWidth, buttonHeight, true);
@@ -137,19 +137,26 @@ FunctionEditorLayoutResult CalculateFunctionEditorLayout(
         Set(result, FunctionEditorLayoutItem::MoveDown,
             leftX + (branchButtonWidth + gap) * 3, branchButtonsY,
             branchButtonWidth, buttonHeight, true);
-        y = (std::max)(branchButtonsY + buttonHeight,
-            branchY + editHeight) + gap;
+        Set(result, FunctionEditorLayoutItem::BranchEnabled,
+            leftX + (branchButtonWidth + gap) * 4, branchButtonsY,
+            branchButtonWidth, buttonHeight, piecewise);
+        y = branchButtonsY + buttonHeight + gap;
     }
 
     Set(result, FunctionEditorLayoutItem::MathPadLabel, leftX, y,
         leftWidth, labelHeight);
-    Set(result, FunctionEditorLayoutItem::SpecialConstantsLabel, rightX, y,
-        rightWidth, specialHeight);
-    const int helperY = y + (std::max)(labelHeight, specialHeight) + smallGap;
+    const int specialY = twoColumns ? y : 0;
+    Set(result, FunctionEditorLayoutItem::SpecialConstantsLabel, rightX,
+        specialY, twoColumns ? rightWidth : contentWidth, specialHeight,
+        twoColumns);
+    const int helperY = y + (twoColumns ?
+        (std::max)(labelHeight, specialHeight) : labelHeight) + smallGap;
 
-    constexpr int columns = 6;
-    constexpr int buttonCount = 39;
-    constexpr int rows = (buttonCount + columns - 1) / columns;
+    constexpr int buttonCount = 43;
+    const int columns = contentWidth >= Scale(650, dpi) ? 10 :
+        contentWidth >= Scale(460, dpi) ? 8 :
+        contentWidth >= Scale(320, dpi) ? 6 : 4;
+    const int rows = (buttonCount + columns - 1) / columns;
     const int mathGap = Scale(4, dpi);
     const int mathButtonWidth = (leftWidth - mathGap * (columns - 1)) / columns;
     for (int index = 0; index < buttonCount; ++index)
@@ -164,18 +171,24 @@ FunctionEditorLayoutResult CalculateFunctionEditorLayout(
     }
     const int mathBottom = helperY + rows * buttonHeight + (rows - 1) * mathGap;
 
+    const int helperTop = twoColumns ? helperY : mathBottom + gap;
+    if (!twoColumns)
+        Set(result, FunctionEditorLayoutItem::SpecialConstantsLabel, rightX,
+            helperTop, contentWidth, specialHeight, true);
+    const int helperControlsY = twoColumns ? helperTop : helperTop + specialHeight + smallGap;
+    const int helperAreaWidth = twoColumns ? rightWidth : contentWidth;
     const int contextWidth = Scale(74, dpi);
-    const int helperButtonWidth = (rightWidth - contextWidth - gap * 2) / 2;
-    Set(result, FunctionEditorLayoutItem::ContextNumber, rightX, helperY,
+    const int helperButtonWidth = (helperAreaWidth - contextWidth - gap * 2) / 2;
+    Set(result, FunctionEditorLayoutItem::ContextNumber, rightX, helperControlsY,
         contextWidth, editHeight);
     Set(result, FunctionEditorLayoutItem::Coefficient,
-        rightX + contextWidth + gap, helperY,
+        rightX + contextWidth + gap, helperControlsY,
         helperButtonWidth, buttonHeight);
     Set(result, FunctionEditorLayoutItem::Exponent,
-        rightX + contextWidth + gap + helperButtonWidth + gap, helperY,
+        rightX + contextWidth + gap + helperButtonWidth + gap, helperControlsY,
         helperButtonWidth, buttonHeight);
 
-    int outputY = helperY + buttonHeight + gap;
+    int outputY = helperControlsY + buttonHeight + gap;
     Set(result, FunctionEditorLayoutItem::OutputEnabled, rightX, outputY,
         rightWidth, checkHeight);
     outputY += checkHeight + smallGap;
@@ -201,13 +214,35 @@ FunctionEditorLayoutResult CalculateFunctionEditorLayout(
         outputInclusiveX, outputY, outputInclusiveWidth, checkHeight);
     const int outputBottom = outputY + editHeight;
 
-    result.minimumClientHeight = (std::max)(mathBottom, outputBottom) + gap +
-        statusHeight + gap + actionHeight + margin;
+    const int definitionBottom = (std::max)(mathBottom,
+        helperControlsY + buttonHeight);
+    if (input.definitionOnly)
+        Set(result, FunctionEditorLayoutItem::Status, margin,
+            definitionBottom + smallGap, contentWidth, statusHeight, true);
+    result.minimumClientHeight = input.definitionOnly ?
+        definitionBottom + smallGap + statusHeight + margin :
+        (std::max)(mathBottom, outputBottom) + gap + statusHeight + gap +
+            actionHeight + margin;
+
+    if (input.definitionOnly)
+    {
+        for (const auto item : {FunctionEditorLayoutItem::OutputEnabled,
+            FunctionEditorLayoutItem::OutputHasMin,
+            FunctionEditorLayoutItem::OutputMin,
+            FunctionEditorLayoutItem::OutputMinInclusive,
+            FunctionEditorLayoutItem::OutputHasMax,
+            FunctionEditorLayoutItem::OutputMax,
+            FunctionEditorLayoutItem::OutputMaxInclusive,
+            FunctionEditorLayoutItem::ApplyEditing,
+            FunctionEditorLayoutItem::Close})
+            result.items[Index(item)].visible = false;
+    }
 
     // Inactive mode controls have no layout ownership and cannot occupy space.
     for (const auto item : {FunctionEditorLayoutItem::BranchList,
         FunctionEditorLayoutItem::BranchEnabled,
         FunctionEditorLayoutItem::BranchExpression,
+        FunctionEditorLayoutItem::BranchCondition,
         FunctionEditorLayoutItem::HasLower, FunctionEditorLayoutItem::Lower,
         FunctionEditorLayoutItem::LowerInclusive,
         FunctionEditorLayoutItem::HasUpper, FunctionEditorLayoutItem::Upper,
@@ -216,8 +251,9 @@ FunctionEditorLayoutResult CalculateFunctionEditorLayout(
         FunctionEditorLayoutItem::RemoveBranch,
         FunctionEditorLayoutItem::MoveUp,
         FunctionEditorLayoutItem::MoveDown})
-        if (!piecewise) result.items[Index(item)].visible = false;
-    if (piecewise)
+        if (!piecewise && !relationSystem)
+            result.items[Index(item)].visible = false;
+    if (piecewise || relationSystem)
         result.items[Index(FunctionEditorLayoutItem::Expression)].visible = false;
 
     return result;

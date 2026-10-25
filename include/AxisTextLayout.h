@@ -30,6 +30,8 @@ struct AxisTitleState
 struct CartesianAxisTextLayout
 {
     float leftMargin = kCartesianYAxisLabelMargin;
+    float rightMargin = 20.0f;
+    float topMargin = 20.0f;
     float bottomMargin = 40.0f;
     TextPoint xTitleAnchor{};
     TextPoint yTitleAnchor{};
@@ -37,6 +39,8 @@ struct CartesianAxisTextLayout
     bool drawYTitle = false;
     bool drawXLabels = false;
     bool drawYLabels = false;
+    bool xTitleBelow = true;
+    bool yTitleLeft = true;
 };
 
 [[nodiscard]] inline bool SupportsCartesianAxisText(int chartType) noexcept
@@ -76,7 +80,9 @@ struct CartesianAxisTextLayout
     TextMetrics xTitleMetrics,
     TextMetrics yTitleMetrics,
     const AxisTitleState& titles,
-    const AxisPresentationStyle& style) noexcept;
+    const AxisPresentationStyle& style,
+    float xAnnotationDirection = 1.0f,
+    float yAnnotationDirection = 1.0f) noexcept;
 
 void DrawCartesianAxisTitles(
     ChartRenderer& renderer,

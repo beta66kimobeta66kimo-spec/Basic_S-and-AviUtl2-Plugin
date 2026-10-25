@@ -3,10 +3,13 @@
 #include "FunctionSampling.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
-enum class FunctionInputMode { Expression = 0, Piecewise = 1 };
+enum class FunctionInputMode { Expression = 0, Piecewise = 1, RelationSystem = 2 };
 
 struct FunctionDomain
 {
@@ -40,6 +43,7 @@ struct PiecewiseBranch
     bool enabled = true;
     std::wstring expression = L"x";
     FunctionDomain domain;
+    std::uint64_t id = 0;
     bool operator==(const PiecewiseBranch&) const = default;
 };
 
@@ -68,11 +72,23 @@ inline constexpr std::size_t kMaximumPiecewiseBranches = 16;
 PiecewiseValidationResult ValidatePiecewiseDefinition(
     const PiecewiseFunctionDefinition& definition,
     const FunctionOutputRange& outputRange);
+bool IsValidFunctionOutputRange(
+    const FunctionOutputRange& outputRange) noexcept;
 std::wstring SerializePiecewiseDefinition(
     const PiecewiseFunctionDefinition& definition);
 bool DeserializePiecewiseDefinition(const std::wstring& serialized,
     PiecewiseFunctionDefinition& definition);
 std::wstring FormatFunctionDomain(const FunctionDomain& domain);
+std::wstring FormatFunctionDomainCondition(const FunctionDomain& domain,
+    std::wstring_view variable = L"x");
+bool ParseFunctionDomainCondition(std::wstring_view text,
+    FunctionDomain& domain, std::wstring_view variable = L"x");
+void NormalizePiecewiseBranchIds(PiecewiseFunctionDefinition& definition);
+PiecewiseValidationResult BuildPiecewiseDefinitionFromConditionDrafts(
+    const PiecewiseFunctionDefinition& draft,
+    std::span<const std::wstring> conditionDrafts,
+    const FunctionOutputRange& outputRange,
+    PiecewiseFunctionDefinition& committed);
 FunctionSampling::FunctionSampleResult SamplePiecewiseFunction(
     const PiecewiseFunctionDefinition& definition,
     const FunctionOutputRange& outputRange,

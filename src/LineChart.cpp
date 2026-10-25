@@ -1,5 +1,6 @@
 ﻿#include <windows.h>
 #include "LineChart.h"
+#include "ChartSegmentTopology.h"
 #include "ChartRenderer.h"
 #include "MarkerRenderer.h"
 #include "LineStyle.h"
@@ -14,6 +15,7 @@
 #include "NumericYAxis.h"
 #include "CurveRenderer.h"
 #include "FunctionCurveRenderer.h"
+#include "FunctionAnalysisRenderer.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -240,6 +242,13 @@ void LineChart::SetFunctionViewport(const FunctionViewportSettings& settings)
     functionViewport = settings;
 }
 
+void LineChart::SetFunctionAnalysis(const MathematicalAnalysisState& state,
+    const MathematicalAnalysisResult& result)
+{
+    functionAnalysis = state;
+    functionAnalysisResult = result;
+}
+
 void LineChart::SetSeriesWidth(float width)
 {
     GetSeries().SetLineWidth(width);
@@ -326,29 +335,14 @@ void LineChart::SetAxisOpacity(int opacity)
 void LineChart::LayoutComponents()
 {
     grid->SetBounds(plotArea);
-
-    xAxis->SetStart(
-        plotArea.x,
-        plotArea.y + plotArea.height
-    );
-
-    xAxis->SetEnd(
-        plotArea.x + plotArea.width,
-        plotArea.y + plotArea.height
-    );
-
-    yAxis->SetStart(
-        plotArea.x,
-        plotArea.y
-    );
-
-    yAxis->SetEnd(
-        plotArea.x,
-        plotArea.y + plotArea.height
-    );
-
     BuildLayout();
     BuildPointLayout();
+    const double xMinimum = xPlotLayout.domain.valid
+        ? xPlotLayout.domain.minimum : 0.0;
+    const double xMaximum = xPlotLayout.domain.valid
+        ? xPlotLayout.domain.maximum : xMinimum;
+    ConfigureAxisPlacement(*xAxis, *yAxis, scale.GetMinimum(),
+        scale.GetMaximum(), xMinimum, xMaximum);
     BuildExplicitXAxisLayout();
 }
 
@@ -449,6 +443,10 @@ void LineChart::DrawChart(ChartRenderer& renderer)
         functionXMinimum, functionXMaximum, L"Formal/Line");
     DrawFunctionCurveGeometry(renderer, plotArea, functionCartesianMapper,
         functionGeometry, functionStyle);
+    if (functionAnalysis && functionAnalysisResult)
+        DrawFunctionAnalysisPresentation(renderer, plotArea,
+            functionCartesianMapper, *functionAnalysis,
+            *functionAnalysisResult);
     DrawStandardDeviationBoundaryLines(renderer);
     DrawMeanReferenceLine(renderer, plotArea, scale, series.GetValues(), meanLine);
     const Color labelColor = Colors::FromInt(
@@ -457,7 +455,8 @@ void LineChart::DrawChart(ChartRenderer& renderer)
         DrawExplicitXAxisLabels(renderer, ExplicitXAxisChartKind::Line,
             numericXAxisActive, DataModel::XLayoutMode::Numeric,
             explicitXAxisLayout, plotArea,
-            xAxis->GetBaselineY(), xAxis->GetTickLength(), labelColor,
+            xAxis->GetBaselineY(), xAxis->GetTickLength() *
+                xAxis->GetTickDirection(), labelColor,
             static_cast<float>(xAxis->GetOpacity()) / 100.0f,
             xAxis->IsVisible(), {x, y, x + width, y + height},
             axisPresentationStyle.labelSize);
@@ -541,13 +540,15 @@ void LineChart::DrawStandardDeviationBoundaryLines(ChartRenderer& renderer) cons
 }
 
 std::vector<Animation::AnimatedLinePoint> LineChart::BuildFinalAnimatedLineGeometry(
-    const Animation::RenderState& state) const
+    const Animation::RenderState& state, std::size_t begin, std::size_t end) const
 {
     const auto& values = series.GetValues();
     if (values.size() != pointLayouts.size()) return {};
+    end = (std::min)(end, values.size());
+    if (begin >= end) return {};
     std::vector<Animation::AnimatedLinePoint> source;
-    source.reserve(values.size());
-    for (size_t index = 0; index < values.size(); ++index)
+    source.reserve(end - begin);
+    for (size_t index = begin; index < end; ++index)
     {
         source.push_back({ pointLayouts[index].x, pointLayouts[index].y, values[index] });
     }
@@ -557,6 +558,12 @@ std::vector<Animation::AnimatedLinePoint> LineChart::BuildFinalAnimatedLineGeome
     return Animation::BuildAnimatedLineGeometry(source, state,
         plotArea.x, plotArea.x + plotArea.width,
         plotArea.y + plotArea.height, growBaselineValue);
+}
+
+std::vector<std::pair<std::size_t, std::size_t>> LineChart::SegmentRanges() const
+{
+    return ChartSegmentTopology::BuildRanges(pointLayouts.size(),
+        segmentStarts);
 }
 
 void LineChart::DrawMeanDifferenceArea(ChartRenderer& renderer) const
@@ -575,34 +582,33 @@ void LineChart::DrawMeanDifferenceArea(ChartRenderer& renderer) const
         return;
     }
 
-    const std::vector<Animation::AnimatedLinePoint> visible =
-        BuildFinalAnimatedLineGeometry(renderer.GetRenderState());
-    std::vector<MeanValuePoint> points;
-    points.reserve(visible.size());
-    for (const Animation::AnimatedLinePoint& point : visible)
-    {
-        points.push_back({ point.x, point.y, point.value });
-    }
-
     const float left = plotArea.x;
     const float top = plotArea.y;
     const float right = plotArea.x + plotArea.width;
     const float bottom = plotArea.y + plotArea.height;
-    for (const MeanDifferenceRegion& region : BuildMeanDifferenceRegions(points, aboveBelowMeanStyle.mean, meanY))
+    for (const auto& range : SegmentRanges())
     {
-        std::vector<AreaPoint> polygon = ClipAreaPolygonToRect(region.polygon, left, top, right, bottom);
-        if (polygon.empty())
+        const auto visible = BuildFinalAnimatedLineGeometry(
+            renderer.GetRenderState(), range.first, range.second);
+        std::vector<MeanValuePoint> points;
+        points.reserve(visible.size());
+        for (const auto& point : visible)
+            points.push_back({point.x, point.y, point.value});
+        for (const MeanDifferenceRegion& region : BuildMeanDifferenceRegions(
+                points, aboveBelowMeanStyle.mean, meanY))
         {
-            continue;
-        }
+            std::vector<AreaPoint> polygon = ClipAreaPolygonToRect(
+                region.polygon, left, top, right, bottom);
+            if (polygon.empty()) continue;
 
-        Color color = region.side == MeanSide::Above
-            ? aboveBelowMeanStyle.aboveColor
-            : aboveBelowMeanStyle.belowColor;
-        color.a *= opacity * Animation::CalculateSemanticLayerProgress(
-            renderer.GetRenderState(), Animation::SemanticLayer::Region);
-        if (color.a <= 0.0f) continue;
-        DrawMeanAreaPolygon(renderer, std::move(polygon), color);
+            Color color = region.side == MeanSide::Above
+                ? aboveBelowMeanStyle.aboveColor
+                : aboveBelowMeanStyle.belowColor;
+            color.a *= opacity * Animation::CalculateSemanticLayerProgress(
+                renderer.GetRenderState(), Animation::SemanticLayer::Region);
+            if (color.a > 0.0f)
+                DrawMeanAreaPolygon(renderer, std::move(polygon), color);
+        }
     }
 }
 void LineChart::DrawColoredSegment(ChartRenderer& renderer, const PointLayout& start, float startValue,
@@ -682,6 +688,8 @@ void LineChart::DrawLines(ChartRenderer& renderer)
     const size_t pointCount = pointLayouts.size();
     for (size_t index = 1; index < pointCount; ++index)
     {
+        if (segmentStarts.size() == pointCount && segmentStarts[index] != 0)
+            continue;
         Color color = series.GetColor();
         color.a *= state.GetItemAlpha(index - 1, pointCount - 1);
 
@@ -726,6 +734,8 @@ void LineChart::SetDataSeries(const DataModel::DataSeries& data, const std::vect
     dataSeries = data;
     xLayoutMode = mode;
     hasDataSeries = true;
+    segmentStarts.assign(dataSeries.points.size(), 0);
+    if (!segmentStarts.empty()) segmentStarts[0] = 1;
     series.Clear();
     for (size_t index = 0; index < dataSeries.points.size(); ++index)
     {
@@ -733,6 +743,13 @@ void LineChart::SetDataSeries(const DataModel::DataSeries& data, const std::vect
         if (index < pointColors.size()) series.Add(value, pointColors[index]);
         else series.Add(value);
     }
+}
+
+void LineChart::SetSegmentStarts(const std::vector<std::uint8_t>& starts)
+{
+    if (starts.size() != dataSeries.points.size()) return;
+    segmentStarts = starts;
+    if (!segmentStarts.empty()) segmentStarts[0] = 1;
 }
 
 void LineChart::SetSeries(const LineSeries& newSeries)
@@ -746,7 +763,19 @@ void LineChart::DrawAnimatedLines(ChartRenderer& renderer)
 {
     const Animation::RenderState& state = renderer.GetRenderState();
     const size_t pointCount = pointLayouts.size();
-    const std::vector<Animation::AnimatedLinePoint> visible = BuildFinalAnimatedLineGeometry(state);
+    std::vector<Animation::AnimatedLinePoint> visible;
+    for (const auto& range : SegmentRanges())
+    {
+        const auto segment = BuildFinalAnimatedLineGeometry(state, range.first, range.second);
+        for (size_t index = 1; index < segment.size(); ++index)
+        {
+            const auto& start = segment[index - 1];
+            const auto& end = segment[index];
+            DrawColoredSegment(renderer, { start.x, start.y }, start.value,
+                { end.x, end.y }, end.value, series.GetColor());
+        }
+        visible.insert(visible.end(), segment.begin(), segment.end());
+    }
 #ifdef _DEBUG
     if (!pointLayouts.empty())
     {
@@ -767,14 +796,6 @@ void LineChart::DrawAnimatedLines(ChartRenderer& renderer)
         }
     }
 #endif
-    for (size_t index = 1; index < visible.size(); ++index)
-    {
-        const auto& start = visible[index - 1];
-        const auto& end = visible[index];
-        DrawColoredSegment(renderer, { start.x, start.y }, start.value,
-            { end.x, end.y }, end.value, series.GetColor());
-    }
-
     if (!markerVisible)
     {
         return;

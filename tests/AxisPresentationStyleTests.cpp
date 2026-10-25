@@ -20,6 +20,50 @@ int main()
     assert(Near(defaults.labelSize, 13.0f) && Near(defaults.titleSize, 15.0f));
     assert(ResolveAxisLabelColor(defaults) == defaults.axisColor);
     assert(ResolveAxisTitleColor(defaults) == defaults.axisColor);
+    assert(defaults.xPosition == XAxisPosition::Bottom);
+    assert(defaults.yPosition == YAxisPosition::Left);
+    assert(defaults.titlePosition == AxisTitlePosition::PlotEdge);
+
+    const float plotTop = 20.0f, plotBottom = 360.0f;
+    const float plotLeft = 96.0f, plotRight = 580.0f;
+    auto placement = ResolveXAxisPlacement(XAxisPosition::Bottom, 0.0,
+        -10.0, 10.0, plotTop, plotBottom);
+    assert(placement.valid && Near(placement.coordinate, plotBottom) &&
+        Near(placement.annotationDirection, 1.0f));
+    placement = ResolveXAxisPlacement(XAxisPosition::Top, 0.0,
+        -10.0, 10.0, plotTop, plotBottom);
+    assert(placement.valid && Near(placement.coordinate, plotTop) &&
+        Near(placement.annotationDirection, -1.0f));
+    placement = ResolveXAxisPlacement(XAxisPosition::Zero, 0.0,
+        -10.0, 10.0, plotTop, plotBottom);
+    assert(placement.valid && Near(placement.coordinate, 190.0f));
+    placement = ResolveXAxisPlacement(XAxisPosition::Zero, 0.0,
+        2.0, 12.0, plotTop, plotBottom);
+    assert(placement.valid && placement.clampedToDomain &&
+        Near(placement.coordinate, plotBottom));
+    placement = ResolveXAxisPlacement(XAxisPosition::Zero, 0.0,
+        -12.0, -2.0, plotTop, plotBottom);
+    assert(placement.valid && placement.clampedToDomain &&
+        Near(placement.coordinate, plotTop));
+    placement = ResolveXAxisPlacement(XAxisPosition::Custom, 4.0,
+        -10.0, 10.0, plotTop, plotBottom);
+    assert(placement.valid && Near(placement.coordinate, 122.0f));
+
+    auto yPlacement = ResolveYAxisPlacement(YAxisPosition::Left, 0.0,
+        -5.0, 5.0, plotLeft, plotRight);
+    assert(yPlacement.valid && Near(yPlacement.coordinate, plotLeft) &&
+        Near(yPlacement.annotationDirection, -1.0f));
+    yPlacement = ResolveYAxisPlacement(YAxisPosition::Right, 0.0,
+        -5.0, 5.0, plotLeft, plotRight);
+    assert(yPlacement.valid && Near(yPlacement.coordinate, plotRight) &&
+        Near(yPlacement.annotationDirection, 1.0f));
+    yPlacement = ResolveYAxisPlacement(YAxisPosition::Zero, 0.0,
+        -5.0, 5.0, plotLeft, plotRight);
+    assert(yPlacement.valid && Near(yPlacement.coordinate, 338.0f));
+    yPlacement = ResolveYAxisPlacement(YAxisPosition::Custom, 7.0,
+        -5.0, 5.0, plotLeft, plotRight);
+    assert(yPlacement.valid && yPlacement.clampedToDomain &&
+        Near(yPlacement.coordinate, plotRight));
 
     auto visibility = ResolveAxisPresentationVisibility(false, true, true, true, true);
     assert(!visibility.baseline && !visibility.ticks && !visibility.labels && !visibility.title);
@@ -54,7 +98,8 @@ int main()
     assert(Near(ComposeAxisAlpha(1.0f, 100.0f, 0.5f), 0.5f));
     assert(Near(ComposeAxisAlpha(1.0f, 100.0f, 1.0f), 1.0f));
     assert(SupportsAxisPresentationStyle(0) && SupportsAxisPresentationStyle(1) &&
-        SupportsAxisPresentationStyle(2));
+        SupportsAxisPresentationStyle(2) && SupportsAxisPresentationStyle(7) &&
+        SupportsAxisPresentationStyle(8));
     assert(!SupportsAxisPresentationStyle(3) && !SupportsAxisPresentationStyle(4));
 
     const TextRect object{0, 0, 600, 400};
@@ -70,6 +115,14 @@ int main()
     assert(enlarged.leftMargin > base.leftMargin);
     assert(enlarged.bottomMargin > base.bottomMargin);
     assert(enlarged.xTitleAnchor.y > base.xTitleAnchor.y);
+
+    const auto topRight = BuildCartesianAxisTextLayout(object, plot, 10, 42,
+        13, {10, 15, 12}, {10, 15, 12}, titles, defaults, -1.0f, -1.0f);
+    assert(topRight.topMargin > base.topMargin);
+    assert(topRight.rightMargin > base.rightMargin);
+    assert(topRight.xTitleAnchor.y < plot.y);
+    assert(topRight.yTitleAnchor.x > plot.x + plot.width);
+    assert(!topRight.xTitleBelow && !topRight.yTitleLeft);
 
     const auto longerTicks = BuildCartesianAxisTextLayout(object, plot, 15, 42, 13,
         {10, 15, 12}, {10, 15, 12}, titles, defaults);
@@ -107,5 +160,14 @@ int main()
     invalid = defaults;
     invalid.axisColor = 0x01000000u;
     assert(!IsValidAxisPresentationStyle(invalid));
+    AxisPresentationStyle overrides = defaults;
+    overrides.useXAxisOverride = overrides.useYAxisOverride =
+        overrides.useTickOverride = true;
+    overrides.xAxisColor = 0x00112233u;
+    overrides.yAxisColor = 0x00445566u;
+    overrides.tickColor = 0x00778899u;
+    overrides.xAxisWidth = 1.5f; overrides.yAxisWidth = 4.0f;
+    overrides.tickWidth = 2.0f;
+    assert(IsValidAxisPresentationStyle(overrides));
     return 0;
 }

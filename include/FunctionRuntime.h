@@ -1,7 +1,9 @@
 #pragma once
 
 #include "FunctionSampling.h"
+#include "MathematicalRelationSampling.h"
 #include "PiecewiseFunction.h"
+#include "RelationSystem.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +32,7 @@ struct FunctionRuntimeRequest
     FunctionInputMode inputMode = FunctionInputMode::Expression;
     std::wstring expression;
     PiecewiseFunctionDefinition piecewise;
+    Mathematics::RelationSystem relationSystem;
     FunctionOutputRange outputRange;
     FunctionSampling::FunctionSamplingRequest sampling;
 };
@@ -41,17 +44,34 @@ enum class FunctionRuntimeStatus
     InvalidPiecewiseDefinition,
     InvalidOutputRange,
     InvalidSamplingRequest,
+    UnsupportedRelation,
     NoDrawableValues,
     Ready
 };
 
 struct FunctionRuntimeResult
 {
+    struct VisualComponent
+    {
+        std::uint64_t stableId = 0;
+        Mathematics::RelationProjectionContext projection;
+        std::size_t firstSegment = 0;
+        std::size_t segmentCount = 0;
+    };
+
     FunctionRuntimeStatus status = FunctionRuntimeStatus::Disabled;
     FunctionExpression::ParseError parseError = FunctionExpression::ParseError::None;
     std::size_t errorPosition = 0;
     std::size_t errorBranchIndex = 0;
     FunctionSampling::FunctionSampleResult sample;
+    // Semantic endpoint/hole metadata remains separate from stroke segments.
+    // Existing renderers may ignore it; future relation presentation can draw
+    // open/closed points without inferring them from broken geometry.
+    std::vector<Mathematics::RelationSpecialPoint> specialPoints;
+    // Immutable relation-aware visual descriptor. Segment ranges point into
+    // sample.geometry and preserve system membership without flattening or
+    // requiring Animation/Transition to parse the source relation again.
+    std::vector<VisualComponent> visualComponents;
 };
 
 struct FunctionRuntimeCacheKey
@@ -59,6 +79,7 @@ struct FunctionRuntimeCacheKey
     std::wstring expression;
     FunctionInputMode inputMode = FunctionInputMode::Expression;
     std::wstring serializedPiecewise;
+    std::wstring serializedRelationSystem;
     FunctionOutputRange outputRange;
     double xMin = 0.0;
     double xMax = 0.0;

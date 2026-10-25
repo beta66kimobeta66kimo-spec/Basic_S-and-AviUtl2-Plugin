@@ -12,6 +12,7 @@
 #include "Statistics.h"
 #include "CurveRenderer.h"
 #include "FunctionCurveRenderer.h"
+#include "FunctionAnalysisRenderer.h"
 #include "RegressionPresentation.h"
 #include "TextRenderer.h"
 #include "Animation/AnimationCapabilities.h"
@@ -139,6 +140,13 @@ void ScatterChart::SetFunctionViewport(const FunctionViewportSettings& settings)
     functionViewport = settings;
 }
 
+void ScatterChart::SetFunctionAnalysis(const MathematicalAnalysisState& state,
+    const MathematicalAnalysisResult& result)
+{
+    functionAnalysis = state;
+    functionAnalysisResult = result;
+}
+
 void ScatterChart::AddValue(float value)
 {
     hasDataSeries = false;
@@ -254,29 +262,14 @@ void ScatterChart::SetAxisOpacity(int opacity)
 void ScatterChart::LayoutComponents()
 {
     grid->SetBounds(plotArea);
-
-    xAxis->SetStart(
-        plotArea.x,
-        plotArea.y + plotArea.height
-    );
-
-    xAxis->SetEnd(
-        plotArea.x + plotArea.width,
-        plotArea.y + plotArea.height
-    );
-
-    yAxis->SetStart(
-        plotArea.x,
-        plotArea.y
-    );
-
-    yAxis->SetEnd(
-        plotArea.x,
-        plotArea.y + plotArea.height
-    );
-
     BuildLayout();
     BuildPointLayout();
+    const double xMinimum = xPlotLayout.domain.valid
+        ? xPlotLayout.domain.minimum : 0.0;
+    const double xMaximum = xPlotLayout.domain.valid
+        ? xPlotLayout.domain.maximum : xMinimum;
+    ConfigureAxisPlacement(*xAxis, *yAxis, scale.GetMinimum(),
+        scale.GetMaximum(), xMinimum, xMaximum);
     BuildExplicitXAxisLayout();
 }
 
@@ -427,6 +420,10 @@ void ScatterChart::DrawChart(ChartRenderer& renderer)
         functionXMinimum, functionXMaximum, L"Formal/Scatter");
     DrawFunctionCurveGeometry(renderer, plotArea, functionCartesianMapper,
         functionGeometry, functionStyle);
+    if (functionAnalysis && functionAnalysisResult)
+        DrawFunctionAnalysisPresentation(renderer, plotArea,
+            functionCartesianMapper, *functionAnalysis,
+            *functionAnalysisResult);
     DrawMeanReferenceLine(renderer, plotArea, scale, series.GetValues(), meanLine);
     DrawRegressionInfo(renderer);
     const Color labelColor = Colors::FromInt(
@@ -435,7 +432,8 @@ void ScatterChart::DrawChart(ChartRenderer& renderer)
         DrawExplicitXAxisLabels(renderer, ExplicitXAxisChartKind::Scatter,
             numericXAxisActive, DataModel::XLayoutMode::Numeric,
             explicitXAxisLayout, plotArea,
-            xAxis->GetBaselineY(), xAxis->GetTickLength(), labelColor,
+            xAxis->GetBaselineY(), xAxis->GetTickLength() *
+                xAxis->GetTickDirection(), labelColor,
             static_cast<float>(xAxis->GetOpacity()) / 100.0f,
             xAxis->IsVisible(), {x, y, x + width, y + height},
             axisPresentationStyle.labelSize);

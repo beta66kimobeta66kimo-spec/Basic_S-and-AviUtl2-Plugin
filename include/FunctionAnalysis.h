@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FunctionExpression.h"
+#include "IntegralDecomposition.h"
 
 #include <optional>
 #include <string_view>
@@ -32,6 +33,9 @@ struct MathematicalAnalysisState
     int integralEnabled = 0;
     double integralA = 0.0;
     double integralB = 1.0;
+    Mathematics::IntegralDecompositionMode integralDecompositionMode =
+        Mathematics::IntegralDecompositionMode::Structural;
+    std::vector<double> integralManualSplitPoints;
 };
 
 struct FunctionAnalysisSample
@@ -82,9 +86,12 @@ public:
 
 private:
     EvaluableFunction(FunctionExpression::ExpressionAst ast,
+        FunctionExpression::VariableIdentifier independentVariable,
         double minimum, double maximum) noexcept;
 
     FunctionExpression::ExpressionAst ast_;
+    FunctionExpression::VariableIdentifier independentVariable_ =
+        FunctionExpression::VariableIdentifier::X;
     double minimum_ = 0.0;
     double maximum_ = 0.0;
 };

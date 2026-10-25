@@ -2,6 +2,7 @@
 
 #include "TransitionState.h"
 #include "UniversalVisualTransition.h"
+#include "MathematicalAnimation.h"
 
 #include <optional>
 
@@ -13,7 +14,8 @@ enum class GeneratedVisualKind
     TangentMotion,
     Synchronized,
     IntegralAnimation,
-    ChartTransition
+    ChartTransition,
+    FunctionChartTransition
 };
 
 // Immutable editor-runtime evaluation descriptor. It references existing
@@ -35,9 +37,13 @@ struct GeneratedVisualResult
     // Capability-resolved geometry/correspondence metadata. Existing
     // Function and Chart renderers remain the execution authorities.
     std::optional<UniversalVisualTransitionPlan> universalTransition;
+    std::optional<MotionPlan> motionPlan;
     TransitionStrategySelection strategySelection =
         TransitionStrategySelection::Automatic;
     TransitionAppearanceSettings appearance;
+    TransitionMotionSettings motion;
+    std::optional<Mathematics::EvaluatedMathematicalGeometry>
+        mathematicalGeometry;
 
     [[nodiscard]] bool IsValid() const noexcept;
 };

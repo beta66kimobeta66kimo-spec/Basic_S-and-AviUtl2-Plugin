@@ -112,6 +112,7 @@ struct CompositeData
     std::uint32_t centerOpacity = 100;
     std::uint32_t edgeOpacity = 100;
     std::array<CompositeDataPoint, kMaximumValues> values{};
+    std::array<std::uint8_t, kMaximumValues> segmentStarts{};
 };
 
 struct CompositeXData
@@ -139,8 +140,8 @@ struct CompositePresentation
     double backgroundBorderThickness = 0.0;
     double backgroundBorderOpacity = 100.0;
     std::int32_t gridVisible = 1;
-    std::uint32_t gridColor = 0x00D0D0D0u;
-    double gridOpacity = 100.0;
+    std::uint32_t gridColor = 0x00808080u;
+    double gridOpacity = 50.0;
     double gridRows = 5.0;
     double gridColumns = 5.0;
     double gridThickness = 1.0;
@@ -442,8 +443,11 @@ template<typename... Values>
         if (visual.valueCount > kMaximumValues)
             return ValidationError::InvalidData;
         for (std::size_t valueIndex = 0; valueIndex < visual.valueCount; ++valueIndex)
+        {
             data.values[valueIndex] = {visual.values[valueIndex].value,
                 visual.values[valueIndex].packedColorOpacity};
+            data.segmentStarts[valueIndex] = visual.segmentStarts[valueIndex];
+        }
 
         auto& xData = result.xData[index];
         xData.metadata = MakeMetadata(kXDataMagic, generation, index, kind, true);
@@ -596,7 +600,8 @@ template<typename... Values>
             data.visualHeight < 1)
         { result.error = ValidationError::InvalidData; return result; }
         for (std::size_t valueIndex = 0; valueIndex < data.count; ++valueIndex)
-            if (!std::isfinite(data.values[valueIndex].value))
+            if (!std::isfinite(data.values[valueIndex].value) ||
+                data.segmentStarts[valueIndex] > 1)
             { result.error = ValidationError::InvalidData; return result; }
         const auto& xData = source.xData[index];
         if ((xData.xMode != 0 && xData.xMode != 1) ||
@@ -628,6 +633,12 @@ template<typename... Values>
             !std::isfinite(presentation.axis.tickLength) ||
             !std::isfinite(presentation.axis.labelSize) ||
             !std::isfinite(presentation.axis.titleSize) ||
+            !std::isfinite(presentation.axis.xCustomValue) ||
+            !std::isfinite(presentation.axis.yCustomValue) ||
+            presentation.axis.xPosition < 0 || presentation.axis.xPosition > 3 ||
+            presentation.axis.yPosition < 0 || presentation.axis.yPosition > 3 ||
+            presentation.axis.titlePosition < 0 ||
+            presentation.axis.titlePosition > 1 ||
             !ValidateChartState(chartType, presentation.chartState))
         { result.error = ValidationError::InvalidPresentation; return result; }
         std::string firstText, secondText;
@@ -696,8 +707,11 @@ template<typename... Values>
         visual.centerOpacity = data.centerOpacity;
         visual.edgeOpacity = data.edgeOpacity;
         for (std::size_t valueIndex = 0; valueIndex < data.count; ++valueIndex)
+        {
             visual.values[valueIndex] = {data.values[valueIndex].value,
                 data.values[valueIndex].packedColorOpacity};
+            visual.segmentStarts[valueIndex] = data.segmentStarts[valueIndex];
+        }
         visual.xMode = xData.xMode; visual.valueMode = xData.valueMode;
         visual.xData.count = xData.count;
         for (std::size_t valueIndex = 0; valueIndex < xData.count; ++valueIndex)

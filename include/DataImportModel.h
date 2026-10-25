@@ -3,6 +3,7 @@
 #include "DelimitedTextParser.h"
 #include "XDataStorage.h"
 #include "XYDataModel.h"
+#include "TypedDataset.h"
 
 #include <cstddef>
 #include <optional>
@@ -77,13 +78,75 @@ struct ImportResult
     }
 };
 
+struct TypedImportResult
+{
+    DataModel::TypedDataset dataset;
+    ImportError error;
+    std::vector<std::size_t> missingValueCounts;
+    std::vector<DataModel::DatasetValueType> inferredTypes;
+    [[nodiscard]] bool Succeeded() const noexcept
+    { return error.code == ImportErrorCode::None; }
+};
+
+enum class ImportColumnType
+{
+    Auto,
+    Numeric,
+    Categorical,
+    Textual
+};
+
+struct TypedImportOptions
+{
+    HeaderMode headerMode = HeaderMode::NoHeader;
+    std::optional<std::size_t> xColumn;
+    std::optional<std::size_t> yColumn;
+    std::vector<ImportColumnType> columnTypes;
+};
+
 // Conservative suggestion only. The caller still chooses HeaderMode.
 [[nodiscard]] bool LooksLikeHeader(
     const ParsedTable& table,
     const ImportColumnSelection& selection) noexcept;
 
+// Mixed-type counterpart used by complete Dataset import. A header is
+// suggested when at least one physical column has a nonnumeric first token
+// followed predominantly by finite numeric observations.
+[[nodiscard]] bool LooksLikeTypedHeader(const ParsedTable& table) noexcept;
+
 [[nodiscard]] ImportResult BuildNumericImportDataset(
     const ParsedTable& table,
     const ImportColumnSelection& selection,
     std::size_t destinationCapacity = XData::kCapacity);
+
+// Lossless rectangular numeric import for Workflow Dataset resources. Every
+// physical column is retained; the selected X/Y columns supply semantic roles
+// and the remaining numeric columns remain value candidates.
+[[nodiscard]] TypedImportResult BuildNumericTypedDataset(
+    const ParsedTable& table, const ImportColumnSelection& selection,
+    std::size_t destinationCapacity = 1'000'000u);
+
+// Canonical mixed-type delimited import. Empty, NA and NULL (after trimming,
+// ASCII case-insensitive) are missing values. Type inference is deterministic
+// across the complete input: finite numeric columns stay numeric, repeated
+// text values become categorical, and identifier-like/unique text remains
+// textual. Explicit overrides never coerce invalid data.
+[[nodiscard]] TypedImportResult BuildTypedDataset(
+    const ParsedTable& table, const TypedImportOptions& options,
+    std::size_t destinationCapacity = 1'000'000u);
+
+enum class DatasetReplacementCompatibility
+{
+    Compatible,
+    InvalidDataset,
+    ColumnCountChanged,
+    ColumnIdentityChanged,
+    ColumnTypeChanged
+};
+
+// Conservative identity-preserving replacement policy for an already-bound
+// Workflow Data resource. Display-name equality is deliberately insufficient.
+[[nodiscard]] DatasetReplacementCompatibility
+CheckDatasetReplacementCompatibility(const DataModel::TypedDataset& current,
+    const DataModel::TypedDataset& replacement) noexcept;
 }

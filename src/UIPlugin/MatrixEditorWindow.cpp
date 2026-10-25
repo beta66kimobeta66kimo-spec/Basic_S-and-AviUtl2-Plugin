@@ -9,6 +9,7 @@
 #include "Workflow/MatrixWorkflowNode.h"
 #include "Workflow/MatrixSourceWorkflowNode.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
+#include "Workflow/WorkflowWin32Layout.h"
 
 #include <windowsx.h>
 #include <commctrl.h>
@@ -106,6 +107,8 @@ struct EditorState
     HBRUSH backgroundBrush = nullptr;
     HBRUSH inputBrush = nullptr;
     bool hosted = false;
+    MatrixEditorCommitCallback commitCallback = nullptr;
+    void* callbackContext = nullptr;
 };
 
 HWND g_window = nullptr;
@@ -629,6 +632,13 @@ void Layout(HWND window)
 {
     auto* state = State(window);
     RECT client{}; GetClientRect(window, &client);
+    Workflow::WindowLayoutTransaction layoutTransaction(48);
+    const auto MoveWindow = [&](HWND control, int x, int y, int width,
+        int height, BOOL) noexcept
+    {
+        layoutTransaction.Move(control, x, y, width, height);
+        return TRUE;
+    };
     const int margin = Scale(window, 16), gap = Scale(window, 14);
     const int width = (std::max)(static_cast<int>(client.right) - margin * 2, 300);
     const int symbolWidth = Scale(window, 28);
@@ -768,6 +778,8 @@ void Layout(HWND window)
             suggestionsY, Scale(window, 145),
             Scale(window, 28), TRUE);
     }
+    (void)layoutTransaction.Commit();
+    InvalidateRect(window, nullptr, FALSE);
 }
 
 void ApplyModeVisibility(HWND window)
@@ -1471,7 +1483,19 @@ LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             return 0;
         case Previous: if (Controller(*state).Previous()) Refresh(window); return 0;
         case Next: if (Controller(*state).Next()) Refresh(window); return 0;
-        case Apply: if (Controller(*state).Apply()) Refresh(window); return 0;
+        case Apply:
+        {
+            const bool history = BeginWorkflowHostedMutation("Apply Matrix editor");
+            if (Controller(*state).Apply())
+            {
+                if (state->commitCallback)
+                    state->commitCallback(state->nodeId, state->callbackContext);
+                if (history) (void)CommitWorkflowHostedMutation();
+                Refresh(window);
+            }
+            else if (history) CancelWorkflowHostedMutation();
+            return 0;
+        }
         }
         break;
     case WM_ACTIVATE:
@@ -1586,7 +1610,8 @@ void RegisterClasses()
 void ShowMatrixEditorImpl(HWND owner, const RECT* hostedBounds,
     const Workflow::WorkflowEditorContext& context,
     Workflow::WorkflowInstanceStore& store, Workflow::WorkflowRuntime& runtime,
-    std::wstring_view nodeName)
+    std::wstring_view nodeName, MatrixEditorCommitCallback commitCallback,
+    void* callbackContext)
 {
     if (!context.activeNodeId || context.activeNodeKind != Workflow::NodeKind::Matrix)
         return;
@@ -1610,6 +1635,8 @@ void ShowMatrixEditorImpl(HWND owner, const RECT* hostedBounds,
             state->store = &store; state->runtime = &runtime;
             state->nodeId = *context.activeNodeId; state->nodeName = nodeName;
             state->hosted = hosted;
+            state->commitCallback = commitCallback;
+            state->callbackContext = callbackContext;
             state->sourceMode = store.FindMatrixSource(*context.activeNodeId) != nullptr;
             state->pendingOneDimensionalImport.clear();
             state->shapeSuggestions.clear();
@@ -1626,6 +1653,8 @@ void ShowMatrixEditorImpl(HWND owner, const RECT* hostedBounds,
         state->nodeId = *context.activeNodeId; state->nodeName = nodeName;
         state->sourceMode = store.FindMatrixSource(*context.activeNodeId) != nullptr;
         state->hosted = hosted;
+        state->commitCallback = commitCallback;
+        state->callbackContext = callbackContext;
         const DWORD extended = hosted ? WS_EX_CONTROLPARENT :
             WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT;
         const DWORD style = hosted
@@ -1649,17 +1678,21 @@ void ShowMatrixEditorImpl(HWND owner, const RECT* hostedBounds,
 
 void ShowMatrixEditor(HWND owner, const Workflow::WorkflowEditorContext& context,
     Workflow::WorkflowInstanceStore& store, Workflow::WorkflowRuntime& runtime,
-    std::wstring_view nodeName)
+    std::wstring_view nodeName, MatrixEditorCommitCallback commitCallback,
+    void* callbackContext)
 {
-    ShowMatrixEditorImpl(owner, nullptr, context, store, runtime, nodeName);
+    ShowMatrixEditorImpl(owner, nullptr, context, store, runtime, nodeName,
+        commitCallback, callbackContext);
 }
 
 void ShowMatrixEditorHosted(HWND parent, const RECT& bounds,
     const Workflow::WorkflowEditorContext& context,
     Workflow::WorkflowInstanceStore& store, Workflow::WorkflowRuntime& runtime,
-    std::wstring_view nodeName)
+    std::wstring_view nodeName, MatrixEditorCommitCallback commitCallback,
+    void* callbackContext)
 {
-    ShowMatrixEditorImpl(parent, &bounds, context, store, runtime, nodeName);
+    ShowMatrixEditorImpl(parent, &bounds, context, store, runtime, nodeName,
+        commitCallback, callbackContext);
 }
 
 void SetMatrixEditorHostedBounds(const RECT& bounds)

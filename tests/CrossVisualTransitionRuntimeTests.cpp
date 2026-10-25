@@ -31,6 +31,24 @@ double GeometryDelta(const CrossVisualTransitionFrame& a,
     return total;
 }
 
+double ClosedWidth(const CrossVisualTransitionFrame& frame)
+{
+    double result = 0.0;
+    for (const auto& element : frame.elements)
+    {
+        if (!element.closed || element.points.empty()) continue;
+        double left = element.points.front().x;
+        double right = left;
+        for (const auto point : element.points)
+        {
+            left = (std::min)(left, point.x);
+            right = (std::max)(right, point.x);
+        }
+        result += right - left;
+    }
+    return result;
+}
+
 TransitionElementGeometry Region(double x0, double y0, double x1, double y1,
     std::uint32_t color)
 {
@@ -45,8 +63,12 @@ TransitionGeometryInput Regions(VisualEndpointKind kind, std::size_t count)
     for (std::size_t i=0;i<count;++i)
     {
         const double x0=static_cast<double>(i)/count;
-        result.elements.push_back(Region(x0,.2,x0+.8/count,.9,
-            0x00101010u+static_cast<std::uint32_t>(i)));
+        auto region = Region(x0,.2,x0+.8/count,.9,
+            0x00101010u+static_cast<std::uint32_t>(i));
+        if (kind == VisualEndpointKind::Bar)
+            region.anchor = {(region.boundary[0].x + region.boundary[1].x) * .5,
+                region.boundary[0].y};
+        result.elements.push_back(std::move(region));
     }
     return result;
 }
@@ -61,6 +83,28 @@ TransitionGeometryInput Anchors(VisualEndpointKind kind, std::size_t count)
             .2+.6*static_cast<double>(i)/(std::max<std::size_t>)(count,1)};
         result.elements.push_back({{},point,0x003769B9u});
         result.curve.push_back(point);
+    }
+    return result;
+}
+
+TransitionGeometryInput Curve(VisualEndpointKind kind, std::size_t samples,
+    std::size_t logicalElements)
+{
+    TransitionGeometryInput result;
+    result.capabilities = DescribeVisualEndpoint(kind, logicalElements);
+    for (std::size_t index = 0; index < samples; ++index)
+    {
+        const double x = samples <= 1 ? .5 :
+            static_cast<double>(index) / (samples - 1);
+        result.curve.push_back({x, .25 + .45 * x});
+    }
+    for (std::size_t index = 0; index < logicalElements; ++index)
+    {
+        const double ratio = logicalElements <= 1 ? .5 :
+            static_cast<double>(index) / (logicalElements - 1);
+        const std::size_t point = static_cast<std::size_t>(std::lround(
+            ratio * static_cast<double>(samples - 1)));
+        result.elements.push_back({{}, result.curve[point], 0x003769B9u});
     }
     return result;
 }
@@ -310,6 +354,12 @@ void TestContextualAutomaticAndModes()
             ResolveContextualTransitionMode(barPie,
                 TransitionMode::TangentMotion)==TransitionMode::ChartTransition,
         "Chart pairs must not inherit the legacy Tangent Motion default");
+    const auto distributionLine=ResolveUniversalVisualTransition(
+        DescribeVisualEndpoint(VisualEndpointKind::NormalDistribution,1),
+        line.capabilities);
+    Require(BuildCompatibleTransitionModes(distributionLine)==
+            std::vector<TransitionMode>{TransitionMode::ChartTransition},
+        "Normal Distribution curve compatibility must not imply Function identity");
     const auto functionPair=ResolveUniversalVisualTransition(
         function.capabilities,function.capabilities);
     const auto functionModes=BuildCompatibleTransitionModes(functionPair);
@@ -344,11 +394,11 @@ void TestLiquidAppearance()
         TransitionStrategySelection::RegionMorph,liquid);
     const auto end=EvaluatePresentedTransition(plan,source,target,1,
         TransitionStrategySelection::RegionMorph,liquid);
-    Require(start.elements==EvaluateCrossVisualTransition(plan,source,target,0,
-                VisualTransitionStrategy::RegionMorph).elements&&
-            end.elements==EvaluateCrossVisualTransition(plan,source,target,1,
-                VisualTransitionStrategy::RegionMorph).elements,
-        "Liquid endpoints must remain source/target compatible");
+    Require(start.elements==EvaluatePresentedTransition(plan,source,target,0,
+                TransitionStrategySelection::RegionMorph,{}).elements&&
+            end.elements==EvaluatePresentedTransition(plan,source,target,1,
+                TransitionStrategySelection::RegionMorph,{}).elements,
+        "Liquid endpoints must remain exact Standard source/target geometry");
     Require(mid.valid&&mid.appearanceApplied&&
             mid.appearance==TransitionAppearanceMode::Liquid&&
             mid.elements.size()==plan.correspondence.edges.size(),
@@ -438,6 +488,23 @@ void TestLiquidFallbackAndQualityBounds()
             UseHorizontalTransitionEditorLayout(930,144)&&
             !UseHorizontalTransitionEditorLayout(800,144),
         "Transition editor must stay horizontal at wide/medium widths and use a DPI-aware narrow fallback");
+    const auto wideViewport = CalculateTransitionPreviewViewport(
+        470,72,410,420,900,520,18);
+    Require(wideViewport.IsValid()&&wideViewport.x==470&&
+            wideViewport.y==72&&wideViewport.width==410&&
+            wideViewport.height==420&&wideViewport.y+wideViewport.height<=502,
+        "wide Transition Preview stays inside the visible viewport");
+    const auto shortViewport = CalculateTransitionPreviewViewport(
+        370,96,310,500,700,360,18);
+    Require(shortViewport.IsValid()&&shortViewport.x==370&&
+            shortViewport.width==310&&shortViewport.height==246&&
+            shortViewport.y+shortViewport.height==342,
+        "medium Transition Preview height clamps to a short client");
+    const auto scrolledViewport = CalculateTransitionPreviewViewport(
+        370,-140,310,400,700,360,18);
+    Require(scrolledViewport.IsValid()&&scrolledViewport.y==18&&
+            scrolledViewport.y+scrolledViewport.height<=342,
+        "scrolled Transition Preview top clamps to the visible client");
 }
 
 void TestLiquidMergeCollapseExpandAndDirect()
@@ -481,6 +548,453 @@ void TestLiquidMergeCollapseExpandAndDirect()
     Require(before.valid&&after.valid&&GeometryDelta(before,after)<5.0,
         "Liquid temporal propagation must remain continuous around split/merge events");
 }
+
+void TestRepresentationBridgeRuntime()
+{
+    const auto bars = Regions(VisualEndpointKind::Bar, 6);
+    const auto line = Curve(VisualEndpointKind::Line, 9, 6);
+    const auto function = Curve(VisualEndpointKind::Function, 17, 1);
+    const auto scatter = Anchors(VisualEndpointKind::Scatter, 4);
+    for (const auto& source : {line, function, scatter})
+    {
+        const auto plan = ResolveUniversalVisualTransition(
+            source.capabilities, bars.capabilities);
+        const auto start = EvaluatePresentedTransition(plan, source, bars, 0.0,
+            TransitionStrategySelection::Automatic, {});
+        const auto mid = EvaluatePresentedTransition(plan, source, bars, .5,
+            TransitionStrategySelection::Automatic, {});
+        const auto end = EvaluatePresentedTransition(plan, source, bars, 1.0,
+            TransitionStrategySelection::Automatic, {});
+        Require(plan.bridge.kind == RepresentationBridgeKind::Extrude &&
+                start.valid && mid.valid && end.valid &&
+                end.elements.size() == bars.elements.size(),
+            "Line/Function/Scatter to Bar share bounded Extrude runtime");
+        Require(EvaluatePresentedTransition(plan, source, bars, .7,
+                    TransitionStrategySelection::Automatic, {}).elements ==
+                EvaluatePresentedTransition(plan, source, bars, .7,
+                    TransitionStrategySelection::Automatic, {}).elements,
+            "Extrude evaluation is stateless and deterministic");
+    }
+    const auto functionPlan = ResolveUniversalVisualTransition(
+        function.capabilities, bars.capabilities);
+    const auto functionMid = EvaluatePresentedTransition(functionPlan,
+        function, bars, .2, TransitionStrategySelection::Automatic, {});
+    Require(functionMid.valid && functionMid.elements.size() !=
+                bars.elements.size() &&
+            functionMid.elements.front().closed &&
+            std::any_of(functionMid.elements.begin(), functionMid.elements.end(),
+                [](const TransitionDrawElement& element) {
+                    return !element.closed && element.points.size() >= 2;
+                }),
+        "one logical Function remains a coherent envelope before correspondence separation");
+
+    for (const auto& target : {line, function, scatter})
+    {
+        const auto plan = ResolveUniversalVisualTransition(
+            bars.capabilities, target.capabilities);
+        const auto frame = EvaluatePresentedTransition(plan, bars, target, .5,
+            TransitionStrategySelection::Automatic, {});
+        Require(plan.bridge.kind == RepresentationBridgeKind::Absorb &&
+                frame.valid,
+            "Bar to Line/Function/Scatter shares Absorb runtime");
+    }
+    auto anchoredBars = bars;
+    anchoredBars.elements.front().anchor = {
+        (bars.elements.front().boundary[1].x +
+            bars.elements.front().boundary[2].x) * .5,
+        bars.elements.front().boundary[1].y};
+    const auto anchoredPlan = ResolveUniversalVisualTransition(
+        anchoredBars.capabilities, scatter.capabilities);
+    const auto anchoredFrame = EvaluatePresentedTransition(anchoredPlan,
+        anchoredBars, scatter, .5, TransitionStrategySelection::Automatic, {});
+    Require(anchoredFrame.valid &&
+            anchoredFrame.elements.front().points.front().y < .55,
+        "Absorb contracts toward the Bar value anchor rather than centroid");
+
+    const auto pie = Regions(VisualEndpointKind::Pie, 4);
+    for (const auto pair : {std::pair<std::size_t, std::size_t>{1, 1},
+             {1, 4}, {4, 1}, {4, 6}})
+    {
+        const auto from = Regions(VisualEndpointKind::Bar, pair.first);
+        const auto to = Regions(VisualEndpointKind::Pie, pair.second);
+        const auto plan = ResolveUniversalVisualTransition(
+            from.capabilities, to.capabilities);
+        const auto frame = EvaluatePresentedTransition(plan, from, to, .55,
+            TransitionStrategySelection::Automatic, {});
+        Require(plan.bridge.kind == RepresentationBridgeKind::Fuse &&
+                frame.valid && frame.elements.size() ==
+                    plan.correspondence.edges.size() &&
+                frame.elements == EvaluatePresentedTransition(plan, from, to,
+                    .55, TransitionStrategySelection::Automatic, {}).elements,
+            "Fuse supports deterministic 1:1, 1:N, N:1 and N:M correspondence");
+    }
+    auto degenerate = Regions(VisualEndpointKind::Bar, 1);
+    for (auto& point : degenerate.elements.front().boundary)
+        point = degenerate.elements.front().anchor;
+    const auto fallbackPlan = ResolveUniversalVisualTransition(
+        degenerate.capabilities, pie.capabilities);
+    Require(EvaluatePresentedTransition(fallbackPlan, degenerate, pie, .4,
+                TransitionStrategySelection::Automatic, {}).valid,
+        "degenerate Fuse geometry falls back safely instead of blanking");
+
+    TransitionAppearanceSettings liquid;
+    liquid.mode = TransitionAppearanceMode::Liquid;
+    liquid.fluidity = .7;
+    const auto standard = EvaluatePresentedTransition(functionPlan, function,
+        bars, .5, TransitionStrategySelection::Automatic, {});
+    const auto presented = EvaluatePresentedTransition(functionPlan, function,
+        bars, .5, TransitionStrategySelection::Automatic, liquid);
+    const auto standardMotion = ResolveTransitionMotionPlan(functionPlan,
+        VisualTransitionStrategy::Expand, {});
+    Require(standard.valid && presented.valid &&
+            standardMotion.bridge == functionPlan.bridge,
+        "Standard and Liquid consume the same immutable bridge/MotionPlan");
+}
+
+void TestCoherentSpatialInteractionRuntime()
+{
+    const auto function = Curve(VisualEndpointKind::Function, 17, 1);
+    const auto bars = Regions(VisualEndpointKind::Bar, 6);
+    const auto plan = ResolveUniversalVisualTransition(
+        function.capabilities, bars.capabilities);
+    const auto early = EvaluatePresentedTransition(plan, function, bars, .10,
+        TransitionStrategySelection::Automatic, {});
+    const auto middle = EvaluatePresentedTransition(plan, function, bars, .55,
+        TransitionStrategySelection::Automatic, {});
+    const auto late = EvaluatePresentedTransition(plan, function, bars, .90,
+        TransitionStrategySelection::Automatic, {});
+    Require(early.valid && early.elements.size() > bars.elements.size() &&
+            early.elements.front().closed && !early.elements.back().closed,
+        "early Function-to-Bar is a bounded ordered strip field with its live boundary");
+    Require(middle.valid && late.valid &&
+            ClosedWidth(early) > ClosedWidth(middle) &&
+            ClosedWidth(middle) > ClosedWidth(late),
+        "Bar gap ownership opens progressively without translucent branch overdraw");
+
+    const auto reversePlan = ResolveUniversalVisualTransition(
+        bars.capabilities, function.capabilities);
+    const auto reverse = EvaluatePresentedTransition(reversePlan, bars,
+        function, .72, TransitionStrategySelection::Automatic, {});
+    Require(reverse.valid && reversePlan.spatialInteraction.kind ==
+            SpatialInteractionKind::CoherentAbsorb,
+        "reverse Bar-to-Function reuses coherent area absorption");
+    Require(EvaluatePresentedTransition(plan, function, bars, .55,
+                TransitionStrategySelection::Automatic, {}).elements ==
+            middle.elements,
+        "spatial interaction is stateless under repeated/random seek");
+
+    TransitionMotionSettings direct;
+    direct.profile = MotionProfile::Direct;
+    direct.stagger = direct.travelArc = direct.settle = 0.0;
+    TransitionMotionSettings expressive;
+    expressive.profile = MotionProfile::Expressive;
+    const auto directFrame = EvaluatePresentedTransition(plan, function, bars,
+        .30, TransitionStrategySelection::Automatic, {}, direct);
+    const auto expressiveFrame = EvaluatePresentedTransition(plan, function,
+        bars, .30, TransitionStrategySelection::Automatic, {}, expressive);
+    Require(directFrame.valid && expressiveFrame.valid &&
+            ClosedWidth(directFrame) < ClosedWidth(expressiveFrame),
+        "Direct opens ownership gaps sooner while Expressive preserves field cohesion");
+
+    auto invalidCurve = function;
+    invalidCurve.curve.resize(1);
+    Require(EvaluatePresentedTransition(plan, invalidCurve, bars, .4,
+                TransitionStrategySelection::Automatic, {}).valid,
+        "invalid coherent curve input retains the safe pre-bridge fallback");
+
+    const auto one = Anchors(VisualEndpointKind::Scatter, 1);
+    const auto many = Anchors(VisualEndpointKind::Line, 4);
+    const auto splitPlan = ResolveUniversalVisualTransition(
+        one.capabilities, many.capabilities);
+    TransitionMotionSettings settings;
+    settings.profile = MotionProfile::Expressive;
+    const auto splitEarly = EvaluatePresentedTransition(splitPlan, one, many,
+        .12, TransitionStrategySelection::Connect, {}, settings);
+    const auto splitLate = EvaluatePresentedTransition(splitPlan, one, many,
+        .82, TransitionStrategySelection::Connect, {}, settings);
+    Require(splitEarly.valid && splitLate.valid &&
+            splitEarly.elements.size() >= 4 && splitLate.elements.size() >= 4,
+        "point split keeps explicit branch identity");
+    const double earlySpread = std::hypot(
+        splitEarly.elements[0].points[0].x -
+            splitEarly.elements[3].points[0].x,
+        splitEarly.elements[0].points[0].y -
+            splitEarly.elements[3].points[0].y);
+    const double lateSpread = std::hypot(
+        splitLate.elements[0].points[0].x -
+            splitLate.elements[3].points[0].x,
+        splitLate.elements[0].points[0].y -
+            splitLate.elements[3].points[0].y);
+    Require(earlySpread < lateSpread,
+        "Expressive point split delays visual separation while preserving targets");
+
+    const auto mergePlan = ResolveUniversalVisualTransition(
+        many.capabilities, one.capabilities);
+    const auto mergeEarly = EvaluatePresentedTransition(mergePlan, many, one,
+        .12, TransitionStrategySelection::Disconnect, {}, settings);
+    const auto mergeLate = EvaluatePresentedTransition(mergePlan, many, one,
+        .82, TransitionStrategySelection::Disconnect, {}, settings);
+    Require(mergeEarly.valid && mergeLate.valid &&
+            mergeEarly.elements.size() >= 4 && mergeLate.elements.size() >= 4,
+        "point merge preserves all source branches during convergence");
+    const double mergeEarlySpread = std::hypot(
+        mergeEarly.elements[0].points[0].x -
+            mergeEarly.elements[3].points[0].x,
+        mergeEarly.elements[0].points[0].y -
+            mergeEarly.elements[3].points[0].y);
+    const double mergeLateSpread = std::hypot(
+        mergeLate.elements[0].points[0].x -
+            mergeLate.elements[3].points[0].x,
+        mergeLate.elements[0].points[0].y -
+            mergeLate.elements[3].points[0].y);
+    Require(mergeLateSpread < mergeEarlySpread,
+        "N:1 branches converge progressively instead of disappearing");
+
+    const auto pie = Regions(VisualEndpointKind::Pie, 6);
+    const auto scatter = Anchors(VisualEndpointKind::Scatter, 4);
+    Require(ResolveUniversalVisualTransition(pie.capabilities,
+                scatter.capabilities).bridge.kind ==
+            RepresentationBridgeKind::Absorb &&
+            ResolveUniversalVisualTransition(scatter.capabilities,
+                pie.capabilities).bridge.kind ==
+            RepresentationBridgeKind::Extrude,
+        "Pie and Scatter composition uses the same spatial bridge vocabulary");
+
+    const auto oneRegion = Regions(VisualEndpointKind::Bar, 1);
+    const auto manyRegions = Regions(VisualEndpointKind::Pie, 4);
+    const auto fusePlan = ResolveUniversalVisualTransition(
+        oneRegion.capabilities, manyRegions.capabilities);
+    const auto fuseEarly = EvaluatePresentedTransition(fusePlan, oneRegion,
+        manyRegions, .10, TransitionStrategySelection::Automatic, {});
+    const auto fuseLate = EvaluatePresentedTransition(fusePlan, oneRegion,
+        manyRegions, .85, TransitionStrategySelection::Automatic, {});
+    Require(fuseEarly.valid && fuseLate.valid &&
+            fuseEarly.elements.size() == fuseLate.elements.size() &&
+            fuseEarly.elements[1].opacity < fuseLate.elements[1].opacity,
+        "1:N SpatialFuse delays duplicate target ownership while preserving branches");
+}
+
+void TestContinuousAreaFieldGeometry()
+{
+    const auto function = Curve(VisualEndpointKind::Function, 19, 1);
+    auto bars = Regions(VisualEndpointKind::Bar, 4);
+    // Exercise both signs and a non-screen-edge custom baseline. The value
+    // anchor, not rectangle winding or screen bottom, defines each side.
+    bars.elements[0] = {{{0.00,.55},{0.00,.20},{0.20,.20},{0.20,.55}},
+        {.10,.20},0x00112233u};
+    bars.elements[1] = {{{0.25,.55},{0.25,.82},{0.45,.82},{0.45,.55}},
+        {.35,.82},0x00223344u};
+    bars.elements[2] = {{{0.50,.55},{0.50,.32},{0.70,.32},{0.70,.55}},
+        {.60,.32},0x00334455u};
+    bars.elements[3] = {{{0.75,.55},{0.75,.68},{0.95,.68},{0.95,.55}},
+        {.85,.68},0x00445566u};
+    const auto plan = ResolveUniversalVisualTransition(function.capabilities,
+        bars.capabilities);
+    const auto early = EvaluatePresentedTransition(plan, function, bars, .12,
+        TransitionStrategySelection::Automatic, {});
+    const auto middle = EvaluatePresentedTransition(plan, function, bars, .55,
+        TransitionStrategySelection::Automatic, {});
+    const auto late = EvaluatePresentedTransition(plan, function, bars, .90,
+        TransitionStrategySelection::Automatic, {});
+    Require(early.valid && middle.valid && late.valid &&
+            early.elements.size() <= 65 && middle.elements.size() <= 65 &&
+            late.elements.size() <= 65,
+        "continuous field uses a strict bounded strip budget");
+    for (const auto* frame : {&early, &middle, &late})
+        for (const auto& element : frame->elements)
+        {
+            if (!element.closed) continue;
+            Require(element.points.size() == 4 &&
+                    element.points[0].x <= element.points[1].x + 1.0e-10 &&
+                    std::abs(element.points[0].x - element.points[3].x) < .02 &&
+                    std::abs(element.points[1].x - element.points[2].x) < .02,
+                "each strip shares paired scalar-field parameters without diagonal closure fans");
+        }
+    Require(ClosedWidth(early) > ClosedWidth(middle) &&
+            ClosedWidth(middle) > ClosedWidth(late),
+        "target gaps are acquired only by the ownership mask");
+    const auto end = EvaluatePresentedTransition(plan, function, bars, 1.0,
+        TransitionStrategySelection::Automatic, {});
+    Require(end.valid && end.elements.size() == bars.elements.size(),
+        "continuous field terminates with only exact target regions");
+    for (std::size_t index = 0; index < bars.elements.size(); ++index)
+        Require(end.elements[index].points == bars.elements[index].boundary,
+            "mixed-sign custom-baseline field preserves exact Bar geometry");
+
+    const auto reversePlan = ResolveUniversalVisualTransition(
+        bars.capabilities, function.capabilities);
+    const auto reverseEarly = EvaluatePresentedTransition(reversePlan, bars,
+        function, .15, TransitionStrategySelection::Automatic, {});
+    const auto reverseMiddle = EvaluatePresentedTransition(reversePlan, bars,
+        function, .55, TransitionStrategySelection::Automatic, {});
+    const auto reverseLate = EvaluatePresentedTransition(reversePlan, bars,
+        function, .85, TransitionStrategySelection::Automatic, {});
+    Require(reverseEarly.valid && reverseMiddle.valid && reverseLate.valid &&
+            ClosedWidth(reverseEarly) < ClosedWidth(reverseMiddle) &&
+            ClosedWidth(reverseMiddle) < ClosedWidth(reverseLate) &&
+            EvaluatePresentedTransition(reversePlan, bars, function, .55,
+                TransitionStrategySelection::Automatic, {}).elements ==
+                reverseMiddle.elements,
+        "Bar-to-Function closes gaps before the continuous field collapses to the curve");
+
+    auto unordered = function;
+    std::swap(unordered.curve[3], unordered.curve[15]);
+    Require(EvaluatePresentedTransition(plan, unordered, bars, .4,
+                TransitionStrategySelection::Automatic, {}).valid,
+        "unordered curves fail out of the field path into the safe bridge fallback");
+}
+
+void TestSpatialColorInteraction()
+{
+    auto one = Regions(VisualEndpointKind::Bar, 1);
+    auto many = Regions(VisualEndpointKind::Pie, 4);
+    one.elements[0].color = 0x00FF0000u;
+    for (std::size_t index = 0; index < many.elements.size(); ++index)
+        many.elements[index].color = 0x00000040u +
+            static_cast<std::uint32_t>(index * 0x00003000u);
+    const auto plan = ResolveUniversalVisualTransition(one.capabilities,
+        many.capabilities);
+    TransitionAppearanceSettings blend;
+    blend.colorInteraction.mode = SpatialColorInteractionMode::Blend;
+    const auto start = EvaluatePresentedTransition(plan, one, many, 0.0,
+        TransitionStrategySelection::Automatic, blend);
+    const auto middle = EvaluatePresentedTransition(plan, one, many, 0.45,
+        TransitionStrategySelection::Automatic, blend);
+    const auto end = EvaluatePresentedTransition(plan, one, many, 1.0,
+        TransitionStrategySelection::Automatic, blend);
+    Require(start.elements.front().color == one.elements.front().color &&
+            end.elements.back().color == many.elements.back().color &&
+            middle.elements.front().color != one.elements.front().color,
+        "spatial color Blend preserves exact endpoints and mixes intermediate ownership");
+
+    auto gradient = blend;
+    gradient.colorInteraction.mode = SpatialColorInteractionMode::GradientFuse;
+    const auto fused = EvaluatePresentedTransition(plan, one, many, 0.55,
+        TransitionStrategySelection::Automatic, gradient);
+    Require(fused.valid && fused.elements.size() <=
+            plan.correspondence.edges.size() * 12,
+        "GradientFuse uses bounded renderer-facing local sectors");
+    Require(fused.elements == EvaluatePresentedTransition(plan, one, many,
+                0.55, TransitionStrategySelection::Automatic, gradient).elements,
+        "GradientFuse is deterministic under random/repeated seek");
+
+    const auto reversePlan = ResolveUniversalVisualTransition(
+        many.capabilities, one.capabilities);
+    const auto merging = EvaluatePresentedTransition(reversePlan, many, one,
+        0.55, TransitionStrategySelection::Automatic, gradient);
+    Require(merging.valid && merging.elements.size() <=
+            reversePlan.correspondence.edges.size() * 12,
+        "N:1 colors converge through the same bounded correspondence-aware pass");
+
+    auto onePoint = Anchors(VisualEndpointKind::Scatter, 1);
+    auto manyPoints = Anchors(VisualEndpointKind::Line, 4);
+    onePoint.elements[0].color = 0x00FF0000u;
+    for (std::size_t index = 0; index < manyPoints.elements.size(); ++index)
+        manyPoints.elements[index].color = 0x000000FFu +
+            static_cast<std::uint32_t>(index << 8);
+    const auto pointPlan = ResolveUniversalVisualTransition(
+        onePoint.capabilities, manyPoints.capabilities);
+    const auto pointEarly = EvaluatePresentedTransition(pointPlan, onePoint,
+        manyPoints, .1, TransitionStrategySelection::Connect, blend);
+    const auto pointLate = EvaluatePresentedTransition(pointPlan, onePoint,
+        manyPoints, .85, TransitionStrategySelection::Connect, blend);
+    Require(pointEarly.valid && pointLate.valid &&
+            pointEarly.elements.front().color !=
+                manyPoints.elements.front().color &&
+            pointLate.elements.front().color != onePoint.elements.front().color,
+        "point 1:N keeps shared source influence early and differentiates toward targets late");
+
+    auto none = blend;
+    none.colorInteraction.mode = SpatialColorInteractionMode::None;
+    TransitionMotionSettings balancedMotion;
+    const auto balancedPlan = ResolveTransitionMotionPlan(plan,
+        VisualTransitionStrategy::RegionMorph, balancedMotion);
+    Require(EvaluatePresentedTransition(plan, one, many, .55,
+                TransitionStrategySelection::Automatic, none,
+                balancedMotion).elements ==
+            EvaluateCrossVisualTransition(plan, one, many, .55,
+                VisualTransitionStrategy::RegionMorph,
+                balancedPlan).elements,
+        "Color interaction None preserves the existing presented colors");
+}
+
+void TestPieRoseRadialCompatibility()
+{
+    const auto pie = Regions(VisualEndpointKind::Pie, 4);
+    const auto rose = Regions(VisualEndpointKind::Rose, 6);
+    for (const auto pair : {std::pair{pie, rose}, std::pair{rose, pie}})
+    {
+        const auto plan = ResolveUniversalVisualTransition(
+            pair.first.capabilities, pair.second.capabilities);
+        const auto start = EvaluatePresentedTransition(plan, pair.first,
+            pair.second, 0.0, TransitionStrategySelection::Automatic, {});
+        const auto middle = EvaluatePresentedTransition(plan, pair.first,
+            pair.second, .5, TransitionStrategySelection::Automatic, {});
+        const auto end = EvaluatePresentedTransition(plan, pair.first,
+            pair.second, 1.0, TransitionStrategySelection::Automatic, {});
+        Require(plan.bridge.kind == RepresentationBridgeKind::Fuse &&
+                plan.spatialInteraction.kind == SpatialInteractionKind::SpatialFuse &&
+                plan.Supports(VisualTransitionStrategy::RegionMorph) &&
+                start.valid && middle.valid && end.valid,
+            "Pie/Rose semantic subtypes share generic radial Region/SpatialFuse capability");
+        Require(middle.elements == EvaluatePresentedTransition(plan,
+                    pair.first, pair.second, .5,
+                    TransitionStrategySelection::Automatic, {}).elements,
+            "Pie/Rose unequal-cardinality seek remains deterministic");
+    }
+    TransitionAppearanceSettings liquid;
+    liquid.mode = TransitionAppearanceMode::Liquid;
+    const auto plan = ResolveUniversalVisualTransition(pie.capabilities,
+        rose.capabilities);
+    const auto standard = EvaluatePresentedTransition(plan, pie, rose, .6,
+        TransitionStrategySelection::Automatic, {});
+    const auto presented = EvaluatePresentedTransition(plan, pie, rose, .6,
+        TransitionStrategySelection::Automatic, liquid);
+    Require(standard.valid && presented.valid && presented.appearanceApplied,
+        "Standard and Liquid consume the same Pie/Rose SpatialFuse mapping");
+}
+
+void TestStructuredHeatmapAndBoxPlotRuntime()
+{
+    auto heatmapA = Regions(VisualEndpointKind::Heatmap, 6);
+    auto heatmapB = Regions(VisualEndpointKind::Heatmap, 6);
+    heatmapA.capabilities.structurePrimary =
+        heatmapB.capabilities.structurePrimary = 2;
+    heatmapA.capabilities.structureSecondary =
+        heatmapB.capabilities.structureSecondary = 3;
+    for (std::size_t index = 0; index < heatmapB.elements.size(); ++index)
+        heatmapB.elements[index].color = 0x00001000u +
+            static_cast<std::uint32_t>(index);
+    const auto heatmapPlan = ResolveUniversalVisualTransition(
+        heatmapA.capabilities, heatmapB.capabilities);
+    const auto heatmapFrame = EvaluateCrossVisualTransition(heatmapPlan,
+        heatmapA, heatmapB, .5, VisualTransitionStrategy::RegionMorph);
+    Require(heatmapFrame.valid && heatmapFrame.elements.size() == 6 &&
+            heatmapFrame.elements == EvaluateCrossVisualTransition(heatmapPlan,
+                heatmapA, heatmapB, .5,
+                VisualTransitionStrategy::RegionMorph).elements,
+        "same-grid Heatmap morph is deterministic and preserves every cell");
+
+    auto changedGrid = heatmapB;
+    changedGrid.capabilities.structurePrimary = 3;
+    changedGrid.capabilities.structureSecondary = 2;
+    const auto changedPlan = ResolveUniversalVisualTransition(
+        heatmapA.capabilities, changedGrid.capabilities);
+    Require(changedPlan.IsValid() &&
+            !changedPlan.Supports(VisualTransitionStrategy::RegionMorph) &&
+            changedPlan.Supports(VisualTransitionStrategy::Crossfade),
+        "different Heatmap grids remain explicit safe fallback");
+
+    auto boxA = Regions(VisualEndpointKind::BoxPlot, 6);
+    auto boxB = Regions(VisualEndpointKind::BoxPlot, 6);
+    boxA.capabilities.structurePrimary = boxB.capabilities.structurePrimary = 1;
+    const auto boxPlan = ResolveUniversalVisualTransition(
+        boxA.capabilities, boxB.capabilities);
+    const auto boxFrame = EvaluateCrossVisualTransition(boxPlan, boxA, boxB,
+        .5, VisualTransitionStrategy::RegionMorph);
+    Require(boxFrame.valid && boxFrame.elements.size() == 6,
+        "Box Plot component schema morphs one-to-one without recomputing statistics");
+}
 }
 
 int main(){TestBarPieSplit();TestMergeAndPositionEndpoints();
@@ -489,4 +1003,10 @@ int main(){TestBarPieSplit();TestMergeAndPositionEndpoints();
     TestContextualAutomaticAndModes();
     TestLiquidAppearance();TestLiquidFallbackAndQualityBounds();
     TestLiquidMergeCollapseExpandAndDirect();
+    TestRepresentationBridgeRuntime();
+    TestCoherentSpatialInteractionRuntime();
+    TestContinuousAreaFieldGeometry();
+    TestSpatialColorInteraction();
+    TestPieRoseRadialCompatibility();
+    TestStructuredHeatmapAndBoxPlotRuntime();
     std::cout<<"CrossVisualTransitionRuntimeTests PASS\n";}

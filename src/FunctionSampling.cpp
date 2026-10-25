@@ -63,9 +63,9 @@ bool Near(double left, double right, double absolute, double relative) noexcept
 class Sampler
 {
 public:
-    Sampler(const FunctionExpression::ExpressionAst& expression,
+    Sampler(const FunctionEvaluator& evaluator,
         const FunctionSamplingRequest& request, FunctionSampleResult& result)
-        : expression_(expression), request_(request), result_(result) {}
+        : evaluator_(evaluator), request_(request), result_(result) {}
 
     void Run()
     {
@@ -99,6 +99,7 @@ public:
             { return left.left.x < right.left.x; });
         BuildSegments();
         DetectVerticalAsymptotes();
+        StabilizeVisibleBranchesAtVerticalAsymptotes();
         DetectHorizontalAsymptotes();
         result_.diagnostics.candidateIntervalCount = candidates_.size();
         result_.diagnostics.asymptoteCount = result_.geometry.asymptotes.size();
@@ -126,7 +127,7 @@ private:
         }
         else
         {
-            const auto evaluated = FunctionExpression::EvaluateExpression(expression_, x);
+            const auto evaluated = evaluator_(x);
             sample.valid = evaluated.valid;
             sample.y = evaluated.value;
             sample.error = evaluated.error;
@@ -162,7 +163,7 @@ private:
             sample.error = EvaluationError::DomainError;
             return sample;
         }
-        const auto evaluated = FunctionExpression::EvaluateExpression(expression_, x);
+        const auto evaluated = evaluator_(x);
         sample.valid = evaluated.valid;
         sample.y = evaluated.value;
         sample.error = evaluated.error;
@@ -396,6 +397,76 @@ private:
             value, FunctionAsymptoteDirection::NotApplicable, confidence});
     }
 
+    void StabilizeVisibleBranchesAtVerticalAsymptotes()
+    {
+        // Once a pole has been independently confirmed, do not leave its
+        // finite, rapidly diverging tail for the viewport clipper to turn into
+        // a misleading near-vertical line.  The cutoff reuses the request's
+        // analysis scale and is applied only next to a confirmed asymptote;
+        // steep continuous curves are therefore untouched.
+        const double domainSpan = request_.xMax - request_.xMin;
+        const double neighborhood = domainSpan /
+            static_cast<double>((std::max<std::size_t>)(
+                request_.initialSampleCount - 1, 1)) * 2.0;
+        for (auto& segment : result_.geometry.segments)
+        {
+            if (segment.points.size() < 3) continue;
+            const FunctionAsymptote* nearest = nullptr;
+            double nearestDistance = std::numeric_limits<double>::infinity();
+            bool trimBack = false;
+            for (const auto& asymptote : result_.geometry.asymptotes)
+            {
+                if (asymptote.kind != FunctionAsymptoteKind::Vertical) continue;
+                const double backDistance = asymptote.value >=
+                    segment.points.back().x ? asymptote.value -
+                    segment.points.back().x :
+                    std::numeric_limits<double>::infinity();
+                const double frontDistance = asymptote.value <=
+                    segment.points.front().x ? segment.points.front().x -
+                    asymptote.value :
+                    std::numeric_limits<double>::infinity();
+                const double distance = (std::min)(backDistance, frontDistance);
+                if (distance < nearestDistance)
+                {
+                    nearest = &asymptote;
+                    nearestDistance = distance;
+                    trimBack = backDistance <= frontDistance;
+                }
+            }
+            if (!nearest || nearestDistance > neighborhood) continue;
+
+            if (trimBack)
+            {
+                std::size_t keep = segment.points.size();
+                while (keep > 2)
+                {
+                    const auto& near = segment.points[keep - 1];
+                    if (std::abs(near.y) < request_.asymptoteMagnitude) break;
+                    --keep;
+                }
+                segment.points.erase(segment.points.begin() + keep,
+                    segment.points.end());
+            }
+            else
+            {
+                std::size_t first = 0;
+                while (segment.points.size() - first > 2)
+                {
+                    const auto& near = segment.points[first];
+                    if (std::abs(near.y) < request_.asymptoteMagnitude) break;
+                    ++first;
+                }
+                segment.points.erase(segment.points.begin(),
+                    segment.points.begin() + first);
+            }
+        }
+        result_.geometry.segments.erase(std::remove_if(
+            result_.geometry.segments.begin(), result_.geometry.segments.end(),
+            [](const FunctionCurveSegment& segment)
+            { return segment.points.size() < 2; }),
+            result_.geometry.segments.end());
+    }
+
     void DetectVerticalAsymptotes()
     {
         if (candidates_.empty()) return;
@@ -434,7 +505,7 @@ private:
         for (int level = 0; level < request_.horizontalTailProbeLevels; ++level)
         {
             const double x = sign * std::ldexp(base, level);
-            const auto evaluated = FunctionExpression::EvaluateExpression(expression_, x);
+            const auto evaluated = evaluator_(x);
             if (!evaluated.valid || !std::isfinite(evaluated.value)) return std::nullopt;
             values.push_back(evaluated.value);
         }
@@ -498,7 +569,7 @@ private:
                 negative->second});
     }
 
-    const FunctionExpression::ExpressionAst& expression_;
+    const FunctionEvaluator& evaluator_;
     const FunctionSamplingRequest& request_;
     FunctionSampleResult& result_;
     std::map<double, Sample> cache_;
@@ -526,14 +597,22 @@ bool IsValidFunctionSamplingRequest(const FunctionSamplingRequest& request) noex
 FunctionSampleResult SampleFunction(const FunctionExpression::ExpressionAst& expression,
     const FunctionSamplingRequest& request)
 {
+    if (!expression) return {};
+    return SampleFunctionEvaluator([&expression](double x)
+        { return FunctionExpression::EvaluateExpression(expression, x); }, request);
+}
+
+FunctionSampleResult SampleFunctionEvaluator(const FunctionEvaluator& evaluator,
+    const FunctionSamplingRequest& request)
+{
     FunctionSampleResult result;
     result.metadata.xMin = request.xMin;
     result.metadata.xMax = request.xMax;
     result.metadata.requestedInitialSampleCount = request.initialSampleCount;
     result.metadata.adaptiveEnabled = request.adaptiveEnabled;
-    if (!expression || !IsValidFunctionSamplingRequest(request)) return result;
+    if (!evaluator || !IsValidFunctionSamplingRequest(request)) return result;
     result.requestValid = true;
-    Sampler(expression, request, result).Run();
+    Sampler(evaluator, request, result).Run();
     return result;
 }
 }

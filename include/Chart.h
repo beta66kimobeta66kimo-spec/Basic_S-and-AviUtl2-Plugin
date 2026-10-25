@@ -32,7 +32,15 @@ public:
        BackgroundImageFitMode fitMode, double opacity, double scale);
    void SetAxisTitles(bool xEnabled, std::wstring xText,
        bool yEnabled, std::wstring yText);
+   const AxisTitleState& GetAxisTitles() const noexcept { return axisTitles; }
    void SetAxisPresentationStyle(const AxisPresentationStyle& style);
+   void SetHeading(std::wstring title, std::wstring subtitle,
+       float titleSize, float subtitleSize, std::uint32_t titleColor,
+       std::uint32_t subtitleColor, float outerPadding);
+   [[nodiscard]] const std::wstring& GetChartTitle() const noexcept
+   { return chartTitle; }
+   [[nodiscard]] const std::wstring& GetChartSubtitle() const noexcept
+   { return chartSubtitle; }
 protected:
     virtual void DrawChart(ChartRenderer& renderer);
     virtual void UpdateLayout();
@@ -43,8 +51,13 @@ protected:
         const std::vector<std::wstring>& xLabels,
         const std::vector<std::wstring>& yLabels,
         const Axis& xAxis, const Axis& yAxis);
+    void ConfigureAxisPlacement(Axis& xAxis, Axis& yAxis,
+        double yMinimum, double yMaximum,
+        double xMinimum, double xMaximum);
     void DrawBackground(ChartRenderer& renderer);
     void DrawComponents(ChartRenderer& renderer);
+    void ApplyHeadingLayout(ChartRenderer& renderer);
+    void DrawHeading(ChartRenderer& renderer) const;
     ChartBackground background;
    
     std::vector<std::shared_ptr<Component>> components;
@@ -59,4 +72,9 @@ protected:
 
     float width = 100.0f;
     float height = 100.0f;
+    std::wstring chartTitle, chartSubtitle;
+    float chartTitleSize = 20.0f, chartSubtitleSize = 13.0f,
+        headingOuterPadding = 12.0f;
+    std::uint32_t chartTitleColor = 0x00FFFFFFu,
+        chartSubtitleColor = 0x00C8C8C8u;
 };

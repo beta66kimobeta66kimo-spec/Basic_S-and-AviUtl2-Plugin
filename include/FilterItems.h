@@ -7,7 +7,11 @@
 #include "OpenEditorProtocol.h"
 #include "BezierCurve.h"
 #include "XDataStorage.h"
+#include "ChartSegmentTopology.h"
 #include "CompositeBoundedTransport.h"
+#include "Workflow/GeneratedVisualFormalTransport.h"
+#include "MathematicalAnimationFormalTransport.h"
+#include "MatrixCalculationFormalTransport.h"
 #include "CompositeTransportStage.h"
 
 
@@ -596,6 +600,24 @@ inline auto xAxisTitleText = FILTER_ITEM_TEXT(L"X Axis Title Text", L"");
 inline auto yAxisTitleEnabled = FILTER_ITEM_CHECK(L"Y Axis Title Enabled", false);
 inline auto yAxisTitleText = FILTER_ITEM_TEXT(L"Y Axis Title Text", L"");
 
+inline auto axisLayoutGroup = FILTER_ITEM_GROUP(L"Axis Layout");
+inline FILTER_ITEM_SELECT::ITEM xAxisPositionList[] = {
+    {L"Bottom", 0}, {L"Top", 1}, {L"Zero", 2}, {L"Custom", 3}, {nullptr}};
+inline FILTER_ITEM_SELECT::ITEM yAxisPositionList[] = {
+    {L"Left", 0}, {L"Right", 1}, {L"Zero", 2}, {L"Custom", 3}, {nullptr}};
+inline FILTER_ITEM_SELECT::ITEM axisTitlePositionList[] = {
+    {L"Plot Edge", 0}, {L"Follow Axis", 1}, {nullptr}};
+inline auto xAxisPosition = FILTER_ITEM_SELECT(
+    L"X Axis Position", 0, xAxisPositionList);
+inline auto yAxisPosition = FILTER_ITEM_SELECT(
+    L"Y Axis Position", 0, yAxisPositionList);
+inline auto xAxisCustomValue = FILTER_ITEM_TRACK(
+    L"X Axis Custom Value", 0.0, -1000000.0, 1000000.0, 0.1);
+inline auto yAxisCustomValue = FILTER_ITEM_TRACK(
+    L"Y Axis Custom Value", 0.0, -1000000.0, 1000000.0, 0.1);
+inline auto axisTitlePosition = FILTER_ITEM_SELECT(
+    L"Axis Title Position", 0, axisTitlePositionList);
+
 // Object-side animation range. Progress remains the host timeline input.
 inline auto animationStartValue =
     FILTER_ITEM_TRACK(
@@ -642,6 +664,9 @@ inline FILTER_ITEM_SELECT::ITEM dataXModeList[] =
 };
 inline auto dataXMode = FILTER_ITEM_SELECT(L"Data X Mode", 0, dataXModeList);
 inline auto explicitXData = FILTER_ITEM_DATA<XData::SerializedXData100>(L"X Data");
+inline auto chartSegmentTopology =
+    FILTER_ITEM_DATA<ChartSegmentTopology::Storage>(
+        ChartSegmentTopology::kHostItemName);
 // PR #46 append-only transport. Workflow state remains UI-owned; this POD is
 // only the immutable Formal rendering snapshot selected by Output authority.
 // PR #48 bounded Composite Formal transport.  Every registered payload has a
@@ -688,6 +713,74 @@ inline FILTER_ITEM_DATA<CompositeBoundedTransport::CompositeHeatmap>
         {CompositeBoundedTransport::kHeatmapItemNames[1]},
         {CompositeBoundedTransport::kHeatmapItemNames[2]},
         {CompositeBoundedTransport::kHeatmapItemNames[3]}};
+
+// PR #66 append-only immutable generated-visual transport. Every descriptor
+// independently obeys AviUtl2's 1024-byte FILTER_ITEM_DATA payload limit.
+inline auto workflowGeneratedHeader = FILTER_ITEM_DATA<
+    Workflow::GeneratedVisualFormalTransport::Header>(
+        Workflow::GeneratedVisualFormalTransport::kHeaderItemName);
+inline FILTER_ITEM_DATA<Workflow::GeneratedVisualFormalTransport::Endpoint>
+    workflowGeneratedEndpoints[] = {
+        {Workflow::GeneratedVisualFormalTransport::kEndpointItemNames[0]},
+        {Workflow::GeneratedVisualFormalTransport::kEndpointItemNames[1]},
+        {Workflow::GeneratedVisualFormalTransport::kEndpointItemNames[2]},
+        {Workflow::GeneratedVisualFormalTransport::kEndpointItemNames[3]}};
+inline FILTER_ITEM_DATA<Workflow::GeneratedVisualFormalTransport::PointChunk>
+    workflowGeneratedPointChunks[] = {
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[0]},
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[1]},
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[2]},
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[3]},
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[4]},
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[5]},
+        {Workflow::GeneratedVisualFormalTransport::kPointItemNames[6]}};
+inline auto workflowMathAnimationHeader = FILTER_ITEM_DATA<
+    Mathematics::FormalTransport::Header>(
+        Mathematics::FormalTransport::kHeaderItemName);
+inline auto workflowMathAnimationMatrix = FILTER_ITEM_DATA<
+    Mathematics::FormalTransport::Matrix>(
+        Mathematics::FormalTransport::kMatrixItemName);
+inline auto workflowMatrixSequenceHeader = FILTER_ITEM_DATA<
+    Mathematics::FormalTransport::SequenceHeader>(
+        Mathematics::FormalTransport::kSequenceHeaderItemName);
+inline FILTER_ITEM_DATA<Mathematics::FormalTransport::SequenceStepChunk>
+    workflowMatrixSequenceChunks[] = {
+        {Mathematics::FormalTransport::kSequenceChunkItemNames[0]},
+        {Mathematics::FormalTransport::kSequenceChunkItemNames[1]}};
+inline auto workflowMatrixTransformObject = FILTER_ITEM_DATA<
+    Mathematics::FormalTransport::TransformObject>(
+        Mathematics::FormalTransport::kObjectItemName);
+inline auto workflowMatrixExpressions = FILTER_ITEM_DATA<
+    Mathematics::FormalTransport::MatrixExpressions>(
+        Mathematics::FormalTransport::kExpressionItemName);
+inline FILTER_ITEM_DATA<Mathematics::FormalTransport::SequenceExpressionChunk>
+    workflowMatrixSequenceExpressionChunks[] = {
+        {Mathematics::FormalTransport::kSequenceExpressionChunkItemNames[0]},
+        {Mathematics::FormalTransport::kSequenceExpressionChunkItemNames[1]},
+        {Mathematics::FormalTransport::kSequenceExpressionChunkItemNames[2]},
+        {Mathematics::FormalTransport::kSequenceExpressionChunkItemNames[3]}};
+inline auto workflowLinearTransformSemantic = FILTER_ITEM_DATA<
+    Mathematics::FormalTransport::LinearTransformationSemanticState>(
+        Mathematics::FormalTransport::kSemanticItemName);
+inline auto workflowMatrixCalculationHeader = FILTER_ITEM_DATA<
+    Mathematics::CalculationFormalTransport::Header>(
+        Mathematics::CalculationFormalTransport::kHeaderItemName);
+inline FILTER_ITEM_DATA<Mathematics::CalculationFormalTransport::Chunk>
+    workflowMatrixCalculationChunks[] = {
+        {Mathematics::CalculationFormalTransport::kChunkItemNames[0]},
+        {Mathematics::CalculationFormalTransport::kChunkItemNames[1]}};
+inline FILTER_ITEM_DATA<Mathematics::CalculationFormalTransport::MatrixOperandChunk>
+    workflowMatrixCalculationMatrixOperandChunks[] = {
+        {Mathematics::CalculationFormalTransport::kMatrixOperandItemNames[0]},
+        {Mathematics::CalculationFormalTransport::kMatrixOperandItemNames[1]}};
+inline FILTER_ITEM_DATA<Mathematics::CalculationFormalTransport::OperationParameterChunk>
+    workflowMatrixCalculationParameterChunks[] = {
+        {Mathematics::CalculationFormalTransport::kParameterItemNames[0]},
+        {Mathematics::CalculationFormalTransport::kParameterItemNames[1]}};
+inline FILTER_ITEM_DATA<Mathematics::CalculationFormalTransport::ScalarOperandChunk>
+    workflowMatrixCalculationScalarOperandChunks[] = {
+        {Mathematics::CalculationFormalTransport::kScalarOperandItemNames[0]},
+        {Mathematics::CalculationFormalTransport::kScalarOperandItemNames[1]}};
 
 inline FILTER_ITEM_SELECT::ITEM valueModeList[] =
 {
@@ -961,7 +1054,8 @@ inline auto curveInfoSize = FILTER_ITEM_TRACK(L"Curve Info Size", 13, 8, 48, 1);
 inline auto functionPlottingEnabled = FILTER_ITEM_CHECK(L"Function Plotting Enabled", false);
 inline FILTER_ITEM_SELECT::ITEM functionInputModeList[] =
 {
-    { L"Expression", 0 }, { L"Piecewise", 1 }, { nullptr }
+    { L"Expression", 0 }, { L"Piecewise", 1 }, { L"Relation System", 2 },
+    { nullptr }
 };
 inline auto functionInputMode = FILTER_ITEM_SELECT(
     L"Function Input Mode", 0, functionInputModeList);
@@ -1323,9 +1417,85 @@ inline void* ItemList[] =
     &animationHostStart,
     &animationHostEnd,
 
+    // PR #66 remains append-only after the PR #62 Host range fields.
+    &workflowGeneratedEndpoints[0],
+    &workflowGeneratedEndpoints[1],
+    &workflowGeneratedPointChunks[0],
+    &workflowGeneratedPointChunks[1],
+    &workflowGeneratedPointChunks[2],
+    &workflowGeneratedPointChunks[3],
+    &workflowGeneratedHeader,
+
+    // PR #67 append-only sequence capacity. Keep every PR #66 ordinal above.
+    &workflowGeneratedEndpoints[2],
+    &workflowGeneratedEndpoints[3],
+    &workflowGeneratedPointChunks[4],
+    &workflowGeneratedPointChunks[5],
+    &workflowGeneratedPointChunks[6],
+
+    // PR #73 Hotfix A append-only Chart consumer topology. This derived
+    // renderer transport preserves Dataset gaps/groups without changing the
+    // canonical TypedDataset or the existing Dynamic Data descriptor.
+    &chartSegmentTopology,
+
+    // PR #74 append-only bounded canonical mathematical-animation transport.
+    &workflowMathAnimationHeader,
+    &workflowMathAnimationMatrix,
+
+    // PR #76 append-only bounded matrix-transformation sequence transport.
+    // The v2 descriptors above remain in place for backward compatibility.
+    &workflowMatrixSequenceChunks[0],
+    &workflowMatrixSequenceChunks[1],
+    &workflowMatrixSequenceHeader,
+
+    // PR #77 append-only operand descriptor shared by v2 single transform
+    // and v3 sequence transport.  Legacy projects omit it and decode to the
+    // established built-in shape.
+    &workflowMatrixTransformObject,
+
+    // PR #77 Hotfix A append-only expression state.  Each payload remains
+    // independently bounded by the Host 1024-byte DATA limit.
+    &workflowMatrixExpressions,
+    &workflowMatrixSequenceExpressionChunks[0],
+    &workflowMatrixSequenceExpressionChunks[1],
+    &workflowMatrixSequenceExpressionChunks[2],
+    &workflowMatrixSequenceExpressionChunks[3],
+
+    // PR #78 append-only semantic view/vector-operation descriptor shared by
+    // single and sequence linear-transformation transports.
+    &workflowLinearTransformSemantic,
+
+    // PR #79 append-only bounded canonical calculation-sequence transport.
+    // Chunks are written before the header commit marker.
+    &workflowMatrixCalculationChunks[0],
+    &workflowMatrixCalculationChunks[1],
+    &workflowMatrixCalculationHeader,
+
+    // PR #80 append-only Matrix-B companion payloads.  The existing PR #79
+    // descriptors retain their binary size and ordinal; v2 headers commit the
+    // companion generation only after both bounded chunks are written.
+    &workflowMatrixCalculationMatrixOperandChunks[0],
+    &workflowMatrixCalculationMatrixOperandChunks[1],
+
+    // PR #82 append-only Matrix-A source and bounded power parameter state.
+    &workflowMatrixCalculationParameterChunks[0],
+    &workflowMatrixCalculationParameterChunks[1],
+
+    // PR #83 append-only first-class Scalar operand/source state.
+    &workflowMatrixCalculationScalarOperandChunks[0],
+    &workflowMatrixCalculationScalarOperandChunks[1],
+
+    // PR #86 append-only axis-layout state. Defaults retain Bottom/Left and
+    // Plot Edge, so legacy projects preserve their presentation.
+    &axisLayoutGroup,
+    &xAxisPosition,
+    &yAxisPosition,
+    &xAxisCustomValue,
+    &yAxisCustomValue,
+    &axisTitlePosition,
+    &groupEnd,
+
     nullptr
 };
 
 }
-
-

@@ -8,6 +8,7 @@
 #include "Workflow/CompositeWorkflowNode.h"
 #include "Workflow/VisualModifierWorkflowNode.h"
 #include "Workflow/TransitionWorkflowNode.h"
+#include "Workflow/RelationSamplingWorkflowNode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +78,7 @@ WorkflowRect SectionPresentationBounds(
         WorkflowSectionPresentation::kDefaultWidth,
         WorkflowSectionPresentation::kMinimumWidth,
         WorkflowSectionPresentation::kMaximumWidth);
-    const double height = ClampDimension(presentation.height,
+    const double height = presentation.collapsed ? 44.0 : ClampDimension(presentation.height,
         WorkflowSectionPresentation::kDefaultHeight,
         WorkflowSectionPresentation::kMinimumHeight,
         WorkflowSectionPresentation::kMaximumHeight);
@@ -206,6 +207,12 @@ WorkflowCanvasModel::Sections() const noexcept
     return sections_;
 }
 
+std::shared_ptr<RelationSamplingNodeState>
+WorkflowCanvasModel::FindRelationSamplingState(const NodeId& nodeId) const noexcept
+{
+    return instanceStore_.FindRelationSampling(nodeId);
+}
+
 std::optional<NodeId> WorkflowCanvasModel::CreateNode(
     WorkflowNodeFactoryKind kind, WorkflowPoint worldPosition)
 {
@@ -239,7 +246,24 @@ std::optional<NodeId> WorkflowCanvasModel::CreateNode(
             "Transition", "Transition " + std::to_string(ordinal)))
             return std::nullopt;
         presentations_.emplace(nodeId,
-            NodePresentation{nodeId, worldPosition, 220.0, 150.0});
+            NodePresentation{nodeId, worldPosition, 220.0, 190.0});
+        return nodeId;
+    }
+    if (kind == WorkflowNodeFactoryKind::RelationSampling)
+    {
+        const auto ordinal = nextRelationSamplingId_ - 1;
+        auto state = std::make_shared<RelationSamplingNodeState>();
+        if (instanceStore_.RegisterRelationSamplingNode(nodeId, state) !=
+                InstanceStateError::None ||
+            !RegisterRelationSamplingWorkflowNode(runtime_, nodeId, state,
+                "Relation Sampling", "Relation Sampling " +
+                    std::to_string(ordinal)))
+        {
+            (void)instanceStore_.RemoveNode(nodeId);
+            return std::nullopt;
+        }
+        presentations_.emplace(nodeId,
+            NodePresentation{nodeId, worldPosition, 220.0, 120.0});
         return nodeId;
     }
     if (kind == WorkflowNodeFactoryKind::MatrixSource)
@@ -367,6 +391,69 @@ std::optional<NodeId> WorkflowCanvasModel::CreateNode(
     return nodeId;
 }
 
+std::optional<NodeId> WorkflowCanvasModel::CreateDatasetNode(
+    DataModel::TypedDataset dataset, WorkflowPoint worldPosition)
+{
+    if (!IsFinite(worldPosition) || !dataset.IsValid()) return std::nullopt;
+    const std::string idText = NextNodeId(WorkflowNodeFactoryKind::Data);
+    const NodeId nodeId{idText};
+    const auto ordinal = nextDataId_ - 1;
+    const ResourceId resource{"workflow.resource." + std::to_string(ordinal)};
+    if (!RegisterDatasetWorkflowNode(runtime_, instanceStore_, nodeId,
+            resource, std::move(dataset), "Data",
+            "Data " + std::to_string(ordinal)))
+        return std::nullopt;
+    presentations_.emplace(nodeId,
+        NodePresentation{nodeId, worldPosition, 190.0, 110.0});
+    return nodeId;
+}
+
+WorkflowPoint WorkflowCanvasModel::AvailableInsertionPosition(
+    WorkflowNodeFactoryKind kind, WorkflowPoint preferred) const noexcept
+{
+    if (!IsFinite(preferred)) return {};
+    double width = 190.0, height = 110.0;
+    if (kind == WorkflowNodeFactoryKind::Style ||
+        kind == WorkflowNodeFactoryKind::Animation ||
+        kind == WorkflowNodeFactoryKind::StatisticalAnalysis ||
+        kind == WorkflowNodeFactoryKind::Output)
+        height = 100.0;
+    else if (kind == WorkflowNodeFactoryKind::MatrixSource ||
+        kind == WorkflowNodeFactoryKind::Heatmap ||
+        kind == WorkflowNodeFactoryKind::Composite)
+        width = 210.0, height = 120.0;
+    else if (kind == WorkflowNodeFactoryKind::MatrixOperation)
+        width = 220.0, height = 130.0;
+    else if (kind == WorkflowNodeFactoryKind::Transition)
+        width = 220.0, height = 190.0;
+    else if (kind == WorkflowNodeFactoryKind::RelationSampling)
+        width = 220.0, height = 120.0;
+
+    const double horizontalStep = width + 24.0;
+    const double verticalStep = height + 24.0;
+    for (int radius = 0; radius <= 8; ++radius)
+    {
+        for (int row = -radius; row <= radius; ++row)
+            for (int column = -radius; column <= radius; ++column)
+            {
+                if (radius != 0 && std::max(std::abs(row), std::abs(column)) !=
+                        radius)
+                    continue;
+                const WorkflowPoint candidate{
+                    preferred.x + column * horizontalStep,
+                    preferred.y + row * verticalStep};
+                const WorkflowRect bounds{candidate.x, candidate.y,
+                    candidate.x + width, candidate.y + height};
+                const bool overlaps = std::any_of(presentations_.begin(),
+                    presentations_.end(), [&](const auto& entry)
+                    { return WorkflowRectsIntersect(bounds,
+                        NodePresentationBounds(entry.second)); });
+                if (!overlaps) return candidate;
+            }
+    }
+    return preferred;
+}
+
 std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
     const std::vector<NodeId>& nodeIds, WorkflowPoint offset)
 {
@@ -400,9 +487,19 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
         else if (source->TypeIdentity() == "heatmap") kind = WorkflowNodeFactoryKind::Heatmap;
         else if (source->TypeIdentity() == "composite") kind = WorkflowNodeFactoryKind::Composite;
         else if (source->TypeIdentity() == "transition") kind = WorkflowNodeFactoryKind::Transition;
+        else if (source->TypeIdentity() == "relation-sampling")
+            kind = WorkflowNodeFactoryKind::RelationSampling;
         else return {};
-        const auto cloned = CreateNode(kind, {presentation->second.position.x + offset.x,
-            presentation->second.position.y + offset.y});
+        const auto* sourceData = source->Data()
+            ? instanceStore_.FindData(source->Data()->resourceId) : nullptr;
+        const WorkflowPoint clonePosition{
+            presentation->second.position.x + offset.x,
+            presentation->second.position.y + offset.y};
+        const auto* sourceDataset=sourceData?
+            instanceStore_.ResolveDataset(*sourceData):nullptr;
+        const auto cloned = kind == WorkflowNodeFactoryKind::Data && sourceDataset
+            ? CreateDatasetNode(*sourceDataset, clonePosition)
+            : CreateNode(kind, clonePosition);
         if (!cloned) return {};
         remap.emplace(sourceId, *cloned);
         created.push_back(*cloned);
@@ -411,12 +508,16 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
         (void)runtime_.SetNodeName(*cloned, source->Name());
         if (source->Data())
         {
-            const auto* sourceData = instanceStore_.FindData(source->Data()->resourceId);
             const auto* clonedData = instanceStore_.FindDataForNode(*cloned);
             if (sourceData && clonedData)
             {
                 resourceRemap.emplace(sourceData->resourceId, clonedData->resourceId);
-                (void)instanceStore_.SetData(clonedData->resourceId, sourceData->series);
+                if(sourceData->datasetId)
+                    (void)instanceStore_.BindRegisteredDataset(
+                        clonedData->resourceId,*sourceData->datasetId);
+                else if (sourceData->RuntimeType()!=ValueType::Dataset)
+                    (void)instanceStore_.SetData(
+                        clonedData->resourceId, sourceData->series);
                 if (sourceData->editorSnapshot.has_value())
                     (void)instanceStore_.SetDataEditorSnapshot(
                         clonedData->resourceId, sourceData->editorSnapshot);
@@ -427,8 +528,13 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
             (void)instanceStore_.SetChartState(*cloned, visual->chart);
             (void)instanceStore_.SetStyleState(*cloned, visual->style);
             (void)instanceStore_.SetAnimationState(*cloned, visual->animation);
+            (void)instanceStore_.SetDatasetChartMapping(*cloned,
+                visual->datasetChartMapping);
             if (visual->editorSnapshot.has_value())
                 (void)instanceStore_.SetVisualEditorSnapshot(*cloned, visual->editorSnapshot);
+            if (!visual->mathematicalRelation.empty())
+                (void)instanceStore_.SetVisualMathematicalRelation(
+                    *cloned, visual->mathematicalRelation);
             if (visual->dataBinding)
             {
                 const auto found = resourceRemap.find(visual->dataBinding->resourceId);
@@ -441,6 +547,11 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
             auto copied = *transition;
             copied.nodeId = *cloned;
             (void)instanceStore_.SetTransitionState(*cloned, std::move(copied));
+        }
+        if (const auto sourceSampling = FindRelationSamplingState(sourceId))
+        {
+            const auto targetSampling = FindRelationSamplingState(*cloned);
+            if (targetSampling) *targetSampling = *sourceSampling;
         }
         if (const auto* matrixSource = instanceStore_.FindMatrixSource(sourceId))
             (void)MatrixSourceController(*cloned, instanceStore_, runtime_)
@@ -469,6 +580,37 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
             for (const auto& createdId : created) (void)DeleteNode(createdId);
             return {};
         }
+        for (const auto& [newId, clonedConnection] : runtime_.Graph().Connections())
+            if (clonedConnection.sourceNodeId == source->second &&
+                clonedConnection.targetNodeId == target->second &&
+                clonedConnection.sourcePortId == connection.sourcePortId &&
+                clonedConnection.targetPortId == connection.targetPortId)
+            {
+                (void)SetConnectionStyle(newId, ConnectionStyle(connectionId));
+                const auto route = ConnectionRoute(connectionId);
+                if (route.curve || route.orthogonal)
+                {
+                    auto copied = route;
+                    if (copied.curve)
+                        for (auto& segment : copied.curve->segments)
+                        {
+                            segment.control1.x += offset.x;
+                            segment.control1.y += offset.y;
+                            segment.control2.x += offset.x;
+                            segment.control2.y += offset.y;
+                            segment.endAnchor.x += offset.x;
+                            segment.endAnchor.y += offset.y;
+                        }
+                    if (copied.orthogonal)
+                        for (auto& point : copied.orthogonal->interiorPoints)
+                        {
+                            point.x += offset.x;
+                            point.y += offset.y;
+                        }
+                    (void)SetConnectionRoutePresentation(newId, std::move(copied));
+                }
+                break;
+            }
     }
     return created;
 }
@@ -628,6 +770,53 @@ bool WorkflowCanvasModel::FitSectionToContents(
         bounds->bottom - bounds->top + padding * 2.0 + titleHeight);
 }
 
+bool WorkflowCanvasModel::SetSectionCollapsed(
+    const WorkflowSectionId& sectionId, bool collapsed)
+{
+    const auto found = sections_.find(sectionId);
+    if (found == sections_.end()) return false;
+    found->second.collapsed = collapsed;
+    return true;
+}
+
+std::optional<WorkflowSectionId> WorkflowCanvasModel::MergeSections(
+    const std::vector<WorkflowSectionId>& sectionIds)
+{
+    std::vector<WorkflowSectionId> unique;
+    for (const auto& id : sectionIds)
+        if (sections_.contains(id) &&
+            std::find(unique.begin(), unique.end(), id) == unique.end())
+            unique.push_back(id);
+    if (unique.size() < 2) return std::nullopt;
+    std::optional<WorkflowRect> bounds;
+    std::set<NodeId> members;
+    for (const auto& id : unique)
+    {
+        const auto& section = sections_.at(id);
+        bounds = UnionWorkflowBounds(bounds, SectionPresentationBounds(section));
+        members.insert(section.members.begin(), section.members.end());
+    }
+    if (!bounds) return std::nullopt;
+    const auto merged = CreateSection({bounds->left, bounds->top});
+    if (!merged) return std::nullopt;
+    auto& destination = sections_.at(*merged);
+    destination.width = bounds->right - bounds->left;
+    destination.height = bounds->bottom - bounds->top;
+    destination.members = std::move(members);
+    destination.title = sections_.at(unique.front()).title;
+    destination.style = sections_.at(unique.front()).style;
+    destination.collapsed = std::all_of(unique.begin(), unique.end(),
+        [&](const WorkflowSectionId& id) { return sections_.at(id).collapsed; });
+    for (const auto& id : unique) sections_.erase(id);
+    return merged;
+}
+
+bool WorkflowCanvasModel::IsNodeVisible(const NodeId& nodeId) const noexcept
+{
+    const auto section = SectionForNode(nodeId);
+    return !section || !sections_.at(*section).collapsed;
+}
+
 bool WorkflowCanvasModel::RenameNode(const NodeId& nodeId, std::string name)
 {
     if (!HasVisibleText(name)) return false;
@@ -657,6 +846,13 @@ bool WorkflowCanvasModel::DeleteNode(const NodeId& nodeId)
     {
         if (!runtime_.Graph().FindConnection(iterator->first))
             iterator = connectionStyles_.erase(iterator);
+        else ++iterator;
+    }
+    for (auto iterator = connectionRoutes_.begin();
+        iterator != connectionRoutes_.end();)
+    {
+        if (!runtime_.Graph().FindConnection(iterator->first))
+            iterator = connectionRoutes_.erase(iterator);
         else ++iterator;
     }
     for (const auto& [composite, connection] : compositeElements)
@@ -739,6 +935,23 @@ ConnectionValidation WorkflowCanvasModel::CompleteConnectionDrag(
             return {ConnectionError::IncompatibleDataType};
         }
     }
+    else if (targetNode && targetNode->TypeIdentity() == "chart" &&
+        portId == kChartDatasetInputPortId)
+    {
+        // Dataset is an evaluated runtime payload. The Chart owns only its
+        // stable mapping and a resource identity binding; it never stores a
+        // duplicate Dataset.  The binding lets transient analysis specs be
+        // resolved by every consumer of the same canonical resource.
+        const DataResourceState* source =
+            instanceStore_.FindDataForNode(origin.nodeId);
+        if (!source || source->RuntimeType() != ValueType::Dataset ||
+            instanceStore_.BindVisualData(nodeId, source->resourceId) !=
+                InstanceStateError::None)
+        {
+            (void)runtime_.RemoveConnection(connectionId);
+            return {ConnectionError::IncompatibleDataType};
+        }
+    }
     else if (targetNode && (targetNode->TypeIdentity() == "chart" ||
         targetNode->TypeIdentity() == "visual"))
     {
@@ -784,6 +997,7 @@ bool WorkflowCanvasModel::Disconnect(const ConnectionId& connectionId)
     const PortId targetPort = connection->targetPortId;
     if (!runtime_.RemoveConnection(connectionId)) return false;
     connectionStyles_.erase(connectionId);
+    connectionRoutes_.erase(connectionId);
     const WorkflowNode* targetNode = runtime_.Graph().FindNode(target);
     if (targetNode && targetNode->TypeIdentity() == "matrix-source" &&
         targetPort == kMatrixSourceDataInputPortId)
@@ -794,7 +1008,9 @@ bool WorkflowCanvasModel::Disconnect(const ConnectionId& connectionId)
         (void)instanceStore_.ClearVisualMatrixBinding(target);
     else if (targetNode && targetNode->TypeIdentity() == "composite")
         (void)instanceStore_.RemoveCompositeElement(target, connectionId);
-    else if (instanceStore_.FindVisual(target))
+    else if (instanceStore_.FindVisual(target) &&
+        (targetPort == kChartSeriesInputPortId ||
+            targetPort == kChartDatasetInputPortId))
         (void)instanceStore_.ClearVisualDataBinding(target);
     return true;
 }
@@ -818,6 +1034,149 @@ bool WorkflowCanvasModel::SetConnectionStyle(const ConnectionId& connectionId,
     return true;
 }
 
+EdgeRoutePresentation WorkflowCanvasModel::ConnectionRoute(
+    const ConnectionId& connectionId) const noexcept
+{
+    const auto found = connectionRoutes_.find(connectionId);
+    return found == connectionRoutes_.end() ? EdgeRoutePresentation{} : found->second;
+}
+
+bool WorkflowCanvasModel::SetConnectionManualRoute(
+    const ConnectionId& connectionId,
+    std::array<WorkflowPoint, 2> controlPoints)
+{
+    if (!runtime_.Graph().FindConnection(connectionId) ||
+        !std::isfinite(controlPoints[0].x) || !std::isfinite(controlPoints[0].y) ||
+        !std::isfinite(controlPoints[1].x) || !std::isfinite(controlPoints[1].y))
+        return false;
+    EdgeRoutePresentation route;
+    route.mode = EdgeRouteMode::Manual;
+    route.curve.emplace().segments.push_back(
+        {controlPoints[0], controlPoints[1], {}});
+    return SetConnectionRoutePresentation(connectionId, std::move(route));
+}
+
+bool WorkflowCanvasModel::SetConnectionRoutePresentation(
+    const ConnectionId& connectionId, EdgeRoutePresentation presentation)
+{
+    if (!runtime_.Graph().FindConnection(connectionId)) return false;
+    if (presentation.mode == EdgeRouteMode::Manual)
+    {
+        const auto style = ConnectionStyle(connectionId);
+        if ((style == WorkflowConnectionStyle::Curve && !presentation.curve) ||
+            (style == WorkflowConnectionStyle::Orthogonal && !presentation.orthogonal))
+            return false;
+    }
+    const auto finite = [](WorkflowPoint point)
+    { return std::isfinite(point.x) && std::isfinite(point.y); };
+    if (presentation.curve)
+    {
+        if (presentation.curve->segments.empty()) return false;
+        for (const auto& segment : presentation.curve->segments)
+            if (!finite(segment.control1) || !finite(segment.control2) ||
+                !finite(segment.endAnchor)) return false;
+    }
+    if (presentation.orthogonal)
+    {
+        if (presentation.orthogonal->interiorPoints.size() < 2) return false;
+        for (const auto& point : presentation.orthogonal->interiorPoints)
+            if (!finite(point)) return false;
+    }
+    connectionRoutes_[connectionId] = std::move(presentation);
+    return true;
+}
+
+bool WorkflowCanvasModel::ResetConnectionRoute(const ConnectionId& connectionId)
+{
+    if (!runtime_.Graph().FindConnection(connectionId)) return false;
+    const auto found = connectionRoutes_.find(connectionId);
+    if (found != connectionRoutes_.end()) found->second.mode = EdgeRouteMode::Auto;
+    return true;
+}
+
+std::optional<WorkflowRect> WorkflowCanvasModel::SelectionBounds(
+    const std::vector<NodeId>& nodeIds) const noexcept
+{
+    std::optional<WorkflowRect> bounds;
+    for (const auto& id : nodeIds)
+    {
+        const auto found = presentations_.find(id);
+        if (found != presentations_.end() && IsNodeVisible(id))
+            bounds = UnionWorkflowBounds(bounds, NodePresentationBounds(found->second));
+    }
+    return bounds;
+}
+
+bool WorkflowCanvasModel::AlignNodes(const std::vector<NodeId>& nodeIds,
+    WorkflowAlignment alignment)
+{
+    const auto bounds = SelectionBounds(nodeIds);
+    if (!bounds || nodeIds.size() < 2) return false;
+    for (const auto& id : nodeIds)
+    {
+        const auto found = presentations_.find(id);
+        if (found == presentations_.end() || !IsNodeVisible(id)) continue;
+        auto& item = found->second;
+        switch (alignment)
+        {
+        case WorkflowAlignment::Left: item.position.x = bounds->left; break;
+        case WorkflowAlignment::HorizontalCenter:
+            item.position.x = (bounds->left + bounds->right - item.width) * 0.5; break;
+        case WorkflowAlignment::Right: item.position.x = bounds->right - item.width; break;
+        case WorkflowAlignment::Top: item.position.y = bounds->top; break;
+        case WorkflowAlignment::VerticalCenter:
+            item.position.y = (bounds->top + bounds->bottom - item.height) * 0.5; break;
+        case WorkflowAlignment::Bottom: item.position.y = bounds->bottom - item.height; break;
+        }
+    }
+    return true;
+}
+
+bool WorkflowCanvasModel::DistributeNodes(const std::vector<NodeId>& nodeIds,
+    WorkflowDistribution distribution)
+{
+    std::vector<NodePresentation*> items;
+    for (const auto& id : nodeIds)
+    {
+        const auto found = presentations_.find(id);
+        if (found != presentations_.end() && IsNodeVisible(id))
+            items.push_back(&found->second);
+    }
+    if (items.size() < 3) return false;
+    const bool horizontal = distribution == WorkflowDistribution::Horizontal;
+    std::sort(items.begin(), items.end(), [&](const auto* left, const auto* right)
+    {
+        return horizontal ? left->position.x < right->position.x
+            : left->position.y < right->position.y;
+    });
+    const double first = horizontal ? items.front()->position.x : items.front()->position.y;
+    const double last = horizontal ? items.back()->position.x : items.back()->position.y;
+    const double step = (last - first) / static_cast<double>(items.size() - 1);
+    for (std::size_t index = 1; index + 1 < items.size(); ++index)
+        if (horizontal) items[index]->position.x = first + step * index;
+        else items[index]->position.y = first + step * index;
+    return true;
+}
+
+bool WorkflowCanvasModel::FitSelection(const std::vector<NodeId>& nodeIds,
+    double screenWidth, double screenHeight, double padding) noexcept
+{
+    const auto bounds = SelectionBounds(nodeIds);
+    if (!bounds || !std::isfinite(screenWidth) || !std::isfinite(screenHeight) ||
+        screenWidth <= padding * 2.0 || screenHeight <= padding * 2.0) return false;
+    const double width = (std::max)(bounds->right - bounds->left, 1.0);
+    const double height = (std::max)(bounds->bottom - bounds->top, 1.0);
+    const double zoom = std::clamp((std::min)(
+        (screenWidth - padding * 2.0) / width,
+        (screenHeight - padding * 2.0) / height),
+        WorkflowViewport::kMinimumZoom, WorkflowViewport::kMaximumZoom);
+    viewport_.SetView({padding - bounds->left * zoom +
+        (screenWidth - padding * 2.0 - width * zoom) * 0.5,
+        padding - bounds->top * zoom +
+        (screenHeight - padding * 2.0 - height * zoom) * 0.5}, zoom);
+    return true;
+}
+
 std::size_t WorkflowCanvasModel::DisconnectAll(const NodeId& nodeId)
 {
     std::vector<ConnectionId> connected;
@@ -834,8 +1193,8 @@ std::optional<WorkflowRect> WorkflowCanvasModel::ContentBounds() const noexcept
     std::optional<WorkflowRect> bounds;
     for (const auto& [nodeId, presentation] : presentations_)
     {
-        (void)nodeId;
-        bounds = UnionWorkflowBounds(bounds, NodePresentationBounds(presentation));
+        if (IsNodeVisible(nodeId))
+            bounds = UnionWorkflowBounds(bounds, NodePresentationBounds(presentation));
     }
     for (const auto& [sectionId, section] : sections_)
     {
@@ -888,6 +1247,9 @@ std::string WorkflowCanvasModel::NextNodeId(WorkflowNodeFactoryKind kind)
         return "workflow.composite." + std::to_string(nextCompositeId_++);
     if (kind == WorkflowNodeFactoryKind::Transition)
         return "workflow.transition." + std::to_string(nextTransitionId_++);
+    if (kind == WorkflowNodeFactoryKind::RelationSampling)
+        return "workflow.relation.sampling." +
+            std::to_string(nextRelationSamplingId_++);
     return "workflow.output." + std::to_string(nextOutputId_++);
 }
 

@@ -1,11 +1,86 @@
 #include "Workflow/WorkflowInstanceState.h"
 
+
 #include <utility>
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace Workflow
 {
+WorkflowInstanceStore::WorkflowInstanceStore(
+    const WorkflowInstanceStore& other)
+{
+    *this = other;
+}
+
+WorkflowInstanceStore& WorkflowInstanceStore::operator=(
+    const WorkflowInstanceStore& other)
+{
+    if (this == &other) return *this;
+    dataResources_ = other.dataResources_;
+    datasetResolver_ = other.datasetResolver_;
+    dataNodeResources_ = other.dataNodeResources_;
+    visualInstances_ = other.visualInstances_;
+    matrixInstances_ = other.matrixInstances_;
+    matrixSourceInstances_ = other.matrixSourceInstances_;
+    matrixResourceNodes_ = other.matrixResourceNodes_;
+    compositeInstances_ = other.compositeInstances_;
+    transitionInstances_ = other.transitionInstances_;
+    relationSamplingInstances_.clear();
+    for (const auto& [id, state] : other.relationSamplingInstances_)
+        relationSamplingInstances_.emplace(id,
+            state ? std::make_shared<RelationSamplingNodeState>(*state)
+                  : std::shared_ptr<RelationSamplingNodeState>{});
+    return *this;
+}
+
+bool WorkflowInstanceStore::RestorePersistentStateFrom(
+    const WorkflowInstanceStore& source)
+{
+    if (dataResources_.size() != source.dataResources_.size() ||
+        dataNodeResources_.size() != source.dataNodeResources_.size() ||
+        visualInstances_.size() != source.visualInstances_.size() ||
+        matrixInstances_.size() != source.matrixInstances_.size() ||
+        matrixSourceInstances_.size() != source.matrixSourceInstances_.size() ||
+        compositeInstances_.size() != source.compositeInstances_.size() ||
+        transitionInstances_.size() != source.transitionInstances_.size() ||
+        relationSamplingInstances_.size() !=
+            source.relationSamplingInstances_.size())
+        return false;
+    const auto sameKeys = [](const auto& left, const auto& right)
+    {
+        return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+            [](const auto& a, const auto& b) { return a.first == b.first; });
+    };
+    if (!sameKeys(dataResources_, source.dataResources_) ||
+        !sameKeys(dataNodeResources_, source.dataNodeResources_) ||
+        !sameKeys(visualInstances_, source.visualInstances_) ||
+        !sameKeys(matrixInstances_, source.matrixInstances_) ||
+        !sameKeys(matrixSourceInstances_, source.matrixSourceInstances_) ||
+        !sameKeys(compositeInstances_, source.compositeInstances_) ||
+        !sameKeys(transitionInstances_, source.transitionInstances_) ||
+        !sameKeys(relationSamplingInstances_, source.relationSamplingInstances_))
+        return false;
+
+    dataResources_ = source.dataResources_;
+    dataNodeResources_ = source.dataNodeResources_;
+    visualInstances_ = source.visualInstances_;
+    matrixInstances_ = source.matrixInstances_;
+    matrixSourceInstances_ = source.matrixSourceInstances_;
+    matrixResourceNodes_ = source.matrixResourceNodes_;
+    compositeInstances_ = source.compositeInstances_;
+    transitionInstances_ = source.transitionInstances_;
+    for (auto& [id, destination] : relationSamplingInstances_)
+    {
+        const auto found = source.relationSamplingInstances_.find(id);
+        if (!destination || found == source.relationSamplingInstances_.end() ||
+            !found->second) return false;
+        *destination = *found->second;
+    }
+    return true;
+}
+
 DataModel::DataSeries WorkflowInstanceStore::DefaultDataSeries()
 {
     return {{{0.0, 30.0}, {1.0, 70.0}, {2.0, 45.0},
@@ -40,6 +115,29 @@ InstanceStateError WorkflowInstanceStore::RegisterDataNode(
     return InstanceStateError::None;
 }
 
+InstanceStateError WorkflowInstanceStore::RegisterDatasetNode(
+    const NodeId& nodeId, const ResourceId& resourceId,
+    DataModel::TypedDataset initial)
+{
+    if (!nodeId.IsValid()) return InstanceStateError::InvalidNodeId;
+    if (!resourceId.IsValid()) return InstanceStateError::InvalidResourceId;
+    if (!initial.IsValid()) return InstanceStateError::InvalidData;
+    if (dataNodeResources_.contains(nodeId) || visualInstances_.contains(nodeId) ||
+        matrixInstances_.contains(nodeId) || matrixSourceInstances_.contains(nodeId) ||
+        compositeInstances_.contains(nodeId) || transitionInstances_.contains(nodeId))
+        return InstanceStateError::DuplicateNode;
+    if (dataResources_.contains(resourceId) ||
+        matrixResourceNodes_.contains(resourceId))
+        return InstanceStateError::DuplicateResource;
+
+    DataResourceState state;
+    state.resourceId = resourceId;
+    state.dataset = std::move(initial);
+    dataResources_.emplace(resourceId, std::move(state));
+    dataNodeResources_.emplace(nodeId, resourceId);
+    return InstanceStateError::None;
+}
+
 InstanceStateError WorkflowInstanceStore::RegisterVisualNode(
     const NodeId& nodeId, VisualNodeState initial)
 {
@@ -51,10 +149,15 @@ InstanceStateError WorkflowInstanceStore::RegisterVisualNode(
     initial.nodeId = nodeId;
     if (initial.dataBinding)
     {
-        if (initial.dataBinding->type != ValueType::Series)
+        if (initial.dataBinding->type != ValueType::Series &&
+            initial.dataBinding->type != ValueType::Dataset)
             return InstanceStateError::UnsupportedResourceType;
-        if (!dataResources_.contains(initial.dataBinding->resourceId))
+        const auto resource = dataResources_.find(
+            initial.dataBinding->resourceId);
+        if (resource == dataResources_.end())
             return InstanceStateError::ResourceMissing;
+        if (resource->second.RuntimeType() != initial.dataBinding->type)
+            return InstanceStateError::UnsupportedResourceType;
     }
     visualInstances_.emplace(nodeId, std::move(initial));
     return InstanceStateError::None;
@@ -130,11 +233,26 @@ InstanceStateError WorkflowInstanceStore::RegisterTransitionNode(
     return InstanceStateError::None;
 }
 
+InstanceStateError WorkflowInstanceStore::RegisterRelationSamplingNode(
+    const NodeId& nodeId, std::shared_ptr<RelationSamplingNodeState> state)
+{
+    if (!nodeId.IsValid()) return InstanceStateError::InvalidNodeId;
+    if (!state) return InstanceStateError::InvalidData;
+    if (dataNodeResources_.contains(nodeId) || visualInstances_.contains(nodeId) ||
+        matrixInstances_.contains(nodeId) || matrixSourceInstances_.contains(nodeId) ||
+        compositeInstances_.contains(nodeId) || transitionInstances_.contains(nodeId) ||
+        relationSamplingInstances_.contains(nodeId))
+        return InstanceStateError::DuplicateNode;
+    relationSamplingInstances_.emplace(nodeId, std::move(state));
+    return InstanceStateError::None;
+}
+
 bool WorkflowInstanceStore::RemoveNode(const NodeId& nodeId)
 {
     if (visualInstances_.erase(nodeId) != 0) return true;
     if (compositeInstances_.erase(nodeId) != 0) return true;
     if (transitionInstances_.erase(nodeId) != 0) return true;
+    if (relationSamplingInstances_.erase(nodeId) != 0) return true;
     const auto source = matrixSourceInstances_.find(nodeId);
     if (source != matrixSourceInstances_.end())
     {
@@ -183,14 +301,56 @@ bool WorkflowInstanceStore::SetTransitionState(const NodeId& nodeId,
         !std::isfinite(state.previewDurationSeconds) ||
         state.previewDurationSeconds < 0.1 ||
         state.previewDurationSeconds > 3600.0 ||
+        !std::isfinite(state.mathematicalAnimation.durationSeconds) ||
+        state.mathematicalAnimation.durationSeconds < 0.1 ||
+        state.mathematicalAnimation.durationSeconds > 3600.0 ||
+        !std::isfinite(state.mathematicalAnimation.formulaStepDelay) ||
+        state.mathematicalAnimation.formulaStepDelay < 0.0 ||
+        state.mathematicalAnimation.formulaStepDelay > 60.0 ||
+        !std::isfinite(state.mathematicalAnimation.matrixCellStepDelay) ||
+        state.mathematicalAnimation.matrixCellStepDelay < 0.0 ||
+        state.mathematicalAnimation.matrixCellStepDelay > 60.0 ||
+        !std::isfinite(state.mathematicalAnimation.frameElementOffset) ||
+        state.mathematicalAnimation.frameElementOffset < -60.0 ||
+        state.mathematicalAnimation.frameElementOffset > 60.0 ||
+        state.mathematicalAnimation.mode < Mathematics::MathematicalAnimationMode::None ||
+        state.mathematicalAnimation.mode > Mathematics::MathematicalAnimationMode::MatrixCalculationSequence ||
+        state.mathematicalAnimation.linearTransformation.source < Mathematics::MatrixTransformationSource::Custom ||
+        state.mathematicalAnimation.linearTransformation.source > Mathematics::MatrixTransformationSource::ConnectedMatrix ||
+        !Mathematics::IsFinite(state.mathematicalAnimation.linearTransformation.customTarget) ||
+        !std::isfinite(state.mathematicalAnimation.linearTransformation.rotationDegrees) ||
+        !std::isfinite(state.mathematicalAnimation.linearTransformation.scaleX) ||
+        !std::isfinite(state.mathematicalAnimation.linearTransformation.scaleY) ||
+        !std::isfinite(state.mathematicalAnimation.linearTransformation.shearFactor) ||
+        state.mathematicalAnimation.linearTransformation.gridExtent < 1 ||
+        state.mathematicalAnimation.linearTransformation.gridExtent > 12 ||
+        !Mathematics::ValidateMatrixTransformObject(
+            state.mathematicalAnimation.linearTransformation.object) ||
+        (state.mathematicalAnimation.linearTransformation.
+            customExpressionsEnabled &&
+         !Mathematics::ValidateMatrixExpression2x2(
+            state.mathematicalAnimation.linearTransformation.
+                customExpressions)) ||
+        !Mathematics::ValidateMatrixTransformationSequence(
+            state.mathematicalAnimation.matrixTransformationSequence) ||
+        !Mathematics::ValidateMatrixCalculationSequence(
+            state.mathematicalAnimation.matrixCalculationSequence) ||
         !std::isfinite(state.pointStart) ||
         !std::isfinite(state.pointEnd) ||
         !std::isfinite(state.integralUpperStart) ||
         !std::isfinite(state.integralUpperEnd) ||
-        !ValidateTransitionAppearanceSettings(state.appearance)) return false;
+        !ValidateTransitionAppearanceSettings(state.appearance) ||
+        !ValidateTransitionMotionSettings(state.motion)) return false;
     state.revision = found->second.revision + 1;
     found->second = std::move(state);
     return true;
+}
+
+std::shared_ptr<RelationSamplingNodeState>
+WorkflowInstanceStore::FindRelationSampling(const NodeId& nodeId) const noexcept
+{
+    const auto found = relationSamplingInstances_.find(nodeId);
+    return found == relationSamplingInstances_.end() ? nullptr : found->second;
 }
 
 CompositeNodeState* WorkflowInstanceStore::FindComposite(const NodeId& nodeId) noexcept
@@ -454,7 +614,76 @@ InstanceStateError WorkflowInstanceStore::SetData(
         return InstanceStateError::InvalidData;
     auto found = dataResources_.find(resourceId);
     if (found == dataResources_.end()) return InstanceStateError::ResourceMissing;
+    if (found->second.dataset) return InstanceStateError::UnsupportedResourceType;
     found->second.series = std::move(series);
+    ++found->second.revision;
+    found->second.dirty = InstanceDirty::Editor | InstanceDirty::Execution;
+    return InstanceStateError::None;
+}
+
+InstanceStateError WorkflowInstanceStore::SetDataset(
+    const ResourceId& resourceId, DataModel::TypedDataset dataset)
+{
+    if (!dataset.IsValid()) return InstanceStateError::InvalidData;
+    auto found = dataResources_.find(resourceId);
+    if (found == dataResources_.end()) return InstanceStateError::ResourceMissing;
+    if (!found->second.dataset) return InstanceStateError::UnsupportedResourceType;
+    found->second.dataset = std::move(dataset);
+    found->second.filter.reset();
+    found->second.grouping.reset();
+    found->second.operations.clear();
+    ++found->second.revision;
+    found->second.dirty = InstanceDirty::Editor | InstanceDirty::Execution;
+    return InstanceStateError::None;
+}
+
+InstanceStateError WorkflowInstanceStore::BindRegisteredDataset(
+    const ResourceId& resourceId, DataModel::DatasetId datasetId)
+{
+    if(!datasetId.IsValid())return InstanceStateError::InvalidData;
+    auto found=dataResources_.find(resourceId);
+    if(found==dataResources_.end())return InstanceStateError::ResourceMissing;
+    if(found->second.RuntimeType()!=ValueType::Dataset)
+        return InstanceStateError::UnsupportedResourceType;
+    found->second.datasetId=std::move(datasetId);
+    found->second.dataset.reset();
+    ++found->second.revision;
+    found->second.dirty=InstanceDirty::Editor|InstanceDirty::Execution|
+        InstanceDirty::Presentation;
+    return InstanceStateError::None;
+}
+
+InstanceStateError WorkflowInstanceStore::SetDatasetAnalysis(
+    const ResourceId& resourceId, DataModel::TypedDataset dataset,
+    std::optional<DataModel::DatasetFilterSpecification> filter,
+    std::optional<DataModel::DatasetGroupingSpecification> grouping,
+    std::vector<DataModel::DatasetOperationSpecification> operations)
+{
+    if (!dataset.IsValid()) return InstanceStateError::InvalidData;
+    auto found = dataResources_.find(resourceId);
+    if (found == dataResources_.end()) return InstanceStateError::ResourceMissing;
+    if (found->second.RuntimeType()!=ValueType::Dataset)
+        return InstanceStateError::UnsupportedResourceType;
+    const auto hasColumn = [&](const std::string& id)
+    { return std::any_of(dataset.columns.begin(), dataset.columns.end(),
+        [&](const auto& column) { return column.id == id; }); };
+    if ((filter && !hasColumn(filter->columnId)) ||
+        (grouping && (!hasColumn(grouping->dimensionColumnId) ||
+            !hasColumn(grouping->valueColumnId))))
+        return InstanceStateError::InvalidData;
+    std::set<std::string> operationIds;
+    for (const auto& operation : operations)
+        if (operation.operationId.empty() ||
+            !operationIds.insert(operation.operationId).second ||
+            !hasColumn(operation.outputColumnId) ||
+            std::any_of(operation.inputColumnIds.begin(),
+                operation.inputColumnIds.end(), [&](const auto& id)
+                { return !hasColumn(id); }))
+            return InstanceStateError::InvalidData;
+    if(found->second.dataset)found->second.dataset = std::move(dataset);
+    found->second.filter = std::move(filter);
+    found->second.grouping = std::move(grouping);
+    found->second.operations = std::move(operations);
     ++found->second.revision;
     found->second.dirty = InstanceDirty::Editor | InstanceDirty::Execution;
     return InstanceStateError::None;
@@ -493,6 +722,17 @@ InstanceStateError WorkflowInstanceStore::SetAnimationState(
     return InstanceStateError::None;
 }
 
+InstanceStateError WorkflowInstanceStore::SetDatasetChartMapping(
+    const NodeId& nodeId, DataModel::DatasetChartMapping mapping)
+{
+    auto visual = visualInstances_.find(nodeId);
+    if (visual == visualInstances_.end()) return InstanceStateError::NodeMissing;
+    visual->second.datasetChartMapping = std::move(mapping);
+    ++visual->second.revision;
+    visual->second.dirty = InstanceDirty::Editor | InstanceDirty::Execution;
+    return InstanceStateError::None;
+}
+
 InstanceStateError WorkflowInstanceStore::BindVisualData(
     const NodeId& nodeId, const ResourceId& resourceId)
 {
@@ -501,7 +741,9 @@ InstanceStateError WorkflowInstanceStore::BindVisualData(
     if (!resourceId.IsValid()) return InstanceStateError::InvalidResourceId;
     if (!dataResources_.contains(resourceId))
         return InstanceStateError::ResourceMissing;
-    visual->second.dataBinding = DataReference{resourceId, ValueType::Series};
+    const auto resource = dataResources_.find(resourceId);
+    visual->second.dataBinding = DataReference{
+        resourceId, resource->second.RuntimeType()};
     ++visual->second.revision;
     visual->second.dirty = InstanceDirty::Editor | InstanceDirty::Execution;
     return InstanceStateError::None;
@@ -561,6 +803,18 @@ InstanceStateError WorkflowInstanceStore::SetVisualEditorSnapshot(
     return InstanceStateError::None;
 }
 
+InstanceStateError WorkflowInstanceStore::SetVisualMathematicalRelation(
+    const NodeId& nodeId, std::wstring serializedRelation)
+{
+    auto found = visualInstances_.find(nodeId);
+    if (found == visualInstances_.end()) return InstanceStateError::NodeMissing;
+    if (serializedRelation.empty()) return InstanceStateError::InvalidData;
+    found->second.mathematicalRelation = std::move(serializedRelation);
+    ++found->second.revision;
+    found->second.dirty = InstanceDirty::Editor | InstanceDirty::Execution;
+    return InstanceStateError::None;
+}
+
 const DataResourceState* WorkflowInstanceStore::ResolveActiveData(
     const WorkflowEditorContext& context) const noexcept
 {
@@ -598,7 +852,14 @@ std::optional<RuntimeValue> WorkflowInstanceStore::SnapshotData(
     const ResourceId& resourceId) const
 {
     const DataResourceState* state = FindData(resourceId);
-    return state ? RuntimeValue::Series(state->series) : std::nullopt;
+    if (!state) return std::nullopt;
+    if(state->RuntimeType()==ValueType::Dataset)
+    {
+        const auto* dataset=ResolveDataset(*state);
+        return dataset?std::optional<RuntimeValue>{RuntimeValue::Dataset(*dataset)}:
+            std::nullopt;
+    }
+    return RuntimeValue::Series(state->series);
 }
 
 std::optional<VisualNodeState> WorkflowInstanceStore::SnapshotVisual(

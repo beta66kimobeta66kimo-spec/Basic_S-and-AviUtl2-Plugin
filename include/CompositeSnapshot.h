@@ -47,6 +47,7 @@ struct VisualSnapshot
     std::uint32_t centerOpacity = 100;
     std::uint32_t edgeOpacity = 100;
     std::array<DataPoint, kMaximumValues> values{};
+    std::array<std::uint8_t, kMaximumValues> segmentStarts{};
     std::int32_t xMode = 0;
     XData::SerializedXData100 xData{};
     std::int32_t valueMode = 0;
@@ -63,8 +64,8 @@ struct VisualSnapshot
     double backgroundBorderThickness = 0.0;
     double backgroundBorderOpacity = 100.0;
     std::int32_t gridVisible = 1;
-    std::uint32_t gridColor = 0x00D0D0D0u;
-    double gridOpacity = 100.0;
+    std::uint32_t gridColor = 0x00808080u;
+    double gridOpacity = 50.0;
     double gridRows = 5.0;
     double gridColumns = 5.0;
     double gridThickness = 1.0;

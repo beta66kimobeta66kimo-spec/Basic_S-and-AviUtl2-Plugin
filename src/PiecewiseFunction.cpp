@@ -1,4 +1,5 @@
 #include "PiecewiseFunction.h"
+#include "MathematicalRelation.h"
 
 #include <algorithm>
 #include <charconv>
@@ -6,6 +7,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <string_view>
 
 namespace
 {
@@ -70,6 +72,68 @@ bool ParseSize(const std::wstring& token, std::size_t& value)
         value = value * 10 + static_cast<std::size_t>(ch - L'0');
     }
     return true;
+}
+
+std::wstring Trim(std::wstring_view source)
+{
+    const auto whitespace = [](wchar_t ch)
+    { return ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n'; };
+    std::size_t first = 0, last = source.size();
+    while (first < last && whitespace(source[first])) ++first;
+    while (last > first && whitespace(source[last - 1])) --last;
+    return std::wstring(source.substr(first, last - first));
+}
+
+std::wstring CompactCondition(std::wstring_view source)
+{
+    std::wstring result;
+    result.reserve(source.size());
+    for (std::size_t index = 0; index < source.size(); ++index)
+    {
+        wchar_t ch = source[index];
+        if (ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n') continue;
+        if (ch == L'\u2264') { result += L"<="; continue; }
+        if (ch == L'\u2265') { result += L">="; continue; }
+        result.push_back(ch);
+    }
+    return result;
+}
+
+bool ParseFinite(std::wstring_view source, double& value)
+{
+    const std::wstring token = Trim(source);
+    if (token.empty()) return false;
+    wchar_t* end = nullptr;
+    value = std::wcstod(token.c_str(), &end);
+    return end != token.c_str() && *end == L'\0' && std::isfinite(value);
+}
+
+struct Comparison
+{
+    std::wstring_view left;
+    std::wstring_view op;
+    std::wstring_view right;
+};
+
+bool SplitComparison(std::wstring_view text, Comparison& comparison)
+{
+    for (std::size_t index = 0; index < text.size(); ++index)
+    {
+        if (text[index] != L'<' && text[index] != L'>') continue;
+        const std::size_t length = index + 1 < text.size() &&
+            text[index + 1] == L'=' ? 2 : 1;
+        comparison = {text.substr(0, index), text.substr(index, length),
+            text.substr(index + length)};
+        return !comparison.left.empty() && !comparison.right.empty();
+    }
+    return false;
+}
+
+std::wstring FormatBound(double value)
+{
+    std::wostringstream stream;
+    stream << std::setprecision(12) << value;
+    return stream.str();
 }
 
 FunctionSampling::FunctionCurveGeometry ClipToOutputRange(
@@ -144,20 +208,24 @@ bool FunctionOutputRange::Contains(double value) const noexcept
     return true;
 }
 
+bool IsValidFunctionOutputRange(
+    const FunctionOutputRange& outputRange) noexcept
+{
+    if (!outputRange.enabled) return true;
+    return (!outputRange.hasMinimum || ValidBound(outputRange.minimum)) &&
+        (!outputRange.hasMaximum || ValidBound(outputRange.maximum)) &&
+        (!outputRange.hasMinimum || !outputRange.hasMaximum ||
+            outputRange.minimum < outputRange.maximum);
+}
+
 PiecewiseValidationResult ValidatePiecewiseDefinition(
     const PiecewiseFunctionDefinition& definition,
     const FunctionOutputRange& outputRange)
 {
     if (definition.branches.size() > kMaximumPiecewiseBranches)
         return {false, PiecewiseValidationError::TooManyBranches};
-    if (outputRange.enabled)
-    {
-        if ((outputRange.hasMinimum && !ValidBound(outputRange.minimum)) ||
-            (outputRange.hasMaximum && !ValidBound(outputRange.maximum)) ||
-            (outputRange.hasMinimum && outputRange.hasMaximum &&
-                !(outputRange.minimum < outputRange.maximum)))
-            return {false, PiecewiseValidationError::InvalidOutputRange};
-    }
+    if (!IsValidFunctionOutputRange(outputRange))
+        return {false, PiecewiseValidationError::InvalidOutputRange};
     std::vector<std::size_t> enabled;
     for (std::size_t index = 0; index < definition.branches.size(); ++index)
     {
@@ -166,8 +234,12 @@ PiecewiseValidationResult ValidatePiecewiseDefinition(
         enabled.push_back(index);
         if (!ValidDomain(branch.domain))
             return {false, PiecewiseValidationError::InvalidDomain, index};
-        const auto parsed = FunctionExpression::ParseExpression(branch.expression);
-        if (!parsed.valid)
+        const auto parsed = Mathematics::ParseMathematicalRelation(
+            branch.expression);
+        if (!parsed.valid || parsed.relation.kind !=
+                Mathematics::RelationKind::Explicit ||
+            parsed.relation.explicitProjection !=
+                Mathematics::ExplicitProjectionKind::YFromX)
             return {false, PiecewiseValidationError::InvalidExpression, index,
                 parsed.errorPosition};
     }
@@ -180,12 +252,29 @@ PiecewiseValidationResult ValidatePiecewiseDefinition(
     return {true};
 }
 
+void NormalizePiecewiseBranchIds(PiecewiseFunctionDefinition& definition)
+{
+    std::uint64_t next = 1;
+    for (const auto& branch : definition.branches)
+        if (branch.id >= next && branch.id != UINT64_MAX) next = branch.id + 1;
+    std::vector<std::uint64_t> used;
+    used.reserve(definition.branches.size());
+    for (auto& branch : definition.branches)
+    {
+        if (branch.id == 0 || std::find(used.begin(), used.end(), branch.id) !=
+            used.end()) branch.id = next++;
+        used.push_back(branch.id);
+    }
+}
+
 std::wstring SerializePiecewiseDefinition(const PiecewiseFunctionDefinition& definition)
 {
-    std::wostringstream stream; stream << L"PW1|" << definition.branches.size() << L'|';
-    for (const auto& branch : definition.branches)
+    PiecewiseFunctionDefinition normalized = definition;
+    NormalizePiecewiseBranchIds(normalized);
+    std::wostringstream stream; stream << L"PW2|" << normalized.branches.size() << L'|';
+    for (const auto& branch : normalized.branches)
     {
-        stream << (branch.enabled ? 1 : 0) << L'|' <<
+        stream << branch.id << L'|' << (branch.enabled ? 1 : 0) << L'|' <<
             (branch.domain.hasLowerBound ? 1 : 0) << L'|';
         AppendDouble(stream, branch.domain.lowerBound); stream << L'|' <<
             (branch.domain.lowerInclusive ? 1 : 0) << L'|' <<
@@ -200,7 +289,8 @@ std::wstring SerializePiecewiseDefinition(const PiecewiseFunctionDefinition& def
 bool DeserializePiecewiseDefinition(const std::wstring& serialized,
     PiecewiseFunctionDefinition& definition)
 {
-    if (!serialized.starts_with(L"PW1|")) return false;
+    const bool version2 = serialized.starts_with(L"PW2|");
+    if (!version2 && !serialized.starts_with(L"PW1|")) return false;
     std::size_t position = 4; std::wstring token; std::size_t branchCount = 0;
     if (!ReadToken(serialized, position, token) || !ParseSize(token, branchCount) ||
         branchCount > kMaximumPiecewiseBranches) return false;
@@ -208,6 +298,13 @@ bool DeserializePiecewiseDefinition(const std::wstring& serialized,
     for (std::size_t index = 0; index < branchCount; ++index)
     {
         PiecewiseBranch branch;
+        if (version2)
+        {
+            std::size_t id = 0;
+            if (!ReadToken(serialized, position, token) ||
+                !ParseSize(token, id) || id == 0) return false;
+            branch.id = static_cast<std::uint64_t>(id);
+        }
         if (!ReadToken(serialized, position, token) || !ParseFlag(token, branch.enabled) ||
             !ReadToken(serialized, position, token) || !ParseFlag(token, branch.domain.hasLowerBound) ||
             !ReadToken(serialized, position, token) || !ParseDouble(token, branch.domain.lowerBound) ||
@@ -226,6 +323,7 @@ bool DeserializePiecewiseDefinition(const std::wstring& serialized,
         candidate.branches.push_back(std::move(branch));
     }
     if (position != serialized.size()) return false;
+    NormalizePiecewiseBranchIds(candidate);
     definition = std::move(candidate); return true;
 }
 
@@ -237,6 +335,103 @@ std::wstring FormatFunctionDomain(const FunctionDomain& domain)
         << (domain.hasUpperBound ? std::to_wstring(domain.upperBound) : L"+\u221e")
         << (domain.hasUpperBound ? (domain.upperInclusive ? L"]" : L")") : L")");
     return stream.str();
+}
+
+std::wstring FormatFunctionDomainCondition(const FunctionDomain& domain,
+    std::wstring_view variable)
+{
+    const std::wstring name = variable.empty() ? L"x" : std::wstring(variable);
+    if (domain.hasLowerBound && domain.hasUpperBound)
+        return FormatBound(domain.lowerBound) +
+            (domain.lowerInclusive ? L" \u2264 " : L" < ") + name +
+            (domain.upperInclusive ? L" \u2264 " : L" < ") +
+            FormatBound(domain.upperBound);
+    if (domain.hasLowerBound)
+        return name + (domain.lowerInclusive ? L" \u2265 " : L" > ") +
+            FormatBound(domain.lowerBound);
+    if (domain.hasUpperBound)
+        return name + (domain.upperInclusive ? L" \u2264 " : L" < ") +
+            FormatBound(domain.upperBound);
+    return name + L" \u2208 \u211d";
+}
+
+bool ParseFunctionDomainCondition(std::wstring_view source,
+    FunctionDomain& domain, std::wstring_view variable)
+{
+    std::wstring text = CompactCondition(source);
+    const std::wstring name = variable.empty() ? L"x" : std::wstring(variable);
+    if (text == name || text == name + L"\u2208\u211d" || text == L"all")
+    { domain = {}; return true; }
+
+    const std::size_t variablePosition = text.find(name);
+    if (variablePosition == std::wstring::npos ||
+        text.find(name, variablePosition + name.size()) != std::wstring::npos)
+        return false;
+
+    const std::wstring_view leftPart(text.data(), variablePosition);
+    const std::wstring_view rightPart(text.data() + variablePosition + name.size(),
+        text.size() - variablePosition - name.size());
+    FunctionDomain candidate;
+
+    if (!leftPart.empty())
+    {
+        Comparison left;
+        const std::wstring joined = std::wstring(leftPart) + name;
+        if (!SplitComparison(joined, left) || left.right != name ||
+            !ParseFinite(left.left, candidate.lowerBound)) return false;
+        if (left.op != L"<" && left.op != L"<=") return false;
+        candidate.hasLowerBound = true;
+        candidate.lowerInclusive = left.op == L"<=";
+    }
+    if (!rightPart.empty())
+    {
+        Comparison right;
+        const std::wstring joined = name + std::wstring(rightPart);
+        if (!SplitComparison(joined, right) || right.left != name ||
+            !ParseFinite(right.right, candidate.upperBound)) return false;
+        if (right.op == L"<" || right.op == L"<=")
+        {
+            candidate.hasUpperBound = true;
+            candidate.upperInclusive = right.op == L"<=";
+        }
+        else if (right.op == L">" || right.op == L">=")
+        {
+            if (candidate.hasLowerBound) return false;
+            candidate.hasLowerBound = true;
+            candidate.lowerBound = candidate.upperBound;
+            candidate.lowerInclusive = right.op == L">=";
+            candidate.hasUpperBound = false;
+        }
+        else return false;
+    }
+    if (!candidate.hasLowerBound && !candidate.hasUpperBound) return false;
+    if (candidate.hasLowerBound && candidate.hasUpperBound &&
+        candidate.lowerBound >= candidate.upperBound) return false;
+    domain = candidate;
+    return true;
+}
+
+PiecewiseValidationResult BuildPiecewiseDefinitionFromConditionDrafts(
+    const PiecewiseFunctionDefinition& draft,
+    std::span<const std::wstring> conditionDrafts,
+    const FunctionOutputRange& outputRange,
+    PiecewiseFunctionDefinition& committed)
+{
+    if (conditionDrafts.size() != draft.branches.size())
+        return {false, PiecewiseValidationError::InvalidDomain};
+    PiecewiseFunctionDefinition candidate = draft;
+    for (std::size_t index = 0; index < candidate.branches.size(); ++index)
+    {
+        FunctionDomain domain;
+        if (!ParseFunctionDomainCondition(conditionDrafts[index], domain))
+            return {false, PiecewiseValidationError::InvalidDomain, index};
+        candidate.branches[index].domain = domain;
+    }
+    NormalizePiecewiseBranchIds(candidate);
+    const auto validation = ValidatePiecewiseDefinition(candidate, outputRange);
+    if (!validation.valid) return validation;
+    committed = std::move(candidate);
+    return validation;
 }
 
 FunctionSampling::FunctionSampleResult SamplePiecewiseFunction(
@@ -253,7 +448,14 @@ FunctionSampling::FunctionSampleResult SamplePiecewiseFunction(
     for (const auto& branch : definition.branches)
     {
         if (!branch.enabled) continue;
-        const auto parsed = FunctionExpression::ParseExpression(branch.expression);
+        auto relation = Mathematics::ParseMathematicalRelation(
+            branch.expression);
+        const auto projection = relation.valid ?
+            Mathematics::TryProjectAsExplicitFunction(relation.relation) :
+            std::nullopt;
+        if (!projection) continue;
+        const auto parsed = FunctionExpression::ParseExpression(
+            projection->expression);
         FunctionSampling::FunctionSamplingRequest branchRequest = request;
         const auto inheritedFilter = request.domainFilter;
         branchRequest.domainFilter = [domain = branch.domain, inheritedFilter](double x)

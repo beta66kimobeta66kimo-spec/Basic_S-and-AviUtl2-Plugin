@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <optional>
 #include <span>
 #include <vector>
@@ -12,11 +13,15 @@ struct DataPoint
 {
     double x = 0.0;
     double y = 0.0;
+
+    auto operator<=>(const DataPoint&) const = default;
 };
 
 struct DataSeries
 {
     std::vector<DataPoint> points;
+
+    auto operator<=>(const DataSeries&) const = default;
 };
 
 enum class XLayoutMode

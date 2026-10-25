@@ -28,6 +28,10 @@ constexpr std::array kFunctionMathPadButtons{
     MathPadButtonDefinition{L"0",MathPadActionKind::InsertToken,L"0"},
     MathPadButtonDefinition{L".",MathPadActionKind::InsertToken,L"."},
     MathPadButtonDefinition{L"x",MathPadActionKind::InsertToken,L"x"},
+    MathPadButtonDefinition{L"y",MathPadActionKind::InsertToken,L"y"},
+    MathPadButtonDefinition{L"z",MathPadActionKind::InsertToken,L"z"},
+    MathPadButtonDefinition{L"t",MathPadActionKind::InsertToken,L"t"},
+    MathPadButtonDefinition{L"=",MathPadActionKind::InsertOperator,L"="},
     MathPadButtonDefinition{L"+",MathPadActionKind::InsertOperator,L"+"},
     MathPadButtonDefinition{L"sqrt",MathPadActionKind::InsertFunction,L"sqrt"},
     MathPadButtonDefinition{L"abs",MathPadActionKind::InsertFunction,L"abs"},
@@ -64,6 +68,20 @@ MathPadEditResult Replace(const std::wstring& source, std::size_t begin,
 std::span<const MathPadButtonDefinition> FunctionMathPadButtons() noexcept
 {
     return kFunctionMathPadButtons;
+}
+
+bool IsMathPadActionAllowed(MathematicalExpressionTarget target,
+    const MathPadButtonDefinition& button) noexcept
+{
+    if (target == MathematicalExpressionTarget::None) return false;
+    if (button.kind != MathPadActionKind::InsertToken &&
+        button.kind != MathPadActionKind::InsertOperator) return true;
+    if (button.token == L"=") return false;
+    if (target == MathematicalExpressionTarget::FunctionExpression)
+        return button.token != L"y" && button.token != L"z" &&
+            button.token != L"t";
+    return button.token != L"x" && button.token != L"y" &&
+        button.token != L"z";
 }
 
 MathPadPanelLayout CalculateMathPadPanelLayout(int availableWidth,
@@ -108,6 +126,59 @@ FunctionDefinitionPanelLayout CalculateFunctionDefinitionPanelLayout(
         ? result.helperY : result.helperY + scale(36);
     result.contentHeight = result.helperButtonsY + scale(30);
     return result;
+}
+
+std::optional<NaturalEditorPosition> NavigateNaturalEditorField(
+    NaturalEditorNavigationMode mode, std::size_t rowCount,
+    NaturalEditorPosition current, bool forward) noexcept
+{
+    if (mode == NaturalEditorNavigationMode::Explicit)
+        return std::nullopt;
+    if (rowCount == 0 || current.row >= rowCount)
+        return std::nullopt;
+    if (mode == NaturalEditorNavigationMode::RelationSystem)
+    {
+        if (forward)
+            return current.row + 1 < rowCount ?
+                std::optional<NaturalEditorPosition>{{current.row + 1,
+                    NaturalEditorField::Expression}} : std::nullopt;
+        return current.row > 0 ?
+            std::optional<NaturalEditorPosition>{{current.row - 1,
+                NaturalEditorField::Expression}} : std::nullopt;
+    }
+    if (forward)
+    {
+        if (current.field == NaturalEditorField::Expression)
+            return NaturalEditorPosition{current.row,
+                NaturalEditorField::Condition};
+        return current.row + 1 < rowCount ?
+            std::optional<NaturalEditorPosition>{{current.row + 1,
+                NaturalEditorField::Expression}} : std::nullopt;
+    }
+    if (current.field == NaturalEditorField::Condition)
+        return NaturalEditorPosition{current.row,
+            NaturalEditorField::Expression};
+    return current.row > 0 ?
+        std::optional<NaturalEditorPosition>{{current.row - 1,
+            NaturalEditorField::Condition}} : std::nullopt;
+}
+
+NaturalEditorKeyboardCommand ResolveNaturalEditorKeyboardCommand(
+    NaturalEditorKey key, bool shift, bool control) noexcept
+{
+    switch (key)
+    {
+    case NaturalEditorKey::Enter:
+        return control ? NaturalEditorKeyboardCommand::None :
+            NaturalEditorKeyboardCommand::Commit;
+    case NaturalEditorKey::Escape:
+        return NaturalEditorKeyboardCommand::Cancel;
+    case NaturalEditorKey::Tab:
+        return shift ? NaturalEditorKeyboardCommand::CommitPrevious :
+            NaturalEditorKeyboardCommand::CommitNext;
+    default:
+        return NaturalEditorKeyboardCommand::None;
+    }
 }
 
 MathPadEditResult ApplyMathPadAction(const std::wstring& currentText,

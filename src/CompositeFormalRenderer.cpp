@@ -51,6 +51,7 @@ struct RuntimeData
     std::vector<Color> colors;
     std::vector<float> statisticsValues;
     std::vector<double> xValues;
+    std::vector<std::size_t> sourceIndices;
     DataModel::XLayoutMode xLayout = DataModel::XLayoutMode::Ordinal;
     ColorRules::ColorRuleState colorRule;
 };
@@ -158,6 +159,7 @@ RuntimeData BuildRuntimeData(const CompositeTransport::VisualSnapshot& visual,
         static_cast<int>(chartType));
     if (!transformed.valid) return result;
     result.display = transformed.series;
+    result.sourceIndices = transformed.sourceIndices;
     if (!ObservationStyle::BuildDisplayStyles(result.colorRule, opacityRule,
             result.raw, result.display->points.size(), transformed.sourceIndices,
             result.styles))
@@ -227,6 +229,12 @@ void ConfigureCartesian(T& chart,
     axis.tickLength = static_cast<float>(visual.axis.tickLength);
     axis.labelSize = static_cast<float>(visual.axis.labelSize);
     axis.titleSize = static_cast<float>(visual.axis.titleSize);
+    axis.xPosition = static_cast<XAxisPosition>(visual.axis.xPosition);
+    axis.yPosition = static_cast<YAxisPosition>(visual.axis.yPosition);
+    axis.xCustomValue = visual.axis.xCustomValue;
+    axis.yCustomValue = visual.axis.yCustomValue;
+    axis.titlePosition = static_cast<AxisTitlePosition>(
+        visual.axis.titlePosition);
     chart.SetAxisPresentationStyle(SanitizeAxisPresentationStyle(axis));
     chart.SetAxisTitles(visual.axis.xTitleEnabled != 0, xTitle,
         visual.axis.yTitleEnabled != 0, yTitle);
@@ -317,11 +325,19 @@ bool ConfigureFunction(Chart& chart,
     FunctionRuntimeRequest request;
     request.enabled = true;
     request.inputMode = visual.function.inputMode == 1 ?
-        FunctionInputMode::Piecewise : FunctionInputMode::Expression;
+        FunctionInputMode::Piecewise : visual.function.inputMode == 2 ?
+        FunctionInputMode::RelationSystem : FunctionInputMode::Expression;
     if (request.inputMode == FunctionInputMode::Piecewise)
     {
         if (!DeserializePiecewiseDefinition(definition, request.piecewise))
             return false;
+    }
+    else if (request.inputMode == FunctionInputMode::RelationSystem)
+    {
+        Mathematics::RelationSystem loaded;
+        if (!Mathematics::DeserializeRelationSystem(definition, loaded))
+            return false;
+        request.relationSystem = std::move(loaded);
     }
     else request.expression = definition;
     request.outputRange.enabled = visual.function.outputRangeEnabled != 0;
@@ -431,6 +447,16 @@ std::unique_ptr<Chart> BuildChart(
             backgroundPath);
         value->SetSeriesWidth(static_cast<float>(visual.seriesWidth));
         value->SetDataSeries(*data.display, data.colors, data.xLayout);
+        std::vector<std::uint8_t> segmentStarts(data.display->points.size(), 0);
+        if (!segmentStarts.empty()) segmentStarts[0] = 1;
+        if (data.sourceIndices.size() == segmentStarts.size())
+            for (std::size_t index = 0; index < segmentStarts.size(); ++index)
+            {
+                const std::size_t sourceIndex = data.sourceIndices[index];
+                if (sourceIndex < visual.valueCount)
+                    segmentStarts[index] = visual.segmentStarts[sourceIndex];
+            }
+        value->SetSegmentStarts(segmentStarts);
         value->SetSeriesColor(PointColor(visual.seriesColor));
         value->SetLineStyle(static_cast<LineStyle>((std::clamp)(
             state.lineStyle, 0, 2)));

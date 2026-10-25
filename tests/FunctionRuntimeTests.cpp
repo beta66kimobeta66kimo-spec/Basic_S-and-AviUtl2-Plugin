@@ -1,6 +1,8 @@
 #include "DashedLineGeometry.h"
 #include "FunctionAsymptoteGeometry.h"
 #include "FunctionRuntime.h"
+#include "FunctionAnimationGeometry.h"
+#include "Workflow/FunctionTransitionGeometry.h"
 #include "FunctionViewport.h"
 #include "CartesianNumericMapper.h"
 #include "Scale.h"
@@ -62,7 +64,45 @@ int main()
     request.enabled = false;
     assert(cache.Resolve(request).status == FunctionRuntimeStatus::Disabled);
 
+    // PR #72: the mature Function runtime now consumes the canonical
+    // relation parser. Legacy expression-only state remains y= shorthand.
     request.enabled = true;
+    request.inputMode = FunctionInputMode::Expression;
+    request.outputRange.enabled = false;
+    request.sampling.xMin = -2.0;
+    request.sampling.xMax = 2.0;
+    request.expression = L"y=x^2";
+    const auto& yFromX = cache.Resolve(request);
+    assert(yFromX.status == FunctionRuntimeStatus::Ready);
+    assert(yFromX.visualComponents.size() == 1);
+    assert(yFromX.visualComponents[0].projection.axisMapping ==
+        Mathematics::RelationAxisMapping::IndependentToCartesianX);
+    assert(Workflow::BuildFunctionTransitionGeometry(yFromX, 0x112233)
+        .IsReady());
+    request.expression = L"x=y^2";
+    const auto& xFromY = cache.Resolve(request);
+    assert(xFromY.status == FunctionRuntimeStatus::Ready);
+    assert(xFromY.visualComponents.size() == 1);
+    assert(xFromY.visualComponents[0].projection.axisMapping ==
+        Mathematics::RelationAxisMapping::IndependentToCartesianY);
+    assert(Workflow::BuildFunctionTransitionGeometry(xFromY, 0x112233)
+        .IsReady());
+    request.expression = L"y=x; y=-x";
+    assert(cache.Resolve(request).status == FunctionRuntimeStatus::Ready);
+    request.expression = L"x=cos(t); y=sin(t)";
+    const auto& parametric = cache.Resolve(request);
+    assert(parametric.status == FunctionRuntimeStatus::Ready);
+    assert(parametric.visualComponents.size() == 1);
+    assert(parametric.visualComponents[0].projection.axisMapping ==
+        Mathematics::RelationAxisMapping::ParameterToCartesianPoint);
+    assert(Workflow::BuildFunctionTransitionGeometry(parametric, 0x112233)
+        .IsReady());
+    request.expression = L"x^2+y^2=1";
+    const auto& implicit = cache.Resolve(request);
+    assert(implicit.status == FunctionRuntimeStatus::UnsupportedRelation);
+    assert(Workflow::BuildFunctionTransitionGeometry(implicit, 0x112233)
+        .status == Workflow::FunctionTransitionGeometryStatus::UnsupportedProjection);
+
     request.inputMode = FunctionInputMode::Piecewise;
     FunctionDomain negative; negative.hasUpperBound = true;
     FunctionDomain positive; positive.hasLowerBound = true;
@@ -71,7 +111,21 @@ int main()
         {true, L"x", positive}};
     request.sampling.xMin = -2.0; request.sampling.xMax = 2.0;
     const auto piecewiseSampleCount = cache.SampleCount();
-    assert(cache.Resolve(request).status == FunctionRuntimeStatus::Ready);
+    const auto& piecewiseRuntime = cache.Resolve(request);
+    assert(piecewiseRuntime.status == FunctionRuntimeStatus::Ready);
+    assert(piecewiseRuntime.visualComponents.size() == 1);
+    assert(piecewiseRuntime.visualComponents[0].segmentCount ==
+        piecewiseRuntime.sample.geometry.segments.size());
+    bool sawOpenPiecewiseEndpoint = false;
+    bool sawClosedPiecewiseEndpoint = false;
+    for (const auto& point : piecewiseRuntime.specialPoints)
+    {
+        sawOpenPiecewiseEndpoint = sawOpenPiecewiseEndpoint ||
+            point.presentation == Mathematics::SpecialPointPresentation::Open;
+        sawClosedPiecewiseEndpoint = sawClosedPiecewiseEndpoint ||
+            point.presentation == Mathematics::SpecialPointPresentation::Closed;
+    }
+    assert(sawOpenPiecewiseEndpoint && sawClosedPiecewiseEndpoint);
     assert(cache.SampleCount() == piecewiseSampleCount + 1);
     const auto cachedPiecewiseCount = cache.SampleCount();
     cache.Resolve(request);
@@ -79,9 +133,69 @@ int main()
     request.piecewise.branches[0].domain.upperBound = 1.0;
     assert(cache.Resolve(request).status == FunctionRuntimeStatus::InvalidPiecewiseDefinition);
     request.piecewise.branches[0].domain.upperBound = 0.0;
+
+    // A deliberate domain gap remains a gap in the shared relation sampler;
+    // FunctionRuntime must not bridge it with legacy continuous geometry.
+    request.piecewise.branches[0].domain.upperBound = -0.5;
+    request.piecewise.branches[1].domain.lowerBound = 0.5;
+    const auto& gappedPiecewiseRuntime = cache.Resolve(request);
+    assert(gappedPiecewiseRuntime.status == FunctionRuntimeStatus::Ready);
+    bool sawLeftGeometry = false;
+    bool sawRightGeometry = false;
+    for (const auto& segment : gappedPiecewiseRuntime.sample.geometry.segments)
+    {
+        assert(!segment.points.empty());
+        const auto& firstPoint = segment.points.front();
+        const auto& lastPoint = segment.points.back();
+        assert(!((firstPoint.x < -0.5 && lastPoint.x > 0.5) ||
+            (lastPoint.x < -0.5 && firstPoint.x > 0.5)));
+        for (const auto& point : segment.points)
+        {
+            assert(point.x <= -0.5 + 1.0e-9 || point.x >= 0.5 - 1.0e-9);
+            sawLeftGeometry = sawLeftGeometry || point.x <= -0.5 + 1.0e-9;
+            sawRightGeometry = sawRightGeometry || point.x >= 0.5 - 1.0e-9;
+        }
+    }
+    assert(sawLeftGeometry && sawRightGeometry);
+    assert(Workflow::BuildFunctionTransitionGeometry(gappedPiecewiseRuntime,
+        0x112233).status ==
+        Workflow::FunctionTransitionGeometryStatus::SegmentedTopology);
+
+    request.piecewise.branches[0].domain.upperBound = 0.0;
+    request.piecewise.branches[1].domain.lowerBound = 0.0;
     request.outputRange.enabled = true;
     request.outputRange.minimum = 0.0; request.outputRange.maximum = 1.0;
     assert(cache.Resolve(request).status == FunctionRuntimeStatus::Ready);
+
+    // A bounded relation system is one canonical runtime request: every
+    // relation uses the shared sampler and intersections become special-point
+    // overlays without a separate renderer.
+    request.inputMode = FunctionInputMode::RelationSystem;
+    request.outputRange.enabled = false;
+    request.relationSystem = {};
+    for (const auto* source : {L"y=x", L"y=-x"})
+    {
+        auto parsed = Mathematics::ParseMathematicalRelation(source);
+        assert(parsed.valid);
+        request.relationSystem.relations.push_back({
+            request.relationSystem.relations.size() + 1,
+            std::move(parsed.relation)});
+    }
+    const auto& systemRuntime = cache.Resolve(request);
+    assert(systemRuntime.status == FunctionRuntimeStatus::Ready);
+    assert(systemRuntime.sample.geometry.segments.size() >= 2);
+    assert(systemRuntime.visualComponents.size() == 2);
+    assert(systemRuntime.visualComponents[0].stableId == 1);
+    assert(systemRuntime.visualComponents[1].stableId == 2);
+    assert(systemRuntime.visualComponents[0].firstSegment <
+        systemRuntime.visualComponents[1].firstSegment);
+    assert(Workflow::BuildFunctionTransitionGeometry(systemRuntime, 0x112233)
+        .status == Workflow::FunctionTransitionGeometryStatus::SegmentedTopology);
+    assert(!systemRuntime.specialPoints.empty());
+    request.outputRange.enabled = true;
+    assert(cache.Resolve(request).status ==
+        FunctionRuntimeStatus::InvalidOutputRange);
+    request.outputRange.enabled = false;
 
     FunctionAsymptoteStyle asymptoteStyle;
     assert(IsValidFunctionAsymptoteStyle(asymptoteStyle));
@@ -95,6 +209,51 @@ int main()
     assert(ComposeFunctionAsymptoteAlpha(0.0, 1.0) == 0.0);
     asymptoteStyle.opacity = 101.0;
     assert(!IsValidFunctionAsymptoteStyle(asymptoteStyle));
+
+    // Relation animation consumes the resolved segmented visual. Simultaneous
+    // progress applies independently to every component/segment and therefore
+    // cannot create a synthetic edge between them.
+    FunctionSampling::FunctionCurveGeometry animatedSource;
+    FunctionSampling::FunctionCurveSegment firstAnimatedSegment;
+    firstAnimatedSegment.points = {{0, 0}, {10, 0}};
+    FunctionSampling::FunctionCurveSegment secondAnimatedSegment;
+    secondAnimatedSegment.points = {{100, 10}, {110, 10}};
+    animatedSource.segments.push_back(std::move(firstAnimatedSegment));
+    animatedSource.segments.push_back(std::move(secondAnimatedSegment));
+    Animation::RenderState reveal;
+    reveal.style = Animation::AnimationStyle::Sweep;
+    reveal.progress = 0.5f;
+    reveal.revealMode = Animation::RevealMode::Simultaneous;
+    const auto half = BuildAnimatedFunctionCurveGeometry(animatedSource,
+        reveal);
+    assert(half.segments.size() == 2);
+    assert(std::abs(half.segments[0].points.back().x - 5.0) < 1.0e-9);
+    assert(std::abs(half.segments[1].points.front().x - 100.0) < 1.0e-9);
+    assert(std::abs(half.segments[1].points.back().x - 105.0) < 1.0e-9);
+    reveal.progress = 0.0f;
+    assert(BuildAnimatedFunctionCurveGeometry(animatedSource, reveal)
+        .segments.empty());
+    reveal.progress = 1.0f;
+    const auto complete = BuildAnimatedFunctionCurveGeometry(animatedSource,
+        reveal);
+    assert(complete.segments.size() == 2);
+    assert(complete.segments[0].points.size() == 2 &&
+        complete.segments[0].points.front().x == 0.0 &&
+        complete.segments[0].points.back().x == 10.0);
+    assert(complete.segments[1].points.size() == 2 &&
+        complete.segments[1].points.front().x == 100.0 &&
+        complete.segments[1].points.back().x == 110.0);
+    reveal.style = Animation::AnimationStyle::CenterExpand;
+    reveal.progress = 0.5f;
+    const auto centered = BuildAnimatedFunctionCurveGeometry(animatedSource,
+        reveal);
+    assert(centered.segments.size() == 2);
+    assert(std::abs(centered.segments[0].points.front().x - 2.5) < 1.0e-9);
+    assert(std::abs(centered.segments[0].points.back().x - 7.5) < 1.0e-9);
+    reveal.style = Animation::AnimationStyle::Fade;
+    reveal.progress = 0.25f;
+    assert(BuildAnimatedFunctionCurveGeometry(animatedSource, reveal)
+        .segments.size() == 2);
 
     const auto horizontal = BuildDashedLineGeometry({0.0, 0.0}, {20.0, 0.0}, 4.0, 2.0);
     assert(horizontal.size() == 4);

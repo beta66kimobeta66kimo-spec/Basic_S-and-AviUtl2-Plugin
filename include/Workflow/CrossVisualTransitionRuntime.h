@@ -8,6 +8,7 @@
 
 namespace Workflow
 {
+struct MotionPlan;
 struct TransitionPoint2D
 {
     double x = 0.0;
@@ -60,6 +61,12 @@ struct CrossVisualTransitionFrame
     const TransitionGeometryInput& source,
     const TransitionGeometryInput& target, double easedProgress,
     VisualTransitionStrategy strategy);
+
+[[nodiscard]] CrossVisualTransitionFrame EvaluateCrossVisualTransition(
+    const UniversalVisualTransitionPlan& plan,
+    const TransitionGeometryInput& source,
+    const TransitionGeometryInput& target, double easedProgress,
+    VisualTransitionStrategy strategy, const MotionPlan& motionPlan);
 
 [[nodiscard]] CrossVisualTransitionFrame EvaluateCrossVisualTransition(
     const UniversalVisualTransitionPlan& plan,

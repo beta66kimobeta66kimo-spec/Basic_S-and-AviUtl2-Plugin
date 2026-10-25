@@ -48,6 +48,8 @@ namespace Animation
         RenderState state{};
         state.style = context.style;
         state.revealMode = context.revealMode;
+        state.staggerFraction = context.staggerFraction;
+        state.staggerOrder = context.staggerOrder;
 
         const auto strategy = factory.Create(context.style);
         if (!strategy)

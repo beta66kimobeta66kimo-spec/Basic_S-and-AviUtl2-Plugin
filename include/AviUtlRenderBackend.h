@@ -4,10 +4,12 @@
 #include <wrl/client.h>
 
 #include <memory>
+#include <array>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
 
+#include "filter2.h"
 #include "Rendering/IRenderBackend.h"
 #include "TextRenderer.h"
 #include "ImageRenderer.h"
@@ -48,13 +50,14 @@ public:
     bool DrawFormalText(const TextDrawCommand& command) override;
     bool DrawImageResource(const ImageResource& resource,
         const ImagePlacement& placement, double alpha) override;
+    bool DrawImageResourceQuad(const ImageResource& resource,
+        const std::array<std::pair<double, double>, 4>& quad,
+        double alpha);
 
-    void DrawPolygon(
-        VERTEX_TYPE type,
-        const void* vertices,
-        int vertexCount,
-        LPCWSTR texture = nullptr
-    ) override;
+    void DrawColoredPrimitives(
+        RenderPrimitiveType type,
+        const RenderColorVertex* vertices,
+        std::size_t vertexCount) override;
 
 private:
     struct BackendVertex
@@ -78,9 +81,12 @@ private:
     [[nodiscard]] float TransformX(float value) const noexcept;
     [[nodiscard]] float TransformY(float value) const noexcept;
     bool EnsureVertexBuffer(size_t requiredVertexCount);
+    bool DrawImageResourceQuadUv(const ImageResource& resource,
+        const std::array<std::pair<double,double>,4>& quad,
+        const std::array<std::pair<float,float>,4>& uv, double alpha);
     void DrawColorVertices(
-        const VERTEX_COLOR* vertices,
-        int vertexCount,
+        const RenderColorVertex* vertices,
+        std::size_t vertexCount,
         D3D11_PRIMITIVE_TOPOLOGY topology
     );
 
@@ -112,5 +118,5 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
     size_t vertexBufferCapacity = 0;
     std::vector<BackendVertex> backendVertices;
-    std::vector<VERTEX_COLOR> triangleVertices;
+    std::vector<RenderColorVertex> triangleVertices;
 };

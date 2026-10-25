@@ -169,6 +169,13 @@ void TestFormalLabelPlacementAndApplicability()
             Near(commands[index].style.renderAlpha, 0.5f),
             "label commands preserve object clipping and composed alpha inputs");
     }
+    const auto topCommands = BuildExplicitXAxisLabelCommands(layout, plot,
+        20.0f, -10.0f, Colors::White, 1.0f, 1.0f, clip);
+    Require(!topCommands.empty() && Near(topCommands.front().position.y,
+            20.0f - 10.0f - kAxisTickLabelGap) &&
+        topCommands.front().style.verticalAlignment ==
+            TextVerticalAlignment::Bottom,
+        "Top X axis places labels above the axis with Bottom alignment");
 
     ExplicitXAxisLayout empty;
     Require(BuildExplicitXAxisLabelCommands(empty, plot, 120.0f, 10.0f,

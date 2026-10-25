@@ -74,5 +74,21 @@ int main()
     const auto chineseNames = BuildColumnDisplayNames(
         chinese.table, HeaderMode::FirstRowHeader, "Column");
     assert(chineseNames[0] == "\xE6\x99\x82\xE9\x96\x93");
+
+    // A .txt frontend uses the same delimiter/parser/mapping authority.  One
+    // column remains a first-class ordinal-X dataset.
+    TemporaryFile text("Value\n10\n20\n30");
+    const auto textBytes = ReadRawFileBytes(text.path);
+    const auto textTable = ParseDelimitedText(textBytes.bytes,
+        DelimiterMode::Auto);
+    assert(textTable.Succeeded());
+    ImportColumnSelection textSelection;
+    textSelection.headerMode = HeaderMode::FirstRowHeader;
+    textSelection.yColumn = 0;
+    const auto textImport = BuildNumericImportDataset(textTable.table,
+        textSelection);
+    assert(textImport.Succeeded());
+    assert(textImport.dataset.xMode == XData::Mode::Ordinal);
+    assert(textImport.dataset.yValues == std::vector<double>({10,20,30}));
     return 0;
 }

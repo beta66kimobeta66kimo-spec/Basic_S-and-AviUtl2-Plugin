@@ -1,7 +1,10 @@
 #include "FunctionRuntime.h"
+#include "MathematicalRelation.h"
+#include "MathematicalRelationSampling.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #if defined(_WIN32) && !defined(NDEBUG)
 #include <windows.h>
 #endif
@@ -11,7 +14,9 @@ namespace
 FunctionRuntimeCacheKey MakeKey(const FunctionRuntimeRequest& request)
 {
     return {request.expression, request.inputMode,
-        SerializePiecewiseDefinition(request.piecewise), request.outputRange,
+        SerializePiecewiseDefinition(request.piecewise),
+        Mathematics::SerializeRelationSystem(request.relationSystem),
+        request.outputRange,
         request.sampling.xMin, request.sampling.xMax,
         request.sampling.initialSampleCount, request.sampling.maxSamples,
         request.sampling.maxRecursionDepth, request.sampling.adaptiveEnabled,
@@ -43,23 +48,43 @@ const FunctionRuntimeResult& FunctionRuntimeCache::Resolve(
         result_.status = FunctionRuntimeStatus::InvalidSamplingRequest;
         return result_;
     }
+    if (!IsValidFunctionOutputRange(request.outputRange))
+    {
+        result_.status = FunctionRuntimeStatus::InvalidOutputRange;
+        return result_;
+    }
     ++parseCount_;
     ++sampleCount_;
     if (request.inputMode == FunctionInputMode::Expression)
     {
-        auto parsed = FunctionExpression::ParseExpression(request.expression);
+        auto parsed = Mathematics::ParseMathematicalRelation(request.expression);
         if (!parsed.valid)
         {
             result_.status = FunctionRuntimeStatus::InvalidExpression;
-            result_.parseError = parsed.error;
             result_.errorPosition = parsed.errorPosition;
             return result_;
         }
-        result_.sample = FunctionSampling::SampleFunction(parsed.ast, request.sampling);
+        auto sampled = Mathematics::SampleMathematicalRelation(
+            parsed.relation, request.sampling);
+        if (sampled.status == Mathematics::RelationSampleStatus::UnsupportedRelation)
+        {
+            result_.status = FunctionRuntimeStatus::UnsupportedRelation;
+            return result_;
+        }
+        result_.sample = std::move(sampled.sample);
+        result_.specialPoints = std::move(sampled.specialPoints);
         if (request.outputRange.enabled)
         {
+            const auto projection =
+                Mathematics::TryProjectAsExplicitFunction(parsed.relation);
+            if (!projection || projection->kind !=
+                    Mathematics::ExplicitProjectionKind::YFromX)
+            {
+                result_.status = FunctionRuntimeStatus::UnsupportedRelation;
+                return result_;
+            }
             PiecewiseFunctionDefinition single;
-            single.branches.push_back({true, request.expression, {}});
+            single.branches.push_back({true, projection->expression, {}});
             const auto validation = ValidatePiecewiseDefinition(single, request.outputRange);
             if (!validation.valid)
             {
@@ -69,8 +94,12 @@ const FunctionRuntimeResult& FunctionRuntimeCache::Resolve(
             result_.sample = SamplePiecewiseFunction(single, request.outputRange,
                 request.sampling);
         }
+        if (result_.sample.HasDrawableSegments())
+            result_.visualComponents.push_back({0,
+                Mathematics::ResolveRelationProjectionContext(parsed.relation),
+                0, result_.sample.geometry.segments.size()});
     }
-    else
+    else if (request.inputMode == FunctionInputMode::Piecewise)
     {
         const auto validation = ValidatePiecewiseDefinition(request.piecewise,
             request.outputRange);
@@ -83,8 +112,93 @@ const FunctionRuntimeResult& FunctionRuntimeCache::Resolve(
             result_.errorPosition = validation.expressionErrorPosition;
             return result_;
         }
-        result_.sample = SamplePiecewiseFunction(request.piecewise,
-            request.outputRange, request.sampling);
+        const auto relation = Mathematics::BuildPiecewiseMathematicalRelation(
+            request.piecewise, request.outputRange);
+        if (!relation.valid)
+        {
+            result_.status = FunctionRuntimeStatus::InvalidPiecewiseDefinition;
+            return result_;
+        }
+        auto semanticSample = Mathematics::SampleMathematicalRelation(
+            relation.relation, request.sampling);
+        if (!semanticSample.IsReady())
+        {
+            result_.status = FunctionRuntimeStatus::NoDrawableValues;
+            return result_;
+        }
+        result_.specialPoints = std::move(semanticSample.specialPoints);
+        if (!request.outputRange.enabled)
+            result_.sample = std::move(semanticSample.sample);
+        else
+        {
+            result_.sample = SamplePiecewiseFunction(request.piecewise,
+                request.outputRange, request.sampling);
+            std::erase_if(result_.specialPoints, [&](const auto& point)
+            { return !request.outputRange.Contains(point.point.y); });
+        }
+        if (result_.sample.HasDrawableSegments())
+            result_.visualComponents.push_back({0,
+                Mathematics::ResolveRelationProjectionContext(relation.relation),
+                0, result_.sample.geometry.segments.size()});
+    }
+    else
+    {
+        if (request.outputRange.enabled)
+        {
+            result_.status = FunctionRuntimeStatus::InvalidOutputRange;
+            return result_;
+        }
+        if (request.relationSystem.relations.size() < 2 ||
+            request.relationSystem.relations.size() >
+                Mathematics::kMaximumRelationSystemSize)
+        {
+            result_.status = FunctionRuntimeStatus::UnsupportedRelation;
+            return result_;
+        }
+        result_.sample.requestValid = true;
+        result_.sample.metadata.xMin = request.sampling.xMin;
+        result_.sample.metadata.xMax = request.sampling.xMax;
+        for (const auto& entry : request.relationSystem.relations)
+        {
+            const std::size_t firstSegment =
+                result_.sample.geometry.segments.size();
+            auto sampled = Mathematics::SampleMathematicalRelation(
+                entry.relation, request.sampling);
+            if (!sampled.IsReady())
+            {
+                result_.status = FunctionRuntimeStatus::UnsupportedRelation;
+                return result_;
+            }
+            auto& target = result_.sample;
+            target.geometry.segments.insert(target.geometry.segments.end(),
+                std::make_move_iterator(sampled.sample.geometry.segments.begin()),
+                std::make_move_iterator(sampled.sample.geometry.segments.end()));
+            target.geometry.asymptotes.insert(target.geometry.asymptotes.end(),
+                sampled.sample.geometry.asymptotes.begin(),
+                sampled.sample.geometry.asymptotes.end());
+            result_.specialPoints.insert(result_.specialPoints.end(),
+                sampled.specialPoints.begin(), sampled.specialPoints.end());
+            result_.visualComponents.push_back({entry.id,
+                Mathematics::ResolveRelationProjectionContext(entry.relation),
+                firstSegment,
+                result_.sample.geometry.segments.size() - firstSegment});
+            target.diagnostics.evaluationCount +=
+                sampled.sample.diagnostics.evaluationCount;
+            target.diagnostics.validPointCount +=
+                sampled.sample.diagnostics.validPointCount;
+            target.diagnostics.invalidPointCount +=
+                sampled.sample.diagnostics.invalidPointCount;
+        }
+        const auto intersections = Mathematics::SolveRelationSystem(
+            request.relationSystem, request.sampling.xMin,
+            request.sampling.xMax);
+        if (intersections.kind ==
+            Mathematics::RelationSystemResultKind::FinitePoints)
+            for (const auto& point : intersections.points)
+                result_.specialPoints.push_back({{point.x, point.y},
+                    Mathematics::SpecialPointPresentation::Closed});
+        result_.sample.diagnostics.segmentCount =
+            result_.sample.geometry.segments.size();
     }
     result_.status = result_.sample.HasDrawableSegments()
         ? FunctionRuntimeStatus::Ready : FunctionRuntimeStatus::NoDrawableValues;
@@ -95,7 +209,9 @@ const FunctionRuntimeResult& FunctionRuntimeCache::Resolve(
         wchar_t message[640]{};
         swprintf_s(message,
             L"[FUNCTION_SAMPLING_EMPTY_GEOMETRY] expression=%s xMin=%.12g xMax=%.12g valid=%zu invalid=%zu samples=%zu segments=%zu candidates=%zu asymptotes=%zu hitMaxSamples=%d hitMaxDepth=%d\n",
-            request.inputMode == FunctionInputMode::Expression ? request.expression.c_str() : L"<piecewise>",
+            request.inputMode == FunctionInputMode::Expression ? request.expression.c_str() :
+                request.inputMode == FunctionInputMode::Piecewise ? L"<piecewise>" :
+                L"<relation-system>",
             request.sampling.xMin, request.sampling.xMax,
             result_.sample.diagnostics.validPointCount,
             result_.sample.diagnostics.invalidPointCount,

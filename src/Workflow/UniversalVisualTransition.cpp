@@ -28,6 +28,28 @@ bool VisualEndpointCapabilities::IsValid() const noexcept
         elementCount > 0 && HasAnyGeometry(representations);
 }
 
+bool RepresentationBridgePlan::IsValid() const noexcept
+{
+    if (kind == RepresentationBridgeKind::None)
+        return policy == RepresentationBridgePolicy::None;
+    return policy != RepresentationBridgePolicy::None &&
+        sourceRepresentation != VisualRepresentation::None &&
+        targetRepresentation != VisualRepresentation::None &&
+        correspondenceCount > 0 && sampleBudget >= 3 && sampleBudget <= 64;
+}
+
+bool SpatialInteractionPlan::IsValid() const noexcept
+{
+    if (kind == SpatialInteractionKind::None)
+        return correspondenceCount == 0 && sampleBudget == 0;
+    return correspondenceCount > 0 && sampleBudget >= 3 && sampleBudget <= 64 &&
+        std::isfinite(ownershipStart) && std::isfinite(ownershipEnd) &&
+        std::isfinite(separationStart) && std::isfinite(separationEnd) &&
+        ownershipStart >= 0.0 && ownershipStart <= ownershipEnd &&
+        ownershipEnd <= 1.0 && separationStart >= 0.0 &&
+        separationStart <= separationEnd && separationEnd <= 1.0;
+}
+
 VisualEndpointCapabilities DescribeVisualEndpoint(
     VisualEndpointKind kind, std::size_t elementCount) noexcept
 {
@@ -41,18 +63,22 @@ VisualEndpointCapabilities DescribeVisualEndpoint(
         result.representations = VisualRepresentation::Anchors0D |
             VisualRepresentation::Regions2D;
         result.topology = VisualTopology::Ordered;
+        result.structuralTraits = VisualStructuralTrait::AxisAnchored;
         break;
     case VisualEndpointKind::Line:
         result.representations = VisualRepresentation::Anchors0D |
             VisualRepresentation::Curves1D;
         result.topology = VisualTopology::Ordered |
             VisualTopology::ChainConnected;
+        result.structuralTraits = VisualStructuralTrait::AxisAnchored |
+            VisualStructuralTrait::AreaCapable;
         break;
     case VisualEndpointKind::Scatter:
         result.representations = VisualRepresentation::Anchors0D;
         result.topology = VisualTopology::Independent;
         break;
     case VisualEndpointKind::Pie:
+    case VisualEndpointKind::Rose:
         result.representations = VisualRepresentation::Anchors0D |
             VisualRepresentation::Curves1D |
             VisualRepresentation::Regions2D;
@@ -64,11 +90,37 @@ VisualEndpointCapabilities DescribeVisualEndpoint(
             VisualRepresentation::Curves1D;
         result.topology = VisualTopology::Ordered |
             VisualTopology::ChainConnected | VisualTopology::Continuous;
+        result.structuralTraits = VisualStructuralTrait::AxisAnchored |
+            VisualStructuralTrait::AreaCapable;
         break;
     case VisualEndpointKind::Region:
         result.representations = VisualRepresentation::Regions2D;
         result.topology = VisualTopology::Ordered |
             VisualTopology::Continuous;
+        break;
+    case VisualEndpointKind::BoxPlot:
+        result.representations = VisualRepresentation::Anchors0D |
+            VisualRepresentation::Curves1D |
+            VisualRepresentation::Regions2D;
+        result.topology = VisualTopology::Ordered;
+        result.structuralTraits = VisualStructuralTrait::AxisAnchored |
+            VisualStructuralTrait::CompositeGeometry |
+            VisualStructuralTrait::IntervalStructured;
+        break;
+    case VisualEndpointKind::Heatmap:
+        result.representations = VisualRepresentation::Anchors0D |
+            VisualRepresentation::Regions2D;
+        result.topology = VisualTopology::Ordered;
+        result.structuralTraits = VisualStructuralTrait::GridStructured |
+            VisualStructuralTrait::CellStructured;
+        break;
+    case VisualEndpointKind::NormalDistribution:
+        result.representations = VisualRepresentation::Anchors0D |
+            VisualRepresentation::Curves1D;
+        result.topology = VisualTopology::Ordered |
+            VisualTopology::ChainConnected | VisualTopology::Continuous;
+        result.structuralTraits = VisualStructuralTrait::AxisAnchored |
+            VisualStructuralTrait::AreaCapable;
         break;
     case VisualEndpointKind::Unsupported:
     default:
@@ -214,7 +266,8 @@ bool UniversalVisualTransitionPlan::IsValid() const noexcept
 {
     return source.IsValid() && target.IsValid() &&
         correspondence.IsResolved() && !strategies.empty() &&
-        Supports(VisualTransitionStrategy::Crossfade);
+        Supports(VisualTransitionStrategy::Crossfade) && bridge.IsValid() &&
+        spatialInteraction.IsValid();
 }
 
 bool UniversalVisualTransitionPlan::Supports(
@@ -235,6 +288,112 @@ UniversalVisualTransitionPlan ResolveUniversalVisualTransition(
         source.elementCount, target.elementCount);
     if (!plan.correspondence.IsResolved()) return plan;
 
+    const bool sameHeatmapStructure =
+        source.kind == VisualEndpointKind::Heatmap &&
+        target.kind == VisualEndpointKind::Heatmap &&
+        source.structurePrimary != 0 && source.structureSecondary != 0 &&
+        source.structurePrimary == target.structurePrimary &&
+        source.structureSecondary == target.structureSecondary;
+    const bool sameBoxPlotStructure =
+        source.kind == VisualEndpointKind::BoxPlot &&
+        target.kind == VisualEndpointKind::BoxPlot &&
+        source.elementCount == target.elementCount;
+    const bool structuralRegionBarrier = !sameHeatmapStructure &&
+        !sameBoxPlotStructure && (
+        HasStructuralTrait(source.structuralTraits,
+            VisualStructuralTrait::GridStructured) ||
+        HasStructuralTrait(target.structuralTraits,
+            VisualStructuralTrait::GridStructured) ||
+        HasStructuralTrait(source.structuralTraits,
+            VisualStructuralTrait::CompositeGeometry) ||
+        HasStructuralTrait(target.structuralTraits,
+            VisualStructuralTrait::CompositeGeometry));
+    const bool sourceRegion = HasRepresentation(source.representations,
+        VisualRepresentation::Regions2D);
+    const bool targetRegion = HasRepresentation(target.representations,
+        VisualRepresentation::Regions2D);
+    const bool sourceAnchor = HasRepresentation(source.representations,
+        VisualRepresentation::Anchors0D);
+    const bool targetAnchor = HasRepresentation(target.representations,
+        VisualRepresentation::Anchors0D);
+
+    if (!structuralRegionBarrier && targetRegion && !sourceRegion &&
+        sourceAnchor)
+    {
+        plan.bridge.kind = RepresentationBridgeKind::Extrude;
+        plan.bridge.policy = HasRepresentation(source.representations,
+                VisualRepresentation::Curves1D) &&
+            HasStructuralTrait(source.structuralTraits,
+                VisualStructuralTrait::AreaCapable)
+            ? RepresentationBridgePolicy::AreaCapableCurve
+            : RepresentationBridgePolicy::GenericDegenerateRegions;
+        plan.bridge.sourceRepresentation = HasRepresentation(
+                source.representations, VisualRepresentation::Curves1D)
+            ? VisualRepresentation::Curves1D : VisualRepresentation::Anchors0D;
+        plan.bridge.targetRepresentation = VisualRepresentation::Regions2D;
+    }
+    else if (!structuralRegionBarrier && sourceRegion && targetAnchor &&
+        !targetRegion)
+    {
+        plan.bridge.kind = RepresentationBridgeKind::Absorb;
+        plan.bridge.policy = RepresentationBridgePolicy::GenericDegenerateRegions;
+        plan.bridge.sourceRepresentation = VisualRepresentation::Regions2D;
+        plan.bridge.targetRepresentation = HasRepresentation(
+                target.representations, VisualRepresentation::Curves1D)
+            ? VisualRepresentation::Curves1D : VisualRepresentation::Anchors0D;
+    }
+    else if (!structuralRegionBarrier && sourceRegion && targetRegion &&
+        source.kind != target.kind)
+    {
+        plan.bridge.kind = RepresentationBridgeKind::Fuse;
+        plan.bridge.policy = RepresentationBridgePolicy::SimpleRegionFusion;
+        plan.bridge.sourceRepresentation = VisualRepresentation::Regions2D;
+        plan.bridge.targetRepresentation = VisualRepresentation::Regions2D;
+    }
+    plan.bridge.sourceTraits = source.structuralTraits;
+    plan.bridge.targetTraits = target.structuralTraits;
+    plan.bridge.correspondenceCount = plan.correspondence.edges.size();
+    plan.bridge.sampleBudget = plan.bridge.kind == RepresentationBridgeKind::None
+        ? 0 : 32;
+    plan.spatialInteraction.correspondenceCount =
+        plan.correspondence.edges.size();
+    plan.spatialInteraction.sampleBudget = 32;
+    switch (plan.bridge.kind)
+    {
+    case RepresentationBridgeKind::Extrude:
+        plan.spatialInteraction.kind = SpatialInteractionKind::CoherentExtrude;
+        break;
+    case RepresentationBridgeKind::Absorb:
+        plan.spatialInteraction.kind = SpatialInteractionKind::CoherentAbsorb;
+        break;
+    case RepresentationBridgeKind::Fuse:
+        plan.spatialInteraction.kind = SpatialInteractionKind::SpatialFuse;
+        break;
+    case RepresentationBridgeKind::None:
+        if (plan.correspondence.sourceCount == 1 &&
+            plan.correspondence.targetCount > 1)
+            plan.spatialInteraction.kind = SpatialInteractionKind::PointSplit;
+        else if (plan.correspondence.sourceCount > 1 &&
+            plan.correspondence.targetCount == 1)
+            plan.spatialInteraction.kind = SpatialInteractionKind::PointMerge;
+        else if (plan.correspondence.sourceCount ==
+            plan.correspondence.targetCount)
+            plan.spatialInteraction.kind = SpatialInteractionKind::PointTransfer;
+        else
+            plan.spatialInteraction.kind = SpatialInteractionKind::PointBlend;
+        break;
+    }
+
+    // Grid and composite visuals require structure-specific correspondence
+    // that this bounded hotfix does not invent. Retain their semantic
+    // identity and fail safely to the universal presentation fallback.
+    if (structuralRegionBarrier)
+    {
+        plan.spatialInteraction = {};
+        AddStrategy(plan.strategies, VisualTransitionStrategy::Crossfade);
+        return plan;
+    }
+
     if (HasRepresentation(source.representations,
             VisualRepresentation::Anchors0D) &&
         HasRepresentation(target.representations,
@@ -245,17 +404,17 @@ UniversalVisualTransitionPlan ResolveUniversalVisualTransition(
         HasRepresentation(target.representations,
             VisualRepresentation::Curves1D))
         AddStrategy(plan.strategies, VisualTransitionStrategy::CurveMorph);
-    if (HasRepresentation(source.representations,
+    if (!structuralRegionBarrier && HasRepresentation(source.representations,
             VisualRepresentation::Regions2D) &&
         HasRepresentation(target.representations,
             VisualRepresentation::Regions2D))
         AddStrategy(plan.strategies, VisualTransitionStrategy::RegionMorph);
-    if (HasRepresentation(source.representations,
+    if (!structuralRegionBarrier && HasRepresentation(source.representations,
             VisualRepresentation::Regions2D) &&
         HasRepresentation(target.representations,
             VisualRepresentation::Anchors0D))
         AddStrategy(plan.strategies, VisualTransitionStrategy::Collapse);
-    if (HasRepresentation(source.representations,
+    if (!structuralRegionBarrier && HasRepresentation(source.representations,
             VisualRepresentation::Anchors0D) &&
         HasRepresentation(target.representations,
             VisualRepresentation::Regions2D))

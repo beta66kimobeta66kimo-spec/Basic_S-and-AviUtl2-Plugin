@@ -4,6 +4,7 @@
 #include "CompositeEditorView.h"
 #include "UIStrings.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
+#include "Workflow/WorkflowWin32Layout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,7 @@ struct State
     double offsetX = 0.0;
     double offsetY = 0.0;
     bool hosted = false;
+    bool historyPending = false;
 };
 
 HWND g_window = nullptr;
@@ -358,6 +360,13 @@ void Layout(HWND window, State& state)
 {
     RECT client{};
     GetClientRect(window, &client);
+    Workflow::WindowLayoutTransaction layoutTransaction(40);
+    const auto MoveWindow = [&](HWND control, int x, int y, int width,
+        int height, BOOL) noexcept
+    {
+        layoutTransaction.Move(control, x, y, width, height);
+        return TRUE;
+    };
     const int margin = DpiScale(window, 16);
     const int toolbarTop = DpiScale(window, 10);
     const int toolbarHeight = DpiScale(window, 28);
@@ -495,6 +504,8 @@ void Layout(HWND window, State& state)
     state.offsetX = transform.IsValid() ? transform.left : viewportLeft;
     state.offsetY = transform.IsValid() ? transform.top : viewportTop;
     BuildLayerRows(window, state);
+    (void)layoutTransaction.Commit();
+    InvalidateRect(window, nullptr, FALSE);
 }
 
 void DrawLayerPanel(HWND window, HDC dc, State& state)
@@ -575,9 +586,17 @@ void DrawLayerPanel(HWND window, HDC dc, State& state)
 void Paint(HWND window, State& state)
 {
     PAINTSTRUCT paint{};
-    const HDC dc = BeginPaint(window, &paint);
+    const HDC target = BeginPaint(window, &paint);
     RECT client{};
     GetClientRect(window, &client);
+    const int width = (std::max)(client.right - client.left, 1L);
+    const int height = (std::max)(client.bottom - client.top, 1L);
+    const HDC buffer = CreateCompatibleDC(target);
+    const HBITMAP bitmap = buffer != nullptr
+        ? CreateCompatibleBitmap(target, width, height) : nullptr;
+    const HGDIOBJ oldBitmap = bitmap != nullptr
+        ? SelectObject(buffer, bitmap) : nullptr;
+    const HDC dc = oldBitmap != nullptr ? buffer : target;
     const HBRUSH background = CreateSolidBrush(RGB(28, 30, 35));
     FillRect(dc, &client, background);
     DeleteObject(background);
@@ -586,6 +605,14 @@ void Paint(HWND window, State& state)
     const auto* composite = Composite(state);
     if (!composite)
     {
+        if (dc == buffer)
+            BitBlt(target, paint.rcPaint.left, paint.rcPaint.top,
+                paint.rcPaint.right - paint.rcPaint.left,
+                paint.rcPaint.bottom - paint.rcPaint.top, buffer,
+                paint.rcPaint.left, paint.rcPaint.top, SRCCOPY);
+        if (oldBitmap != nullptr) SelectObject(buffer, oldBitmap);
+        if (bitmap != nullptr) DeleteObject(bitmap);
+        if (buffer != nullptr) DeleteDC(buffer);
         EndPaint(window, &paint);
         return;
     }
@@ -629,6 +656,14 @@ void Paint(HWND window, State& state)
     DeleteObject(propertiesBrush);
     FrameRect(dc, &state.propertiesPanel,
         reinterpret_cast<HBRUSH>(GetStockObject(GRAY_BRUSH)));
+    if (dc == buffer)
+        BitBlt(target, paint.rcPaint.left, paint.rcPaint.top,
+            paint.rcPaint.right - paint.rcPaint.left,
+            paint.rcPaint.bottom - paint.rcPaint.top, buffer,
+            paint.rcPaint.left, paint.rcPaint.top, SRCCOPY);
+    if (oldBitmap != nullptr) SelectObject(buffer, oldBitmap);
+    if (bitmap != nullptr) DeleteObject(bitmap);
+    if (buffer != nullptr) DeleteDC(buffer);
     EndPaint(window, &paint);
 }
 
@@ -1186,6 +1221,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 }
                 if (row->visible)
                 {
+                    state->historyPending = BeginWorkflowHostedMutation(
+                        "Reorder Composite layer");
                     state->drag = DragMode::Layer;
                     state->layerDropIndex = row->visibleIndex;
                     SetCapture(window);
@@ -1201,6 +1238,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 const RECT rectangle = element ? ElementRect(*state, *element) : RECT{};
                 state->drag = point.x >= rectangle.right - 12 && point.y >= rectangle.bottom - 12
                     ? DragMode::Resize : DragMode::Move;
+                state->historyPending = BeginWorkflowHostedMutation(
+                    state->drag == DragMode::Resize
+                        ? "Resize Composite element"
+                        : "Move Composite element");
                 state->last = point;
                 SetCapture(window);
             }
@@ -1260,6 +1301,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_LBUTTONUP:
         if (state)
         {
+            // Consume the latest captured coordinate before ending the drag;
+            // Windows may coalesce the immediately preceding mouse move.
+            if (state->drag != DragMode::None)
+                SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, lParam);
             bool changed = false;
             if (state->drag == DragMode::Layer && state->selected &&
                 state->layerDropIndex)
@@ -1269,6 +1314,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             state->drag = DragMode::None;
             state->layerDropIndex.reset();
             if (changed) ApplyChanged(window, *state, true);
+            if (state->historyPending)
+            {
+                if (!CommitWorkflowHostedMutation())
+                    CancelWorkflowHostedMutation();
+                state->historyPending = false;
+            }
         }
         ReleaseCapture();
         return 0;
@@ -1299,6 +1350,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         }
         return 0;
     case WM_DESTROY:
+        if (state && state->historyPending)
+            CancelWorkflowHostedMutation();
         if (state && state->editBrush) DeleteObject(state->editBrush);
         delete state;
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);

@@ -20,6 +20,8 @@ struct MixedProperty
 
 struct StyleModifierDraft
 {
+    MixedProperty<ColorRules::ColorMode> colorMode;
+    MixedProperty<std::uint32_t> palette;
     MixedProperty<std::uint32_t> primaryColor;
     MixedProperty<std::uint32_t> borderColor;
     MixedProperty<double> borderWidth;
@@ -68,6 +70,10 @@ inline std::optional<StyleModifierDraft> BuildStyleModifierDraft(
         [](const VisualNodeState* state) { return state == nullptr; }))
         return std::nullopt;
     StyleModifierDraft draft;
+    draft.colorMode = AggregateProperty<ColorRules::ColorMode>(targets,
+        [](const VisualNodeState& state) { return state.style.colorMode; });
+    draft.palette = AggregateProperty<std::uint32_t>(targets,
+        [](const VisualNodeState& state) { return state.style.palette; });
     draft.primaryColor = AggregateProperty<std::uint32_t>(targets,
         [](const VisualNodeState& state) { return state.style.primaryColor; });
     draft.borderColor = AggregateProperty<std::uint32_t>(targets,
@@ -117,6 +123,8 @@ inline InstanceStateError ApplyStyleModifierDraft(WorkflowInstanceStore& store,
     for (const NodeId& target : targets)
     {
         StyleInstanceState state = store.FindVisual(target)->style;
+        if (draft.colorMode.dirty) state.colorMode = draft.colorMode.value;
+        if (draft.palette.dirty) state.palette = draft.palette.value;
         if (draft.primaryColor.dirty) state.primaryColor = draft.primaryColor.value;
         if (draft.borderColor.dirty) state.borderColor = draft.borderColor.value;
         if (draft.borderWidth.dirty) state.borderWidth = draft.borderWidth.value;

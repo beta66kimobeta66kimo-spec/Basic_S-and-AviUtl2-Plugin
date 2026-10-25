@@ -21,7 +21,8 @@ inline float BoxPlotMedian(const std::vector<float>& values, size_t first, size_
     return count % 2 == 0 ? (values[middle - 1] + values[middle]) * 0.5f : values[middle];
 }
 
-inline BoxPlotStats CalculateBoxPlotStats(std::vector<float> values, BoxWhiskerMode whiskerMode)
+inline BoxPlotStats CalculateBoxPlotStats(std::vector<float> values,
+    BoxWhiskerMode whiskerMode, float whiskerMultiplier = 1.5f)
 {
     BoxPlotStats result;
     if (values.empty()) return result;
@@ -35,7 +36,9 @@ inline BoxPlotStats CalculateBoxPlotStats(std::vector<float> values, BoxWhiskerM
     result.q3 = BoxPlotMedian(values, values.size() % 2 == 0 ? half : half + 1, values.size());
     result.iqr = result.q3 - result.q1;
     if (whiskerMode == BoxWhiskerMode::MinMax) { result.lowerWhisker = result.minimum; result.upperWhisker = result.maximum; return result; }
-    const float lowerFence = result.q1 - 1.5f * result.iqr, upperFence = result.q3 + 1.5f * result.iqr;
+    whiskerMultiplier = (std::max)(0.0f, whiskerMultiplier);
+    const float lowerFence = result.q1 - whiskerMultiplier * result.iqr,
+        upperFence = result.q3 + whiskerMultiplier * result.iqr;
     result.lowerWhisker = result.q3; result.upperWhisker = result.q1;
     for (const float value : values)
     {

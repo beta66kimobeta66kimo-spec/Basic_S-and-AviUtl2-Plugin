@@ -2,6 +2,9 @@
 
 #include "WorkflowInstanceState.h"
 #include "WorkflowRuntime.h"
+#include "DatasetChartAdapter.h"
+#include "ResolvedChartPresentation.h"
+#include "DataViewPresentation.h"
 
 #include <optional>
 #include <memory>
@@ -12,6 +15,7 @@ namespace Workflow
 inline const PortId kVisualOutputPortId{"visual.out"};
 inline const PortId kOutputVisualInputPortId{"visual.in"};
 inline const PortId kChartSeriesInputPortId{"series.in"};
+inline const PortId kChartDatasetInputPortId{"dataset.in"};
 
 enum class FormalOutputStatus
 {
@@ -61,20 +65,45 @@ public:
 class ChartVisualEvaluator final : public INodeEvaluator
 {
 public:
-    explicit ChartVisualEvaluator(ResourceId output)
-        : output_(std::move(output)) {}
+    ChartVisualEvaluator(ResourceId output, NodeId nodeId,
+        const WorkflowInstanceStore& store)
+        : output_(std::move(output)), nodeId_(std::move(nodeId)), store_(&store) {}
 
     NodeEvaluationResult Evaluate(
         const NodeEvaluationContext& context) const override
     {
-        const auto found = context.inputs.find(kChartSeriesInputPortId);
-        const auto* series = found != context.inputs.end() &&
-            found->second.size() == 1
-            ? found->second.front().AsSeries() : nullptr;
-        if (!series)
+        const auto datasetFound = context.inputs.find(kChartDatasetInputPortId);
+        const auto* dataset = datasetFound != context.inputs.end() &&
+            datasetFound->second.size() == 1
+            ? datasetFound->second.front().AsDataset() : nullptr;
+        const auto seriesFound = context.inputs.find(kChartSeriesInputPortId);
+        const auto* series = seriesFound != context.inputs.end() &&
+            seriesFound->second.size() == 1
+            ? seriesFound->second.front().AsSeries() : nullptr;
+        if (dataset)
+        {
+            const auto* visual = store_ ? store_->FindVisual(nodeId_) : nullptr;
+            const auto* resource = visual && visual->dataBinding && store_
+                ? store_->FindData(visual->dataBinding->resourceId) : nullptr;
+            const bool mappingReady = visual &&
+                (resource && resource->RuntimeType()==ValueType::Dataset
+                    ? DataModel::ResolveDatasetChartView(*dataset,
+                        resource->filter, resource->grouping,
+                        resource->operations,
+                        visual->datasetChartMapping).IsReady()
+                    : visual->datasetChartMapping.source ==
+                            DataModel::DatasetChartSource::Original &&
+                        DataModel::ResolveDatasetChartView(*dataset,
+                            visual->datasetChartMapping).IsReady());
+            if (!mappingReady)
+                return NodeEvaluationResult::Failure(
+                    EvaluationError::EvaluatorRejected,
+                    "Chart Dataset mapping is invalid or has no finite points.");
+        }
+        else if (!series)
             return NodeEvaluationResult::Failure(
                 EvaluationError::EvaluatorRejected,
-                "Chart requires one valid Series.");
+                "Chart requires one valid Series or Dataset.");
         auto output = RuntimeValue::Reference({output_, ValueType::VisualOutput});
         if (!output)
             return NodeEvaluationResult::Failure(EvaluationError::InvalidOutput,
@@ -86,6 +115,8 @@ public:
 
 private:
     ResourceId output_;
+    NodeId nodeId_;
+    const WorkflowInstanceStore* store_ = nullptr;
 };
 
 inline bool RegisterChartWorkflowNode(WorkflowRuntime& runtime,
@@ -96,7 +127,9 @@ inline bool RegisterChartWorkflowNode(WorkflowRuntime& runtime,
     WorkflowNode node(nodeId, "chart", std::move(label), std::move(name));
     if (!node.SetDataReference({outputResourceId, ValueType::VisualOutput}) ||
         !node.AddPort({kChartSeriesInputPortId, nodeId, PortDirection::Input,
-            ValueType::Series, true, ConnectionCardinality::Single}) ||
+            ValueType::Series, false, ConnectionCardinality::Single}) ||
+        !node.AddPort({kChartDatasetInputPortId, nodeId, PortDirection::Input,
+            ValueType::Dataset, false, ConnectionCardinality::Single}) ||
         !node.AddPort({kVisualOutputPortId, nodeId, PortDirection::Output,
             ValueType::VisualOutput, false,
             ConnectionCardinality::Multiple}) ||
@@ -105,7 +138,7 @@ inline bool RegisterChartWorkflowNode(WorkflowRuntime& runtime,
     if (store.RegisterVisualNode(stableNode) != InstanceStateError::None ||
         !runtime.RegisterEvaluator(stableNode,
             std::make_shared<ChartVisualEvaluator>(
-                std::move(outputResourceId))))
+                std::move(outputResourceId), stableNode, store)))
     {
         (void)store.RemoveNode(stableNode);
         (void)runtime.RemoveNode(stableNode);

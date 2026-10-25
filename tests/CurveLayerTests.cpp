@@ -1,4 +1,5 @@
 #include "CurveLayer.h"
+#include "Workflow/FittingWorkflowAdapter.h"
 #include "CurvePresentation.h"
 
 #include "DataTransform.h"
@@ -373,4 +374,21 @@ int main()
         polynomialManualBasis.polynomialDegree == 5);
     assert(movingBasis.kind == CurveBasisDescriptionKind::MovingAverage &&
         movingBasis.movingAverageWindow == 9);
+
+    // PR #71 keeps fitting owned by Analysis/Model production. The bounded
+    // adapter reuses CurveLayer without pretending the result is Function or
+    // Style state and deliberately defines no Workflow graph port yet.
+    Workflow::FittingInput fitting;
+    fitting.displaySeries = raw;
+    fitting.request.source = CurveSourceKind::DataFit;
+    fitting.request.model = CurveModelKind::Linear;
+    const auto fitted = Workflow::EvaluateFitting(fitting);
+    assert(fitted.IsReady() && fitted.curve.model == CurveModelKind::Linear);
+    fitting.request.source = CurveSourceKind::Function;
+    assert(Workflow::EvaluateFitting(fitting).status ==
+        Workflow::FittingAdapterStatus::UnsupportedModel);
+    fitting.request.source = CurveSourceKind::DataFit;
+    fitting.displaySeries = {};
+    assert(Workflow::EvaluateFitting(fitting).status ==
+        Workflow::FittingAdapterStatus::InvalidInput);
 }

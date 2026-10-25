@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
+#include <vector>
 
 namespace Animation
 {
@@ -29,8 +30,18 @@ namespace Animation
         Sequential
     };
 
+    enum class StaggerOrder
+    {
+        Forward,
+        Reverse,
+        CenterOut
+    };
+
     inline float CalculateUnitProgress(float progress, size_t index,
         size_t itemCount, RevealMode revealMode) noexcept;
+    inline float CalculateStaggeredProgress(float progress, size_t index,
+        size_t itemCount, float staggerFraction,
+        StaggerOrder order = StaggerOrder::Forward) noexcept;
 
     struct AnimationContext
     {
@@ -38,6 +49,8 @@ namespace Animation
         AnimationCurve curve = AnimationCurve::Linear;
         AnimationStyle style = AnimationStyle::None;
         RevealMode revealMode = RevealMode::Simultaneous;
+        float staggerFraction = 0.0f;
+        StaggerOrder staggerOrder = StaggerOrder::Forward;
     };
 
     struct RenderState
@@ -46,6 +59,8 @@ namespace Animation
         float alpha = 1.0f;
         AnimationStyle style = AnimationStyle::None;
         RevealMode revealMode = RevealMode::Simultaneous;
+        float staggerFraction = 0.0f;
+        StaggerOrder staggerOrder = StaggerOrder::Forward;
 
         float GetItemProgress(size_t index, size_t itemCount) const
         {
@@ -53,8 +68,13 @@ namespace Animation
             {
                 return 1.0f;
             }
-            return CalculateUnitProgress(progress, index, itemCount,
-                revealMode);
+            return revealMode == RevealMode::Sequential
+                ? (staggerFraction > 0.0f
+                    ? CalculateStaggeredProgress(progress, index, itemCount,
+                        staggerFraction, staggerOrder)
+                    : CalculateUnitProgress(progress,index,itemCount,revealMode))
+                : CalculateUnitProgress(progress, index, itemCount,
+                    revealMode);
         }
 
         float GetItemAlpha(size_t index, size_t itemCount) const
@@ -79,6 +99,37 @@ namespace Animation
             clampedProgress * static_cast<float>(itemCount)
                 - static_cast<float>(index),
             0.0f, 1.0f);
+    }
+
+    inline float CalculateStaggeredProgress(float progress, size_t index,
+        size_t itemCount, float staggerFraction, StaggerOrder order) noexcept
+    {
+        const float p = std::clamp(std::isfinite(progress) ? progress : 0.0f,
+            0.0f, 1.0f);
+        if (itemCount == 0 || index >= itemCount) return 0.0f;
+        if (itemCount == 1) return p;
+        const float stagger = std::clamp(
+            std::isfinite(staggerFraction) ? staggerFraction : 0.0f,
+            0.0f, 0.95f);
+        std::size_t rank = index;
+        if (order == StaggerOrder::Reverse) rank = itemCount - 1u - index;
+        else if (order == StaggerOrder::CenterOut)
+        {
+            const double center = (static_cast<double>(itemCount) - 1.0) * 0.5;
+            std::vector<std::size_t> indices(itemCount);
+            for (std::size_t i = 0; i < itemCount; ++i) indices[i] = i;
+            std::stable_sort(indices.begin(), indices.end(),
+                [center](std::size_t a, std::size_t b)
+                {
+                    return std::abs(static_cast<double>(a) - center) <
+                        std::abs(static_cast<double>(b) - center);
+                });
+            rank = static_cast<std::size_t>(std::find(indices.begin(),
+                indices.end(), index) - indices.begin());
+        }
+        const float delay = stagger * static_cast<float>(rank) /
+            static_cast<float>(itemCount - 1u);
+        return std::clamp((p - delay) / (1.0f - stagger), 0.0f, 1.0f);
     }
 
     inline float Evaluate(AnimationCurve curve, float progress)

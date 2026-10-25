@@ -19,6 +19,7 @@ NodeKind ResolveNodeKind(std::string_view typeIdentity) noexcept
     if (typeIdentity == "output") return NodeKind::Output;
     if (typeIdentity == "composite") return NodeKind::Composite;
     if (typeIdentity == "statistics") return NodeKind::Statistics;
+    if (typeIdentity == "relation-sampling") return NodeKind::RelationSampling;
     if (typeIdentity == "transition") return NodeKind::Transition;
     return NodeKind::Unknown;
 }
@@ -37,6 +38,7 @@ EditorTarget DefaultEditorTarget(NodeKind kind) noexcept
     case NodeKind::Output: return EditorTarget::Inspector;
     case NodeKind::Composite: return EditorTarget::Composite;
     case NodeKind::Statistics: return EditorTarget::Analysis;
+    case NodeKind::RelationSampling: return EditorTarget::RelationSampling;
     case NodeKind::Transition: return EditorTarget::Transition;
     default: return EditorTarget::None;
     }
@@ -55,6 +57,7 @@ std::string_view EditorTargetTitle(EditorTarget target) noexcept
     case EditorTarget::Matrix: return "Matrix";
     case EditorTarget::Composite: return "Composite";
     case EditorTarget::Inspector: return "Inspector";
+    case EditorTarget::RelationSampling: return "Relation Sampling";
     case EditorTarget::Transition: return "Transition";
     default: return {};
     }

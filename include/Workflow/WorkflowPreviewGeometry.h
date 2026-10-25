@@ -73,4 +73,19 @@ struct HostedPreviewGeometry
         (maximum - minimum) * plot.width;
     return std::isfinite(result) ? std::optional<double>{result} : std::nullopt;
 }
+
+[[nodiscard]] inline std::optional<double> PreviewClientYToMathematicalY(
+    double clientY, const PreviewRect& plot, double minimum,
+    double maximum) noexcept
+{
+    if (!std::isfinite(clientY) || !std::isfinite(minimum) ||
+        !std::isfinite(maximum) || !(maximum > minimum) || !plot.IsValid())
+        return std::nullopt;
+    const double clamped = (std::clamp)(clientY,
+        static_cast<double>(plot.y), static_cast<double>(plot.Bottom()));
+    const double t = (static_cast<double>(plot.Bottom()) - clamped) /
+        static_cast<double>(plot.height);
+    const double result = minimum + t * (maximum - minimum);
+    return std::isfinite(result) ? std::optional<double>{result} : std::nullopt;
+}
 }

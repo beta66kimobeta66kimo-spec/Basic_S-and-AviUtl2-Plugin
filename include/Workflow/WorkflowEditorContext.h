@@ -24,6 +24,7 @@ enum class NodeKind
     Output,
     Composite,
     Statistics,
+    RelationSampling,
     Transition
 };
 
@@ -39,6 +40,7 @@ enum class EditorTarget
     Matrix,
     Composite,
     Inspector,
+    RelationSampling,
     Transition
 };
 
@@ -48,6 +50,7 @@ enum class EditorTarget
     return target == EditorTarget::Data || target == EditorTarget::Chart ||
         target == EditorTarget::Function || target == EditorTarget::Style ||
         target == EditorTarget::Animation || target == EditorTarget::Analysis ||
+        target == EditorTarget::RelationSampling ||
         target == EditorTarget::Transition;
 }
 

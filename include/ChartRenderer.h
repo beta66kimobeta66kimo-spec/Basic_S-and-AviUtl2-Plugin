@@ -1,9 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <windows.h>
 
-#include "filter2.h"
 #include "Color.h"
 #include "Animation/AnimationTypes.h"
 #include "ICanvas.h"

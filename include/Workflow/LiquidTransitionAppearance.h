@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CrossVisualTransitionRuntime.h"
+#include "TransitionMotionGrammar.h"
 #include "TransitionPresentation.h"
 
 namespace Workflow
@@ -19,4 +20,20 @@ namespace Workflow
     const TransitionGeometryInput& target, double easedProgress,
     TransitionStrategySelection strategySelection,
     const TransitionAppearanceSettings& appearance);
+
+[[nodiscard]] CrossVisualTransitionFrame EvaluatePresentedTransition(
+    const UniversalVisualTransitionPlan& plan,
+    const TransitionGeometryInput& source,
+    const TransitionGeometryInput& target, double easedProgress,
+    TransitionStrategySelection strategySelection,
+    const TransitionAppearanceSettings& appearance,
+    const TransitionMotionSettings& motion);
+
+[[nodiscard]] CrossVisualTransitionFrame EvaluatePresentedTransition(
+    const UniversalVisualTransitionPlan& plan,
+    const TransitionGeometryInput& source,
+    const TransitionGeometryInput& target, double easedProgress,
+    TransitionStrategySelection strategySelection,
+    const TransitionAppearanceSettings& appearance,
+    const MotionPlan& motionPlan);
 }

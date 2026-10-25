@@ -1,7 +1,13 @@
 #pragma once
 
 #include "BezierCurve.h"
+#include "ColorRule.h"
 #include "FunctionAnalysis.h"
+#include "FunctionEditorWindow.h"
+#include "MathematicalRelation.h"
+#include "RelationDatasetSampling.h"
+#include "DatasetChartAdapter.h"
+#include "ResolvedChartPresentation.h"
 #include "AnalysisAnimation.h"
 #include "Workflow/WorkflowEditorContext.h"
 #include "Workflow/WorkflowInstanceState.h"
@@ -14,18 +20,71 @@
 #endif
 #include <windows.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
+#if defined(BASIC_S_PR98_T2_DIAGNOSTICS)
+enum class HostedTransitionPreviewPhase : std::size_t
+{
+    CandidateMapping,
+    StoreCopy,
+    InputResolution,
+    GeometryGeneration,
+    TransitionEvaluation,
+    Rasterization,
+    RgbaFlatten,
+    DibPresentation,
+    TotalPresentation,
+    Count
+};
+
+struct HostedTransitionPreviewStatistics
+{
+    std::size_t sampleCount = 0;
+    double averageMilliseconds = 0.0;
+    double p95Milliseconds = 0.0;
+    double maximumMilliseconds = 0.0;
+};
+
+struct HostedTransitionPreviewDiagnosticSnapshot
+{
+    std::array<HostedTransitionPreviewStatistics,
+        static_cast<std::size_t>(HostedTransitionPreviewPhase::Count)> phases{};
+    HostedTransitionPreviewStatistics timerIntervals;
+    HostedTransitionPreviewStatistics invalidationIntervals;
+    HostedTransitionPreviewStatistics presentationEntryIntervals;
+    HostedTransitionPreviewStatistics presentationCompleteIntervals;
+    HostedTransitionPreviewStatistics drawItemDurations;
+    HostedTransitionPreviewStatistics progressLagPercent;
+    std::uint64_t timerCallbacks = 0;
+    std::uint64_t invalidationRequests = 0;
+    std::uint64_t coalescedInvalidations = 0;
+    std::uint64_t presentations = 0;
+    std::uint64_t activePresentations = 0;
+    std::uint64_t repeatedProgressPresentations = 0;
+    int lastWidth = 0;
+    int lastHeight = 0;
+};
+
+void ResetHostedTransitionPreviewDiagnostics() noexcept;
+void RecordHostedTransitionPreviewPhase(HostedTransitionPreviewPhase phase,
+    double milliseconds) noexcept;
+[[nodiscard]] HostedTransitionPreviewDiagnosticSnapshot
+    GetHostedTransitionPreviewDiagnostics();
+#endif
+
 enum class WorkflowStyleProperty : std::uint64_t
 {
     PrimaryColor = 1ull << 0,
     BorderColor = 1ull << 1,
     BorderWidth = 1ull << 2,
-    Opacity = 1ull << 3
+    Opacity = 1ull << 3,
+    ColorMode = 1ull << 4,
+    Palette = 1ull << 5
 };
 
 enum class WorkflowAnimationProperty : std::uint64_t
@@ -64,6 +123,27 @@ struct WorkflowProjectionPageValues
     int xMode = 0;
     int valueMode = 0;
     int chartType = 0;
+    bool datasetConnected = false;
+    DataModel::DatasetChartMapping datasetChartMapping;
+    std::vector<DataModel::DatasetColumn> datasetColumns;
+    std::wstring datasetInspectionText;
+    std::size_t datasetRowCount = 0;
+    bool datasetOperationsAvailable = false;
+    std::wstring datasetMappingStatus;
+    std::wstring datasetPipelineStatus;
+    DataModel::DatasetParallelPresentationSelection datasetPresentationView;
+    struct DatasetPresentationViewOption
+    {
+        std::string stableIdentity;
+        std::wstring displayName;
+    };
+    std::vector<DatasetPresentationViewOption> datasetPresentationViews;
+    // Hosted Data View playback is transient presentation state. The source
+    // mapping and elapsed time are supplied only to RenderPreview; neither is
+    // committed to the Workflow document or persisted.
+    bool datasetViewTransitionActive = false;
+    DataModel::DatasetChartMapping datasetViewTransitionSourceMapping;
+    double datasetViewTransitionElapsedMilliseconds = 0.0;
     int width = 600;
     int height = 400;
     int barBaselineMode = 0;
@@ -85,6 +165,8 @@ struct WorkflowProjectionPageValues
     double distributionExtent = 4.0;
     double kdeManualBandwidth = 1.0;
     std::uint32_t primaryColor = 0x003769B9;
+    ColorRules::ColorMode colorMode = ColorRules::ColorMode::Custom;
+    std::uint32_t palette = 0;
     std::uint32_t borderColor = 0;
     double borderWidth = 1.0;
     double opacity = 100.0;
@@ -111,6 +193,11 @@ struct WorkflowProjectionPageValues
     double axisTitleSize = 15.0;
     int axisTitleColorMode = 0;
     std::uint32_t axisTitleColor = 0x00FFFFFF;
+    int xAxisPosition = 0;
+    int yAxisPosition = 0;
+    double xAxisCustomValue = 0.0;
+    double yAxisCustomValue = 0.0;
+    int axisTitlePosition = 0;
     int backgroundImageEnabled = 0;
     std::wstring backgroundImagePath;
     int backgroundImageFitMode = 0;
@@ -153,6 +240,15 @@ struct WorkflowProjectionPageValues
     double outlierIqrThreshold = 1.5;
     double outlierZThreshold = 3.0;
     double outlierSize = 8.0;
+    int curveEnabled = 0;
+    int curveModel = 0;
+    int curveFitMode = 0;
+    int polynomialDegree = 2;
+    int movingAverageWindow = 3;
+    double manualCurveCoefficients[6]{0.0, 1.0, 0.0, 0.0, 0.0, 0.0};
+    std::uint32_t curveColor = 0x008E44AD;
+    double curveWidth = 2.0;
+    double curveOpacity = 100.0;
     int animationEnabled = 0;
     int animationMode = 0;
     int animationEasing = 0;
@@ -170,6 +266,9 @@ struct WorkflowProjectionPageValues
     double observedHostProgress = 100.0;
     bool hostProgressAvailable = false;
     SerializedAnimationCurve animationCurve = DefaultAnimationCurve();
+    FunctionEditorDocument functionDocument;
+    // Kept as a projection/render convenience; the shared document is the
+    // sole definition draft authority.
     std::wstring functionExpression = L"sin(x)";
     double functionXMin = -10.0;
     double functionXMax = 10.0;
@@ -181,6 +280,10 @@ struct WorkflowProjectionPageValues
     double functionOpacity = 100.0;
     int functionShowAsymptotes = 1;
     MathematicalAnalysisState functionAnalysis;
+    Mathematics::RelationSamplingSpecification relationSampling;
+    std::wstring relationSamplingPreview;
+    std::size_t relationSamplingRowCount = 0;
+    bool relationSamplingPreviewTruncated = false;
     int transitionMode = 1;
     double transitionProgress = 0.0;
     int transitionEasing = 0;
@@ -197,6 +300,58 @@ struct WorkflowProjectionPageValues
     int transitionLiquidQuality = static_cast<int>(
         Workflow::LiquidQuality::Automatic);
     double transitionSplitMergeEvent = 50.0;
+    int transitionMotionProfile = static_cast<int>(
+        Workflow::MotionProfile::Balanced);
+    double transitionMotionStagger = 15.0;
+    int mathematicalAnimationMode = static_cast<int>(
+        Mathematics::MathematicalAnimationMode::None);
+    int mathematicalConstructionStyle = static_cast<int>(
+        Mathematics::FormulaConstructionStyle::Semantic);
+    double mathematicalFormulaStepDelay = 0.05;
+    int mathematicalMatrixCellOrder = static_cast<int>(
+        Mathematics::MatrixCellOrder::RowMajor);
+    double mathematicalMatrixCellStepDelay = 0.05;
+    double mathematicalFrameElementOffset = 0.0;
+    int matrixTransformationSource = static_cast<int>(
+        Mathematics::MatrixTransformationSource::Custom);
+    double matrixA = 1.0, matrixB = 0.0, matrixC = 0.0, matrixD = 1.0;
+    std::wstring matrixExpressionA = L"1";
+    std::wstring matrixExpressionB = L"0";
+    std::wstring matrixExpressionC = L"0";
+    std::wstring matrixExpressionD = L"1";
+    double matrixRotationDegrees = 90.0;
+    double matrixScaleX = 2.0, matrixScaleY = 0.5;
+    int matrixShearAxis = static_cast<int>(Mathematics::MatrixShearAxis::X);
+    double matrixShearFactor = 1.0;
+    int matrixReflectionAxis = static_cast<int>(
+        Mathematics::MatrixReflectionAxis::X);
+    int matrixShowReferenceAxes = 1, matrixShowReferenceGrid = 1;
+    int matrixShowBasisVectors = 1, matrixShowBasisGrid = 0;
+    int matrixShowObject = 1, matrixShowSourceGhost = 1;
+    int matrixShape = static_cast<int>(Mathematics::LinearTransformShape::UnitSquare);
+    int matrixGridExtent = 4;
+    int matrixObjectType = static_cast<int>(
+        Mathematics::MatrixTransformObjectType::BuiltInShape);
+    double matrixPointX = 1.0, matrixPointY = 1.0;
+    double matrixVectorX = 2.0, matrixVectorY = 1.0;
+    int matrixVectorOperationMode = static_cast<int>(
+        Mathematics::VectorTransformationMode::MatrixTransform);
+    double matrixVectorTargetX = 0.0, matrixVectorTargetY = 2.0;
+    std::wstring matrixFunctionExpression = L"x";
+    double matrixFunctionXMin = -4.0, matrixFunctionXMax = 4.0;
+    std::wstring matrixImagePath;
+    double matrixImageCenterX = 0.0, matrixImageCenterY = 0.0;
+    double matrixImageWidth = 2.0, matrixImageHeight = 2.0;
+    double matrixImageOpacity = 100.0;
+    std::wstring matrixCurrentReadout;
+    Mathematics::MatrixTransformationSequence matrixTransformationSequence;
+    Mathematics::MatrixTransformationStepId matrixSelectedStepId = 0;
+    Mathematics::MatrixTransformationStepId matrixActiveStepId = 0;
+    std::wstring matrixSequenceSummary;
+    Mathematics::MatrixCalculationSequence matrixCalculationSequence;
+    Mathematics::CalculationOperationId matrixCalculationSelectedOperationId = 0;
+    Mathematics::CalculationOperationId matrixCalculationActiveOperationId = 0;
+    std::wstring matrixCalculationSummary;
     std::wstring transitionSourceName;
     std::wstring transitionTargetName;
     std::wstring transitionSourceDetail;
@@ -210,9 +365,18 @@ struct WorkflowProjectionPageValues
     Workflow::PreviewRect functionPreviewPlot;
     double functionPreviewXMinimum = 0.0;
     double functionPreviewXMaximum = 0.0;
+    double functionPreviewYMinimum = 0.0;
+    double functionPreviewYMaximum = 0.0;
+    double functionPreviewIndependentMinimum = 0.0;
+    double functionPreviewIndependentMaximum = 0.0;
+    Mathematics::RelationProjectionKind functionPreviewProjection =
+        Mathematics::RelationProjectionKind::Unsupported;
     bool functionPreviewInteractionValid = false;
     HDC previewHdc = nullptr;
     RECT previewRect{};
+    // Transient caller-owned presentation storage. It is supplied only while
+    // rendering the hosted preview and is never canonical editor state.
+    std::vector<std::uint32_t>* previewDibPixels = nullptr;
 };
 
 enum class WorkflowProjectionPageEvent
@@ -220,8 +384,10 @@ enum class WorkflowProjectionPageEvent
     Load,
     Apply,
     PreviewStateChanged,
+    MathematicalAnimationModeChanged,
     RenderPreview,
-    ImportData
+    ImportData,
+    EditDataOperations
 };
 
 using WorkflowProjectionPageCallback = bool (*)(WorkflowProjectionPageEvent,

@@ -9,6 +9,8 @@
 
 namespace FunctionSampling
 {
+using FunctionEvaluator = std::function<FunctionExpression::EvaluationResult(
+    double)>;
 enum class FunctionAsymptoteKind { Vertical, Horizontal };
 enum class FunctionAsymptoteDirection
 {
@@ -101,5 +103,7 @@ struct FunctionSampleResult
 
 bool IsValidFunctionSamplingRequest(const FunctionSamplingRequest& request) noexcept;
 FunctionSampleResult SampleFunction(const FunctionExpression::ExpressionAst& expression,
+    const FunctionSamplingRequest& request);
+FunctionSampleResult SampleFunctionEvaluator(const FunctionEvaluator& evaluator,
     const FunctionSamplingRequest& request);
 }

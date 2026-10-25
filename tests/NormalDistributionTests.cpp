@@ -205,7 +205,9 @@ void TestCanonicalMetadataAndRegressions()
     static_assert(static_cast<int>(ChartType::BoxPlot) == 4);
     static_assert(static_cast<int>(ChartType::Heatmap) == 5);
     static_assert(static_cast<int>(ChartType::NormalDistribution) == 6);
-    for (int value = 0; value <= 6; ++value)
+    static_assert(static_cast<int>(ChartType::Area) == 7);
+    static_assert(static_cast<int>(ChartType::StackedArea) == 8);
+    for (int value = 0; value <= 8; ++value)
     {
         ChartType parsed = ChartType::Bar;
         Require(IsSupportedChartTypeValue(value) &&
@@ -214,7 +216,6 @@ void TestCanonicalMetadataAndRegressions()
             "all appended ChartType values remain supported");
     }
     Require(!IsSupportedChartTypeValue(-1) &&
-        !IsSupportedChartTypeValue(7) &&
         !IsSupportedChartTypeValue(99),
         "unsupported ChartType values remain invalid");
     int parsedHostType = -1;

@@ -51,6 +51,10 @@ namespace Animation
         context.revealMode = settings.mode == 6
             ? RevealMode::Sequential
             : RevealModeFromItemValue(settings.revealMode);
+        context.staggerFraction = settings.staggerFraction;
+        context.staggerOrder = settings.staggerOrder;
+        if (settings.staggerFraction > 0.0f)
+            context.revealMode = RevealMode::Sequential;
         if (context.style == AnimationStyle::CenterExpand && !settings.polarChart && !settings.lineChart)
         {
             context.style = AnimationStyle::Grow;

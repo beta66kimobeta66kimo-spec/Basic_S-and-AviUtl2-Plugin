@@ -141,7 +141,29 @@ bool AviUtlRenderBackend::DrawFormalText(const TextDrawCommand& command)
 bool AviUtlRenderBackend::DrawImageResource(const ImageResource& resource,
     const ImagePlacement& placement, double alpha)
 {
-    if (!ready || !resource.IsValid() || !placement.valid || alpha <= 0.0 ||
+    if (!placement.valid || !resource.IsValid()) return false;
+    const auto& d=placement.destination;
+    const float u0=static_cast<float>(placement.source.left/resource.width);
+    const float v0=static_cast<float>(placement.source.top/resource.height);
+    const float u1=static_cast<float>(placement.source.right/resource.width);
+    const float v1=static_cast<float>(placement.source.bottom/resource.height);
+    return DrawImageResourceQuadUv(resource, {{{d.left,d.top},{d.right,d.top},
+        {d.right,d.bottom},{d.left,d.bottom}}},
+        {{{u0,v0},{u1,v0},{u1,v1},{u0,v1}}},alpha);
+}
+
+bool AviUtlRenderBackend::DrawImageResourceQuad(const ImageResource& resource,
+    const std::array<std::pair<double, double>, 4>& quad, double alpha)
+{
+    return DrawImageResourceQuadUv(resource,quad,
+        {{{0.0f,0.0f},{1.0f,0.0f},{1.0f,1.0f},{0.0f,1.0f}}},alpha);
+}
+
+bool AviUtlRenderBackend::DrawImageResourceQuadUv(const ImageResource& resource,
+    const std::array<std::pair<double,double>,4>& quad,
+    const std::array<std::pair<float,float>,4>& uv,double alpha)
+{
+    if (!ready || !resource.IsValid() || alpha <= 0.0 ||
         video == nullptr || video->create_image_resource == nullptr ||
         video->get_image_resource_texture2d == nullptr ||
         video->draw_poly_to_resource == nullptr)
@@ -163,16 +185,12 @@ bool AviUtlRenderBackend::DrawImageResource(const ImageResource& resource,
     {
         return false;
     }
-    const float u0=static_cast<float>(placement.source.left/resource.width);
-    const float v0=static_cast<float>(placement.source.top/resource.height);
-    const float u1=static_cast<float>(placement.source.right/resource.width);
-    const float v1=static_cast<float>(placement.source.bottom/resource.height);
     const float a=static_cast<float>((std::clamp)(alpha,0.0,1.0));
-    const auto& d=placement.destination;
-    const VERTEX_TEXTURE vertices[4]={{TransformX(static_cast<float>(d.left)),TransformY(static_cast<float>(d.top)),0,u0,v0,a},
-        {TransformX(static_cast<float>(d.right)),TransformY(static_cast<float>(d.top)),0,u1,v0,a},
-        {TransformX(static_cast<float>(d.right)),TransformY(static_cast<float>(d.bottom)),0,u1,v1,a},
-        {TransformX(static_cast<float>(d.left)),TransformY(static_cast<float>(d.bottom)),0,u0,v1,a}};
+    const VERTEX_TEXTURE vertices[4]={
+        {TransformX(static_cast<float>(quad[0].first)),TransformY(static_cast<float>(quad[0].second)),0,uv[0].first,uv[0].second,a},
+        {TransformX(static_cast<float>(quad[1].first)),TransformY(static_cast<float>(quad[1].second)),0,uv[1].first,uv[1].second,a},
+        {TransformX(static_cast<float>(quad[2].first)),TransformY(static_cast<float>(quad[2].second)),0,uv[2].first,uv[2].second,a},
+        {TransformX(static_cast<float>(quad[3].first)),TransformY(static_cast<float>(quad[3].second)),0,uv[3].first,uv[3].second,a}};
 
     // The Basic_S chart is rendered into the current object image established
     // by set_image_data().  draw_poly() targets the Host framebuffer instead,
@@ -458,62 +476,54 @@ bool AviUtlRenderBackend::EnsureVertexBuffer(size_t requiredVertexCount)
     return true;
 }
 
-void AviUtlRenderBackend::DrawPolygon(
-    VERTEX_TYPE type,
-    const void* vertices,
-    int vertexCount,
-    LPCWSTR texture
-)
+void AviUtlRenderBackend::DrawColoredPrimitives(
+    RenderPrimitiveType type,
+    const RenderColorVertex* vertices,
+    std::size_t vertexCount)
 {
-    if (!ready || vertices == nullptr || vertexCount <= 0)
+    if (!ready || vertices == nullptr ||
+        !IsValidRenderPrimitiveCount(type, vertexCount))
     {
         return;
     }
 
-    const auto* colorVertices = static_cast<const VERTEX_COLOR*>(vertices);
-
-    if (type == VERTEX_TYPE::TRIANGLE_COLOR && vertexCount % 3 == 0)
+    if (type == RenderPrimitiveType::TriangleList)
     {
         DrawColorVertices(
-            colorVertices,
+            vertices,
             vertexCount,
             D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
         );
         return;
     }
 
-    if (type != VERTEX_TYPE::QUAD_COLOR || vertexCount % 4 != 0)
-    {
-        return;
-    }
-
     triangleVertices.clear();
     triangleVertices.reserve(static_cast<size_t>(vertexCount / 4) * 6);
 
-    for (int index = 0; index < vertexCount; index += 4)
+    for (std::size_t index = 0; index < vertexCount; index += 4)
     {
-        triangleVertices.push_back(colorVertices[index]);
-        triangleVertices.push_back(colorVertices[index + 1]);
-        triangleVertices.push_back(colorVertices[index + 2]);
-        triangleVertices.push_back(colorVertices[index]);
-        triangleVertices.push_back(colorVertices[index + 2]);
-        triangleVertices.push_back(colorVertices[index + 3]);
+        triangleVertices.push_back(vertices[index]);
+        triangleVertices.push_back(vertices[index + 1]);
+        triangleVertices.push_back(vertices[index + 2]);
+        triangleVertices.push_back(vertices[index]);
+        triangleVertices.push_back(vertices[index + 2]);
+        triangleVertices.push_back(vertices[index + 3]);
     }
 
     DrawColorVertices(
         triangleVertices.data(),
-        static_cast<int>(triangleVertices.size()),
+        triangleVertices.size(),
         D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
     );
 }
 
 void AviUtlRenderBackend::DrawColorVertices(
-    const VERTEX_COLOR* vertices,
-    int vertexCount,
+    const RenderColorVertex* vertices,
+    std::size_t vertexCount,
     D3D11_PRIMITIVE_TOPOLOGY topology
 )
 {
-    const size_t count = static_cast<size_t>(vertexCount);
+    const size_t count = vertexCount;
     const size_t maxVertexCount =
         (std::numeric_limits<UINT>::max)() / sizeof(BackendVertex);
     if (count > maxVertexCount || !EnsureVertexBuffer(count))
@@ -526,10 +536,10 @@ void AviUtlRenderBackend::DrawColorVertices(
     const float halfWidth = static_cast<float>(outputWidth) * 0.5f;
     const float halfHeight = static_cast<float>(outputHeight) * 0.5f;
 
-    for (int index = 0; index < vertexCount; ++index)
+    for (std::size_t index = 0; index < vertexCount; ++index)
     {
-        const VERTEX_COLOR& vertex = vertices[index];
-        backendVertices[static_cast<size_t>(index)] = {
+        const RenderColorVertex& vertex = vertices[index];
+        backendVertices[index] = {
             TransformX(vertex.x) / halfWidth,
             -TransformY(vertex.y) / halfHeight,
             0.0f,

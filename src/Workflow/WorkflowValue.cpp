@@ -13,6 +13,7 @@ bool IsKnownValueType(ValueType type) noexcept
     switch (type)
     {
     case ValueType::Scalar:
+    case ValueType::MathematicalRelation:
     case ValueType::Series:
     case ValueType::Matrix:
     case ValueType::Dataset:

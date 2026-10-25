@@ -13,6 +13,9 @@
 #include "Workflow/WorkflowCanvasScene.h"
 #include "Workflow/WorkflowWorkspaceTabs.h"
 #include "Workflow/WorkflowNodeLibrary.h"
+#include "Workflow/WorkflowPresentationHistory.h"
+#include "Workflow/WorkflowShortcutRouting.h"
+#include "Workflow/WorkflowWin32Layout.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -22,9 +25,13 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <fstream>
+#include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +62,7 @@ constexpr int kAddAnimationId = 41021;
 constexpr int kAddStatisticalAnalysisId = 41022;
 constexpr int kAddFunctionId = 41023;
 constexpr int kAddTransitionId = 41024;
+constexpr int kAddRelationSamplingId = 41025;
 constexpr int kRenameId = 41010;
 constexpr int kPropertiesId = 41011;
 constexpr int kDisconnectAllId = 41012;
@@ -63,7 +71,20 @@ constexpr int kDisconnectBaseId = 42000;
 constexpr int kAddToSectionBaseId = 43000;
 constexpr int kRemoveFromSectionId = 44000;
 constexpr int kFitSectionId = 44001;
+constexpr int kCollapseSectionId = 44002;
+constexpr int kMergeSectionsId = 44003;
+constexpr int kCreateSectionFromSelectionId = 44004;
+constexpr int kEdgeAutoRouteId = 44005;
+constexpr int kEdgeManualRouteId = 44006;
+constexpr int kEdgeAddControlPointId = 44019;
+constexpr int kEdgeRemoveControlPointId = 44020;
+constexpr int kEdgeResetRouteId = 44007;
+constexpr int kFitSelectionId = 44008;
+constexpr int kDuplicateSelectionId = 44009;
+constexpr int kAlignBaseId = 44100;
+constexpr int kDistributeBaseId = 44110;
 constexpr UINT kFinishRenameMessage = WM_APP + 43;
+constexpr UINT kHostedShortcutMessage = WM_APP + 44;
 constexpr int kExportFormatId = 41100;
 constexpr int kExportBackgroundId = 41101;
 constexpr int kExportGridId = 41102;
@@ -72,6 +93,7 @@ constexpr int kExportScaleVectorId = 41104;
 constexpr int kExportRangeId = 41105;
 constexpr int kExportConfirmId = 41106;
 constexpr int kExportCancelId = 41107;
+
 constexpr int kExportFormatLabelId = 41108;
 constexpr int kExportBackgroundLabelId = 41109;
 constexpr int kExportGridLabelId = 41110;
@@ -101,12 +123,16 @@ constexpr int kNodeLibraryScrollId = 41310;
 constexpr UINT_PTR kNodeLibraryAnimationTimerId = 41311;
 
 enum class DragMode { None, Node, ResizeNode, Section, ResizeSection,
-    Pan, Marquee, Connection };
+    RouteHandle, Pan, Marquee, Connection };
 enum class ResizeEdge { None, Right, Bottom, Corner };
 
 struct WindowState
 {
     WorkflowCanvasModel* model = nullptr;
+    std::unique_ptr<WorkflowPresentationHistory> ownedPresentationHistory;
+    WorkflowPresentationHistory* presentationHistory = nullptr;
+    WorkflowHistoryCommandCallback historyCommand = nullptr;
+    void* historyContext = nullptr;
     WorkflowNavigateCallback navigate = nullptr;
     void* navigateContext = nullptr;
     RECT left{};
@@ -120,7 +146,9 @@ struct WindowState
     ResizeEdge resizeEdge = ResizeEdge::None;
     std::set<NodeId> selectedNodes;
     std::optional<WorkflowSectionId> selectedSection;
+    std::set<WorkflowSectionId> selectedSections;
     std::optional<ConnectionId> selectedConnection;
+    std::optional<WorkflowConnectionPresentation::Handle> routeHandle;
     POINT marqueeStart{};
     POINT marqueeCurrent{};
     bool marqueeActive = false;
@@ -150,22 +178,181 @@ struct WindowState
     std::vector<TabHitRegion> tabHitRegions;
     NodeLibraryState nodeLibraryState{};
     NodeLibraryLayout nodeLibraryLayout{};
+    std::uint64_t nodeLibraryLayoutRevision = 0;
+    std::uint64_t nodeLibraryPaintRevision = 0;
     RECT nodeLibraryViewport{};
+    int nodeLibraryHotId = 0;
+    int nodeLibraryPressedId = 0;
+    bool nodeLibraryTrackingLeave = false;
     ULONGLONG nodeLibraryAnimationTick = 0;
+#if defined(_DEBUG)
+    std::vector<std::string> nodeLibraryDiagnostics;
+#endif
 };
 
 struct WindowCreateArguments
 {
+    WorkflowCanvasModel* model = nullptr;
     WorkflowNavigateCallback navigate = nullptr;
     void* navigateContext = nullptr;
+    WorkflowPresentationHistory* externalHistory = nullptr;
+    WorkflowHistoryCommandCallback historyCommand = nullptr;
+    void* historyContext = nullptr;
 };
 
 HWND g_window = nullptr;
 std::unique_ptr<WorkflowCanvasModel> g_model;
 
 void RefreshPresentationControls(HWND window, WindowState& state);
+void RemoveWorkspaceTabsForNode(HWND window, WindowState& state,
+    const NodeId& nodeId);
+void ClearSelection(WindowState& state);
+void ActivateWorkspaceTab(HWND window, WindowState& state,
+    WorkflowWorkspaceTabId tabId);
+void CloseWorkspaceTab(HWND window, WindowState& state,
+    WorkflowWorkspaceTabId tabId);
+
+bool ExecutePresentationEdit(WindowState& state, std::string label,
+    const std::function<bool()>& mutation, bool canonicalMutation = true)
+{
+    if (!canonicalMutation)
+        return mutation && mutation();
+    const bool changed = state.presentationHistory &&
+        state.presentationHistory->Execute(std::move(label), mutation);
+    if (changed && canonicalMutation && state.navigate)
+        state.navigate(WorkflowWindowEvent::PersistentPresentationChanged,
+            state.model->Session().Current(), state.model->InstanceStore(),
+            state.model->Runtime(), nullptr, "", state.navigateContext);
+    return changed;
+}
+
+void NotifyStructuralMutation(WindowState& state)
+{
+    if (!state.navigate) return;
+    state.navigate(WorkflowWindowEvent::GraphBindingChanged,
+        state.model->Session().Current(), state.model->InstanceStore(),
+        state.model->Runtime(), nullptr, "", state.navigateContext);
+}
+
+void ReconcileAfterHistoryRestore(HWND window, WindowState& state)
+{
+    for (auto iterator = state.selectedNodes.begin();
+        iterator != state.selectedNodes.end();)
+        if (!state.model->Runtime().Graph().FindNode(*iterator))
+            iterator = state.selectedNodes.erase(iterator);
+        else ++iterator;
+    if (state.selectedConnection && !state.model->Runtime().Graph().FindConnection(
+            *state.selectedConnection))
+        state.selectedConnection.reset();
+    state.routeHandle.reset();
+    for (auto iterator = state.selectedSections.begin();
+        iterator != state.selectedSections.end();)
+        if (!state.model->Sections().contains(*iterator))
+            iterator = state.selectedSections.erase(iterator);
+        else ++iterator;
+    if (state.selectedSection &&
+        !state.model->Sections().contains(*state.selectedSection))
+        state.selectedSection.reset();
+
+    std::vector<NodeId> staleTabs;
+    for (const auto& tab : state.workspaceTabs.Tabs())
+        if (tab.nodeId && !state.model->Runtime().Graph().FindNode(*tab.nodeId))
+            staleTabs.push_back(*tab.nodeId);
+    for (const auto& nodeId : staleTabs)
+        RemoveWorkspaceTabsForNode(window, state, nodeId);
+    state.model->Session().Reconcile();
+    RefreshPresentationControls(window, state);
+}
+
+bool ExecuteWorkflowShortcut(HWND window, WindowState& state,
+    WorkflowShortcutCommand command)
+{
+    if (command == WorkflowShortcutCommand::ActivateNextTab ||
+        command == WorkflowShortcutCommand::ActivatePreviousTab)
+    {
+        if (state.workspaceTabs.ActivateNext(
+                command == WorkflowShortcutCommand::ActivatePreviousTab))
+            ActivateWorkspaceTab(window, state, state.workspaceTabs.ActiveId());
+        return true;
+    }
+    if (command == WorkflowShortcutCommand::CloseTab)
+    {
+        CloseWorkspaceTab(window, state, state.workspaceTabs.ActiveId());
+        return true;
+    }
+    if (command != WorkflowShortcutCommand::Undo &&
+        command != WorkflowShortcutCommand::Redo)
+    {
+        return false;
+    }
+    const bool changed = state.historyCommand
+        ? state.historyCommand(command == WorkflowShortcutCommand::Redo,
+            state.historyContext)
+        : command == WorkflowShortcutCommand::Redo
+            ? state.presentationHistory->Redo() : state.presentationHistory->Undo();
+    if (changed)
+    {
+        ReconcileAfterHistoryRestore(window, state);
+        if (state.historyCommand && state.navigate)
+            state.navigate(WorkflowWindowEvent::HistoryRestored,
+                state.model->Session().Current(), state.model->InstanceStore(),
+                state.model->Runtime(), nullptr, "", state.navigateContext);
+        else
+            NotifyStructuralMutation(state);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+    return true;
+}
+
+bool DeleteSelectedNodes(HWND window, WindowState& state)
+{
+    if (state.selectedNodes.empty()) return false;
+    const std::vector<NodeId> nodes(
+        state.selectedNodes.begin(), state.selectedNodes.end());
+    std::vector<bool> outputNodes;
+    outputNodes.reserve(nodes.size());
+    for (const auto& nodeId : nodes)
+    {
+        const WorkflowNode* node = state.model->Runtime().Graph().FindNode(nodeId);
+        if (!node) return false;
+        outputNodes.push_back(node->TypeIdentity() == "output");
+    }
+
+    const bool changed = state.presentationHistory &&
+        state.presentationHistory->Execute("Delete nodes", [&]
+        {
+            for (const auto& nodeId : nodes)
+                if (!state.model->DeleteNode(nodeId)) return false;
+            return true;
+        });
+    if (!changed) return false;
+
+    for (const auto& nodeId : nodes)
+        RemoveWorkspaceTabsForNode(window, state, nodeId);
+    ClearSelection(state);
+    if (state.navigate)
+        for (std::size_t index = 0; index < nodes.size(); ++index)
+            state.navigate(outputNodes[index] ? WorkflowWindowEvent::OutputDeleted :
+                    WorkflowWindowEvent::NodeDeleted,
+                state.model->Session().Current(), state.model->InstanceStore(),
+                state.model->Runtime(), &nodes[index], "", state.navigateContext);
+    RefreshPresentationControls(window, state);
+    InvalidateRect(window, nullptr, FALSE);
+    return true;
+}
 void DrawTextLine(HDC dc, const std::wstring& text, RECT rectangle,
     COLORREF color, UINT format);
+
+bool NodeLibraryOverlayEnabled() noexcept
+{
+#if defined(_DEBUG)
+    wchar_t value[8]{};
+    return GetEnvironmentVariableW(L"BASIC_S_NODE_LIBRARY_OVERLAY", value,
+        static_cast<DWORD>(std::size(value))) != 0 && value[0] != L'0';
+#else
+    return false;
+#endif
+}
 
 double DpiScale(HWND window) noexcept
 {
@@ -203,6 +390,8 @@ int NodeControlId(WorkflowNodeFactoryKind kind) noexcept
     case WorkflowNodeFactoryKind::Animation: return kAddAnimationId;
     case WorkflowNodeFactoryKind::StatisticalAnalysis:
         return kAddStatisticalAnalysisId;
+    case WorkflowNodeFactoryKind::RelationSampling:
+        return kAddRelationSamplingId;
     case WorkflowNodeFactoryKind::MatrixSource: return kAddMatrixSourceId;
     case WorkflowNodeFactoryKind::MatrixOperation: return kAddMatrixOperationId;
     case WorkflowNodeFactoryKind::Heatmap: return kAddHeatmapId;
@@ -227,6 +416,48 @@ UIStringKey NodeLibraryCategoryStringKey(NodeLibraryCategory category) noexcept
         return UIStringKey::NodeLibraryCompositionOutput;
     default: return UIStringKey::NodeLibraryData;
     }
+}
+
+UIStringKey NodeLibraryNodeStringKey(WorkflowNodeFactoryKind kind) noexcept
+{
+    switch (kind)
+    {
+    case WorkflowNodeFactoryKind::Data: return UIStringKey::Data;
+    case WorkflowNodeFactoryKind::Chart: return UIStringKey::Chart;
+    case WorkflowNodeFactoryKind::Function: return UIStringKey::WorkflowFunction;
+    case WorkflowNodeFactoryKind::Style: return UIStringKey::Style;
+    case WorkflowNodeFactoryKind::Animation: return UIStringKey::Animation;
+    case WorkflowNodeFactoryKind::StatisticalAnalysis:
+        return UIStringKey::NodeLibraryAnalysis;
+    case WorkflowNodeFactoryKind::RelationSampling:
+        return UIStringKey::RelationSampling;
+    case WorkflowNodeFactoryKind::MatrixSource: return UIStringKey::MatrixSource;
+    case WorkflowNodeFactoryKind::MatrixOperation:
+        return UIStringKey::MatrixOperationNode;
+    case WorkflowNodeFactoryKind::Heatmap: return UIStringKey::Heatmap;
+    case WorkflowNodeFactoryKind::Composite: return UIStringKey::Composite;
+    case WorkflowNodeFactoryKind::Transition: return UIStringKey::Transition;
+    case WorkflowNodeFactoryKind::Output: return UIStringKey::Output;
+    default: return UIStringKey::Data;
+    }
+}
+
+struct NodeLibraryHit { int id = 0; };
+
+bool Contains(const RECT& rectangle, POINT point);
+
+std::optional<NodeLibraryHit> HitNodeLibraryRow(
+    const WindowState& state, POINT point) noexcept
+{
+    if (!state.workspaceTabs.IsWorkflowActive() ||
+        !Contains(state.nodeLibraryViewport, point)) return std::nullopt;
+    const auto hit = HitTestNodeLibraryLayout(state.nodeLibraryLayout,
+        point.y - state.nodeLibraryViewport.top);
+    if (!hit) return std::nullopt;
+    const auto& row = state.nodeLibraryLayout.rows[hit->rowIndex];
+    return NodeLibraryHit{row.categoryHeader
+        ? NodeLibraryCategoryControlId(row.category)
+        : NodeControlId(row.nodeKind)};
 }
 
 std::wstring Wide(std::string_view value)
@@ -361,7 +592,8 @@ std::optional<NodeId> HitNode(const WindowState& state, POINT point)
 {
     for (auto it = state.model->Presentations().rbegin();
         it != state.model->Presentations().rend(); ++it)
-        if (Contains(NodeRect(state, it->second), point)) return it->first;
+        if (state.model->IsNodeVisible(it->first) &&
+            Contains(NodeRect(state, it->second), point)) return it->first;
     return std::nullopt;
 }
 
@@ -414,7 +646,9 @@ void ClearSelection(WindowState& state)
 {
     state.selectedNodes.clear();
     state.selectedSection.reset();
+    state.selectedSections.clear();
     state.selectedConnection.reset();
+    state.routeHandle.reset();
     state.model->Session().Clear();
     if (g_window) RefreshPresentationControls(g_window, state);
 }
@@ -422,7 +656,9 @@ void ClearSelection(WindowState& state)
 void SelectOnly(WindowState& state, const NodeId& nodeId)
 {
     state.selectedSection.reset();
+    state.selectedSections.clear();
     state.selectedConnection.reset();
+    state.routeHandle.reset();
     state.selectedNodes.clear();
     state.selectedNodes.insert(nodeId);
     (void)state.model->SelectNode(nodeId);
@@ -433,8 +669,25 @@ void SelectSectionOnly(WindowState& state, const WorkflowSectionId& sectionId)
 {
     state.selectedNodes.clear();
     state.selectedSection = sectionId;
+    state.selectedSections.clear();
+    state.selectedSections.insert(sectionId);
     state.selectedConnection.reset();
+    state.routeHandle.reset();
     state.model->Session().Clear();
+    if (g_window) RefreshPresentationControls(g_window, state);
+}
+
+void ToggleSectionSelection(WindowState& state, const WorkflowSectionId& sectionId)
+{
+    state.selectedNodes.clear();
+    state.selectedConnection.reset();
+    state.routeHandle.reset();
+    state.model->Session().Clear();
+    if (state.selectedSections.contains(sectionId))
+        state.selectedSections.erase(sectionId);
+    else state.selectedSections.insert(sectionId);
+    state.selectedSection = state.selectedSections.empty()
+        ? std::nullopt : std::optional<WorkflowSectionId>{sectionId};
     if (g_window) RefreshPresentationControls(g_window, state);
 }
 
@@ -442,6 +695,9 @@ void SelectConnectionOnly(WindowState& state, const ConnectionId& connectionId)
 {
     state.selectedNodes.clear();
     state.selectedSection.reset();
+    state.selectedSections.clear();
+    if (!state.selectedConnection || *state.selectedConnection != connectionId)
+        state.routeHandle.reset();
     state.selectedConnection = connectionId;
     state.model->Session().Clear();
     if (g_window) RefreshPresentationControls(g_window, state);
@@ -450,7 +706,9 @@ void SelectConnectionOnly(WindowState& state, const ConnectionId& connectionId)
 void ToggleSelection(WindowState& state, const NodeId& nodeId)
 {
     state.selectedSection.reset();
+    state.selectedSections.clear();
     state.selectedConnection.reset();
+    state.routeHandle.reset();
     if (state.selectedNodes.contains(nodeId))
     {
         state.selectedNodes.erase(nodeId);
@@ -470,7 +728,8 @@ void ApplyMarqueeSelection(WindowState& state, bool additive)
     if (!additive) ClearSelection(state);
     const RECT marquee = MarqueeRect(state);
     for (const auto& [nodeId, presentation] : state.model->Presentations())
-        if (Intersects(NodeRect(state, presentation), marquee))
+        if (state.model->IsNodeVisible(nodeId) &&
+            Intersects(NodeRect(state, presentation), marquee))
         {
             state.selectedNodes.insert(nodeId);
             (void)state.model->SelectNode(nodeId);
@@ -480,10 +739,13 @@ void ApplyMarqueeSelection(WindowState& state, bool additive)
 void SelectAllNodes(WindowState& state)
 {
     state.selectedSection.reset();
+    state.selectedSections.clear();
     state.selectedConnection.reset();
+    state.routeHandle.reset();
     state.selectedNodes.clear();
     for (const auto& [nodeId, presentation] : state.model->Presentations())
     {
+        if (!state.model->IsNodeVisible(nodeId)) continue;
         (void)presentation;
         state.selectedNodes.insert(nodeId);
         (void)state.model->SelectNode(nodeId);
@@ -495,14 +757,21 @@ void PasteClipboard(WindowState& state)
 {
     if (state.clipboard.empty()) return;
     const double offset = 24.0 * static_cast<double>(++state.pasteCount);
-    const auto pasted = state.model->CloneNodes(state.clipboard, {offset, offset});
-    if (pasted.empty()) return;
+    std::vector<NodeId> pasted;
+    const bool changed = state.presentationHistory &&
+        state.presentationHistory->Execute("Paste nodes", [&]
+        {
+            pasted = state.model->CloneNodes(state.clipboard, {offset, offset});
+            return !pasted.empty();
+        });
+    if (!changed || pasted.empty()) return;
     state.selectedNodes.clear();
     for (const auto& nodeId : pasted)
     {
         state.selectedNodes.insert(nodeId);
         (void)state.model->SelectNode(nodeId);
     }
+    NotifyStructuralMutation(state);
     InvalidateRect(g_window, nullptr, FALSE);
 }
 
@@ -516,6 +785,8 @@ std::optional<PortHit> HitPort(const WindowState& state, POINT point)
 {
     const int radius = ResolveWorkflowCanvasPresentation(
         state.model->Viewport().Zoom(), DpiScale(g_window)).portHitRadius;
+    std::optional<PortHit> nearest;
+    long long nearestDistance = (std::numeric_limits<long long>::max)();
     for (const auto& [nodeId, presentation] : state.model->Presentations())
     {
         const WorkflowNode* node = state.model->Runtime().Graph().FindNode(nodeId);
@@ -524,11 +795,17 @@ std::optional<PortHit> HitPort(const WindowState& state, POINT point)
         {
             const POINT center = PortPoint(state, presentation, *node, port);
             const int dx = point.x - center.x, dy = point.y - center.y;
-            if (IsWithinWorkflowHitRadius(dx, dy, radius))
-                return PortHit{nodeId, port.id, port.direction};
+            if (!IsWithinWorkflowHitRadius(dx, dy, radius)) continue;
+            const long long distance = static_cast<long long>(dx) * dx +
+                static_cast<long long>(dy) * dy;
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearest = PortHit{nodeId, port.id, port.direction};
+            }
         }
     }
-    return std::nullopt;
+    return nearest;
 }
 
 std::optional<ConnectionId> HitConnection(const WindowState& state, POINT point)
@@ -537,24 +814,38 @@ std::optional<ConnectionId> HitConnection(const WindowState& state, POINT point)
         state.model->Viewport().Zoom(), DpiScale(g_window)).connectionHitRadius;
     for (const auto& [id, connection] : state.model->Runtime().Graph().Connections())
     {
-        const auto source = state.model->Presentations().find(connection.sourceNodeId);
-        const auto target = state.model->Presentations().find(connection.targetNodeId);
-        if (source == state.model->Presentations().end() ||
-            target == state.model->Presentations().end()) continue;
-        const auto sourcePoint = PortPoint(state, source->second,
-            connection.sourceNodeId, connection.sourcePortId);
-        const auto targetPoint = PortPoint(state, target->second,
-            connection.targetNodeId, connection.targetPortId);
-        if (!sourcePoint || !targetPoint) continue;
-        const auto route = CalculateWorkflowConnectionRoute(
-            {static_cast<double>(sourcePoint->x), static_cast<double>(sourcePoint->y)},
-            {static_cast<double>(targetPoint->x), static_cast<double>(targetPoint->y)},
-            state.model->ConnectionStyle(id),
-            40.0 * state.model->Viewport().Zoom());
-        if (HitTestWorkflowConnectionRoute(route,
-            {static_cast<double>(point.x), static_cast<double>(point.y)},
-            static_cast<double>(hitRadius))) return id;
+        const auto presentation = ResolveWorkflowConnectionPresentation(
+            *state.model, connection, EditorTransform(state));
+        const WorkflowPoint hit{static_cast<double>(point.x),
+            static_cast<double>(point.y)};
+        if (!presentation.visible) continue;
+        if (presentation.curveSegments.empty())
+        {
+            if (HitTestWorkflowConnectionRoute(presentation.route, hit,
+                static_cast<double>(hitRadius))) return id;
+        }
+        else for (const auto& segment : presentation.curveSegments)
+            if (HitTestWorkflowConnectionRoute(segment, hit,
+                static_cast<double>(hitRadius))) return id;
     }
+    return std::nullopt;
+}
+
+std::optional<WorkflowConnectionPresentation::Handle> HitSelectedRouteHandle(
+    const WindowState& state, POINT point)
+{
+    if (!state.selectedConnection) return std::nullopt;
+    const auto* connection = state.model->Runtime().Graph().FindConnection(
+        *state.selectedConnection);
+    if (!connection) return std::nullopt;
+    const auto presentation = ResolveWorkflowConnectionPresentation(
+        *state.model, *connection, EditorTransform(state));
+    const int radius = ResolveWorkflowCanvasPresentation(
+        state.model->Viewport().Zoom(), DpiScale(g_window)).portHitRadius;
+    for (const auto& handle : presentation.manualHandles)
+        if (IsWithinWorkflowHitRadius(point.x - static_cast<int>(std::lround(
+            handle.point.x)), point.y - static_cast<int>(std::lround(
+            handle.point.y)), radius)) return handle;
     return std::nullopt;
 }
 
@@ -621,7 +912,8 @@ void ShowPresentationControls(HWND window, WindowState& state)
         showConnection ? SW_SHOW : SW_HIDE);
 }
 
-void LayoutPresentationControls(HWND window, const WindowState& state)
+void LayoutPresentationControls(HWND window, const WindowState& state,
+    Workflow::WindowLayoutTransaction& layoutTransaction)
 {
     const int x = state.right.left + Scaled(window, 14);
     const int width = (std::max)(
@@ -632,8 +924,8 @@ void LayoutPresentationControls(HWND window, const WindowState& state)
     int y = state.workspaceContent.top + Scaled(window, 52);
     const auto move = [&](int id, int left, int top, int controlWidth, int height)
     {
-        MoveWindow(GetDlgItem(window, id), left, top,
-            (std::max)(controlWidth, 0), (std::max)(height, 0), TRUE);
+        layoutTransaction.Move(GetDlgItem(window, id), left, top,
+            (std::max)(controlWidth, 0), (std::max)(height, 0));
     };
     move(kSectionAppearanceLabelId, x, y, width, labelHeight); y += labelHeight + gap;
     move(kSectionTitleLabelId, x, y, width, labelHeight); y += labelHeight;
@@ -665,11 +957,13 @@ void LayoutPresentationControls(HWND window, const WindowState& state)
 
 void SetWorkflowControlsVisible(HWND window, WindowState& state, bool visible)
 {
-    constexpr int coreIds[]{kAddDataId, kAddChartId, kAddFunctionId,
-        kAddTransitionId, kAddStyleId,
-        kAddAnimationId, kAddStatisticalAnalysisId, kAddMatrixSourceId,
-        kAddMatrixOperationId, kAddHeatmapId, kAddCompositeId, kAddOutputId,
-        kAddSectionId, kFitAllId, kShortcutsId, kExportWorkflowId,
+    // Node-library rows and its scrollbar deliberately are not handled here.
+    // ApplyNodeLibraryPresentation() is their single visibility authority: it
+    // commits geometry and visibility from one layout/tab snapshot.  Having
+    // this tab helper also call ShowWindow() used to overwrite that commit and
+    // made identical layout revisions alternate between shown and hidden.
+    constexpr int coreIds[]{kAddSectionId, kFitAllId, kShortcutsId,
+        kExportWorkflowId,
         kNavigateId, kRunId, kApplyFormalId, kClearFormalId};
     constexpr int presentationIds[]{kSectionAppearanceLabelId,
         kSectionTitleLabelId, kSectionTitleEditId, kSectionBackgroundLabelId,
@@ -683,12 +977,6 @@ void SetWorkflowControlsVisible(HWND window, WindowState& state, bool visible)
         kConnectionStyleComboId};
     for (const int id : coreIds)
         ShowWindow(GetDlgItem(window, id), visible ? SW_SHOW : SW_HIDE);
-    for (std::size_t index = 0;
-        index < static_cast<std::size_t>(NodeLibraryCategory::Count); ++index)
-        ShowWindow(GetDlgItem(window, kNodeLibraryCategoryBaseId +
-            static_cast<int>(index)), visible ? SW_SHOW : SW_HIDE);
-    ShowWindow(GetDlgItem(window, kNodeLibraryScrollId),
-        visible && state.nodeLibraryLayout.maximumScroll > 0 ? SW_SHOW : SW_HIDE);
     if (!visible)
         for (const int id : presentationIds)
             ShowWindow(GetDlgItem(window, id), SW_HIDE);
@@ -753,94 +1041,116 @@ void DrawWorkspaceTabs(HWND window, const WindowState& state, HDC dc)
     }
 }
 
-void ApplyNodeLibraryPresentation(HWND window, WindowState& state)
+void ApplyNodeLibraryPresentation(HWND window, WindowState& state,
+    bool invalidate = true)
 {
-    const int leftX = state.nodeLibraryViewport.left;
     const int viewportTop = state.nodeLibraryViewport.top;
     const int viewportBottom = state.nodeLibraryViewport.bottom;
-    const int controlWidth = (std::max)(static_cast<int>(
-        state.nodeLibraryViewport.right - state.nodeLibraryViewport.left), 0);
     state.nodeLibraryLayout = CalculateNodeLibraryLayout(
         viewportBottom - viewportTop, static_cast<int>(GetDpiForWindow(window)),
         state.nodeLibraryState, state.nodeLibraryLayout.scrollOffset);
     const bool libraryVisible = state.workspaceTabs.IsWorkflowActive();
-    std::vector<HWND> libraryControls;
-    libraryControls.reserve(static_cast<std::size_t>(
-        NodeLibraryCategory::Count) + 12);
-    for (std::size_t index = 0;
-        index < static_cast<std::size_t>(NodeLibraryCategory::Count); ++index)
-        if (HWND control = GetDlgItem(window, kNodeLibraryCategoryBaseId +
-            static_cast<int>(index))) libraryControls.push_back(control);
-    for (const WorkflowNodeFactoryKind kind : {
-        WorkflowNodeFactoryKind::Data, WorkflowNodeFactoryKind::Chart,
-        WorkflowNodeFactoryKind::Function,
-        WorkflowNodeFactoryKind::Style, WorkflowNodeFactoryKind::Animation,
-        WorkflowNodeFactoryKind::StatisticalAnalysis,
-        WorkflowNodeFactoryKind::MatrixSource,
-        WorkflowNodeFactoryKind::MatrixOperation,
-        WorkflowNodeFactoryKind::Heatmap,
-        WorkflowNodeFactoryKind::Composite,
-        WorkflowNodeFactoryKind::Transition,
-        WorkflowNodeFactoryKind::Output})
-        if (HWND control = GetDlgItem(window, NodeControlId(kind)))
-            libraryControls.push_back(control);
-
-    struct Placement
-    {
-        HWND control = nullptr;
-        int top = 0;
-        int height = 0;
-        bool visible = false;
-    };
-    std::vector<Placement> placements;
-    placements.reserve(state.nodeLibraryLayout.rows.size());
-    for (const auto& row : state.nodeLibraryLayout.rows)
-    {
-        const int id = row.categoryHeader
-            ? NodeLibraryCategoryControlId(row.category)
-            : NodeControlId(row.nodeKind);
-        if (id == 0) continue;
-        const int top = viewportTop + row.top -
-            state.nodeLibraryLayout.scrollOffset;
-        const bool visible = libraryVisible &&
-            NodeLibraryRowIntersectsViewport(row, state.nodeLibraryLayout);
-        placements.push_back({GetDlgItem(window, id), top, row.height, visible});
-    }
     const int scrollbarWidth = Scaled(window, 16);
     HWND libraryScroll = GetDlgItem(window, kNodeLibraryScrollId);
     const bool showScrollbar = libraryVisible &&
         state.nodeLibraryLayout.maximumScroll > 0;
-    HDWP positions = BeginDeferWindowPos(static_cast<int>(
-        libraryControls.size() + 1));
-    for (HWND control : libraryControls)
+    struct NativePlacement
     {
-        const auto found = std::find_if(placements.begin(), placements.end(),
-            [control](const Placement& value) { return value.control == control; });
-        const bool visible = found != placements.end() && found->visible;
-        const int top = found != placements.end() ? found->top : viewportTop;
-        const int height = found != placements.end() ? found->height : 0;
-        const UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER |
-            SWP_NOCOPYBITS | SWP_NOREDRAW |
-            (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
-        if (positions)
-            positions = DeferWindowPos(positions, control, nullptr, leftX, top,
-                controlWidth, height, flags);
-        else
-            SetWindowPos(control, nullptr, leftX, top, controlWidth, height,
-                flags);
-    }
+        HWND control = nullptr;
+        int left = 0;
+        int top = 0;
+        int width = 0;
+        int height = 0;
+        UINT flags = 0;
+    };
+    std::vector<NativePlacement> nativePlacements;
+    nativePlacements.reserve(1);
     const UINT scrollFlags = SWP_NOACTIVATE | SWP_NOZORDER |
         SWP_NOOWNERZORDER | SWP_NOCOPYBITS | SWP_NOREDRAW |
         (showScrollbar ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
+    nativePlacements.push_back({libraryScroll,
+        state.nodeLibraryViewport.right, viewportTop, scrollbarWidth,
+        viewportBottom - viewportTop, scrollFlags});
+
+    SetLastError(ERROR_SUCCESS);
+    HDWP positions = BeginDeferWindowPos(static_cast<int>(
+        nativePlacements.size()));
+    const bool deferStarted = positions != nullptr;
+    bool deferFailed = false;
+    bool deferCommitted = false;
+    DWORD deferError = deferStarted ? ERROR_SUCCESS : GetLastError();
     if (positions)
-        positions = DeferWindowPos(positions, libraryScroll, nullptr,
-            state.nodeLibraryViewport.right, viewportTop, scrollbarWidth,
-            viewportBottom - viewportTop, scrollFlags);
-    else
-        SetWindowPos(libraryScroll, nullptr, state.nodeLibraryViewport.right,
-            viewportTop, scrollbarWidth, viewportBottom - viewportTop,
-            scrollFlags);
-    if (positions) EndDeferWindowPos(positions);
+    {
+        for (const auto& placement : nativePlacements)
+        {
+            if (!placement.control) continue;
+            SetLastError(ERROR_SUCCESS);
+            HDWP next = DeferWindowPos(positions, placement.control, nullptr,
+                placement.left, placement.top, placement.width,
+                placement.height, placement.flags);
+            if (!next)
+            {
+                deferFailed = true;
+                deferError = GetLastError();
+                positions = nullptr;
+                break;
+            }
+            positions = next;
+        }
+        if (!deferFailed)
+        {
+            SetLastError(ERROR_SUCCESS);
+            deferCommitted = EndDeferWindowPos(positions) != FALSE;
+            if (!deferCommitted) deferError = GetLastError();
+        }
+    }
+    const bool fallbackApplied = !deferStarted || deferFailed ||
+        !deferCommitted;
+    if (fallbackApplied)
+        for (const auto& placement : nativePlacements)
+            if (placement.control)
+                SetWindowPos(placement.control, nullptr, placement.left,
+                    placement.top, placement.width, placement.height,
+                    placement.flags);
+    ++state.nodeLibraryLayoutRevision;
+    if (state.nodeLibraryLayoutRevision == 0)
+        state.nodeLibraryLayoutRevision = 1;
+#if defined(_DEBUG)
+    if (state.nodeLibraryDiagnostics.size() < 32)
+    {
+        std::ostringstream line;
+        line << "revision=" << state.nodeLibraryLayoutRevision
+            << " workflowActive=" << (libraryVisible ? 1 : 0)
+            << " parentStyleVisible=" << ((GetWindowLongPtrW(window,
+                GWL_STYLE) & WS_VISIBLE) != 0 ? 1 : 0)
+            << " parentShown=" << (IsWindowVisible(window) ? 1 : 0)
+            << " deferStarted=" << (deferStarted ? 1 : 0)
+            << " deferFailed=" << (deferFailed ? 1 : 0)
+            << " deferCommitted=" << (deferCommitted ? 1 : 0)
+            << " fallback=" << (fallbackApplied ? 1 : 0)
+            << " deferError=" << deferError
+            << " viewport=" << state.nodeLibraryViewport.left << ','
+            << state.nodeLibraryViewport.top << ','
+            << state.nodeLibraryViewport.right << ','
+            << state.nodeLibraryViewport.bottom
+            << " content=" << state.nodeLibraryLayout.contentHeight
+            << " scroll=" << state.nodeLibraryLayout.scrollOffset
+            << " max=" << state.nodeLibraryLayout.maximumScroll;
+        for (const auto& row : state.nodeLibraryLayout.rows)
+        {
+            const auto projected = ProjectNodeLibraryRowToViewport(row,
+                state.nodeLibraryLayout, viewportTop);
+            line << " |id=" << (row.categoryHeader
+                    ? NodeLibraryCategoryControlId(row.category)
+                    : NodeControlId(row.nodeKind))
+                << ":paint=" << projected.top << ',' << projected.height
+                << ":clip=" << projected.clipTop << ','
+                << projected.clipBottom
+                << ":visible=" << (projected.visible ? 1 : 0);
+        }
+        state.nodeLibraryDiagnostics.push_back(line.str());
+    }
+#endif
     SCROLLINFO scrollInfo{sizeof(scrollInfo), SIF_PAGE | SIF_POS | SIF_RANGE};
     scrollInfo.nMin = 0;
     scrollInfo.nMax = (std::max)(state.nodeLibraryLayout.contentHeight - 1, 0);
@@ -850,8 +1160,9 @@ void ApplyNodeLibraryPresentation(HWND window, WindowState& state)
     SetScrollInfo(libraryScroll, SB_CTL, &scrollInfo, TRUE);
     RECT repaint = state.nodeLibraryViewport;
     repaint.right += scrollbarWidth;
-    RedrawWindow(window, &repaint, nullptr,
-        RDW_INVALIDATE | RDW_NOERASE | RDW_ALLCHILDREN);
+    if (invalidate)
+        RedrawWindow(window, &repaint, nullptr,
+            RDW_INVALIDATE | RDW_NOERASE | RDW_ALLCHILDREN);
 }
 
 void Layout(HWND window, WindowState& state)
@@ -889,7 +1200,15 @@ void Layout(HWND window, WindowState& state)
         3 * actionGap;
     state.nodeLibraryViewport = {leftX, firstY,
         leftX + leftButtonWidth, (std::max)(firstY, actionsY - Scaled(window, 10))};
-    ApplyNodeLibraryPresentation(window, state);
+    ApplyNodeLibraryPresentation(window, state, false);
+
+    Workflow::WindowLayoutTransaction layoutTransaction(28);
+    const auto MoveWindow = [&](HWND control, int x, int y, int controlWidth,
+        int controlHeight, BOOL) noexcept
+    {
+        layoutTransaction.Move(control, x, y, controlWidth, controlHeight);
+        return TRUE;
+    };
 
     MoveWindow(GetDlgItem(window, kAddSectionId), leftX, actionsY,
         leftButtonWidth + scrollbarWidth, buttonHeight, TRUE);
@@ -909,10 +1228,16 @@ void Layout(HWND window, WindowState& state)
     moveTo(kApplyFormalId, layout.upperAction);
     moveTo(kRunId, layout.lowerAction);
     moveTo(kClearFormalId, layout.lowerAction);
-    LayoutPresentationControls(window, state);
+    LayoutPresentationControls(window, state, layoutTransaction);
+    (void)layoutTransaction.Commit();
     SetMatrixEditorHostedBounds(state.workspaceContent);
     SetCompositeEditorHostedBounds(state.workspaceContent);
     SetWorkflowProjectionPageHostedBounds(state.workspaceContent);
+    // Commit every remaining native child position first, then publish one
+    // coherent parent presentation. Node Library rows themselves are painted
+    // by the parent from NodeLibraryLayout; only its native scrollbar remains.
+    RedrawWindow(window, nullptr, nullptr,
+        RDW_INVALIDATE | RDW_NOERASE | RDW_ALLCHILDREN);
 }
 
 std::wstring ColorCaption(WorkflowPresentationColor color)
@@ -972,7 +1297,9 @@ bool UpdateSelectedSectionStyle(HWND window, WindowState& state,
     if (found == state.model->Sections().end()) return false;
     WorkflowSectionStyle style = found->second.style;
     update(style);
-    if (!state.model->SetSectionStyle(*state.selectedSection, style)) return false;
+    const WorkflowSectionId sectionId = *state.selectedSection;
+    if (!ExecutePresentationEdit(state, "Change section style", [&] {
+        return state.model->SetSectionStyle(sectionId, style); })) return false;
     RefreshPresentationControls(window, state);
     InvalidateRect(window, nullptr, FALSE);
     return true;
@@ -1016,8 +1343,10 @@ bool CommitPresentationEdit(HWND window, WindowState& state, int controlId)
     {
         wchar_t value[512]{};
         GetDlgItemTextW(window, controlId, value, static_cast<int>(std::size(value)));
-        const bool changed = state.model->RenameSection(
-            *state.selectedSection, Utf8(value));
+        const WorkflowSectionId sectionId = *state.selectedSection;
+        const std::string title = Utf8(value);
+        const bool changed = ExecutePresentationEdit(state, "Rename section", [&] {
+            return state.model->RenameSection(sectionId, title); });
         if (changed) InvalidateRect(window, nullptr, FALSE);
         return changed;
     }
@@ -1074,26 +1403,6 @@ void ApplyStrings(HWND window)
     if (presentationState)
         presentationState->synchronizingPresentationControls = true;
     SetWindowTextW(window, GetString(UIStringKey::Workflow).data());
-    SetWindowTextW(GetDlgItem(window, kAddDataId), GetString(UIStringKey::Data).data());
-    SetWindowTextW(GetDlgItem(window, kAddChartId), GetString(UIStringKey::Chart).data());
-    SetWindowTextW(GetDlgItem(window, kAddFunctionId),
-        GetString(UIStringKey::WorkflowFunction).data());
-    SetWindowTextW(GetDlgItem(window, kAddTransitionId),
-        GetString(UIStringKey::Transition).data());
-    SetWindowTextW(GetDlgItem(window, kAddStyleId), GetString(UIStringKey::Style).data());
-    SetWindowTextW(GetDlgItem(window, kAddAnimationId), GetString(UIStringKey::Animation).data());
-    SetWindowTextW(GetDlgItem(window, kAddStatisticalAnalysisId),
-        GetString(UIStringKey::NodeLibraryAnalysis).data());
-    SetWindowTextW(GetDlgItem(window, kAddMatrixSourceId),
-        GetString(UIStringKey::MatrixSource).data());
-    SetWindowTextW(GetDlgItem(window, kAddMatrixOperationId),
-        GetString(UIStringKey::MatrixOperationNode).data());
-    SetWindowTextW(GetDlgItem(window, kAddHeatmapId),
-        GetString(UIStringKey::Heatmap).data());
-    SetWindowTextW(GetDlgItem(window, kAddOutputId),
-        GetString(UIStringKey::Output).data());
-    SetWindowTextW(GetDlgItem(window, kAddCompositeId),
-        GetString(UIStringKey::Composite).data());
     SetWindowTextW(GetDlgItem(window, kAddSectionId),
         GetString(UIStringKey::CreateSection).data());
     SetWindowTextW(GetDlgItem(window, kFitAllId), GetString(UIStringKey::WorkflowFitAll).data());
@@ -1184,6 +1493,7 @@ WorkflowScene BuildSharedWorkflowScene(WorkflowSceneRect clip,
     const WorkflowCanvasModel& model,
     const WorkflowSceneTransform& transform, double dpiScale,
     const std::set<NodeId>* selectedNodes = nullptr,
+    const std::set<WorkflowSectionId>* selectedSections = nullptr,
     const std::optional<WorkflowSectionId>* selectedSection = nullptr,
     const std::optional<ConnectionId>* selectedConnection = nullptr,
     WorkflowPresentationTarget target = WorkflowPresentationTarget::Export,
@@ -1196,6 +1506,7 @@ WorkflowScene BuildSharedWorkflowScene(WorkflowSceneRect clip,
     options.showGrid = showGrid;
     options.target = target;
     options.selectedNodes = selectedNodes;
+    options.selectedSections = selectedSections;
     options.selectedSection = selectedSection;
     options.selectedConnection = selectedConnection;
     WorkflowSceneTextProvider text;
@@ -1213,6 +1524,7 @@ WorkflowScene BuildSharedWorkflowScene(WorkflowSceneRect clip,
 void DrawWorkflowScene(HDC dc, RECT clip, const WorkflowCanvasModel& model,
     const WorkflowSceneTransform& transform, double dpiScale,
     const std::set<NodeId>* selectedNodes = nullptr,
+    const std::set<WorkflowSectionId>* selectedSections = nullptr,
     const std::optional<WorkflowSectionId>* selectedSection = nullptr,
     const std::optional<ConnectionId>* selectedConnection = nullptr,
     WorkflowPresentationTarget target = WorkflowPresentationTarget::Export,
@@ -1222,7 +1534,7 @@ void DrawWorkflowScene(HDC dc, RECT clip, const WorkflowCanvasModel& model,
         {static_cast<double>(clip.left), static_cast<double>(clip.top),
             static_cast<double>(clip.right), static_cast<double>(clip.bottom)},
         model, transform,
-        dpiScale, selectedNodes, selectedSection, selectedConnection,
+        dpiScale, selectedNodes, selectedSections, selectedSection, selectedConnection,
         target, showGrid));
 }
 
@@ -1243,6 +1555,7 @@ void Paint(HWND window, WindowState& state)
     FillRect(dc, &state.left, side);
     FillRect(dc, &state.right, side);
     DeleteObject(side);
+    state.nodeLibraryPaintRevision = state.nodeLibraryLayoutRevision;
 
     RECT title{state.left.left + 12, 14, state.left.right - 8, 38};
     DrawTextLine(dc, std::wstring(GetString(UIStringKey::NodeLibrary)), title,
@@ -1251,11 +1564,65 @@ void Paint(HWND window, WindowState& state)
     DrawTextLine(dc, std::wstring(GetString(UIStringKey::Workflow)), workflowTitle,
         RGB(200, 205, 215));
 
+    // Node Library rows are presentation-only actions. Paint and hit-test
+    // them from the same projected layout snapshot instead of synchronizing
+    // dozens of owner-draw child HWNDs with the parent's buffered frame.
+    if (state.workspaceTabs.IsWorkflowActive())
+    {
+        const int libraryClip = SaveDC(dc);
+        IntersectClipRect(dc, state.nodeLibraryViewport.left,
+            state.nodeLibraryViewport.top, state.nodeLibraryViewport.right,
+            state.nodeLibraryViewport.bottom);
+        for (const auto& row : state.nodeLibraryLayout.rows)
+        {
+            const auto projected = ProjectNodeLibraryRowToViewport(row,
+                state.nodeLibraryLayout, state.nodeLibraryViewport.top);
+            if (!projected.visible) continue;
+            const int id = row.categoryHeader
+                ? NodeLibraryCategoryControlId(row.category)
+                : NodeControlId(row.nodeKind);
+            RECT rectangle{state.nodeLibraryViewport.left, projected.top,
+                state.nodeLibraryViewport.right,
+                projected.top + projected.height};
+            const COLORREF fillColor = state.nodeLibraryPressedId == id
+                ? WorkspaceUI::Pressed
+                : state.nodeLibraryHotId == id ? WorkspaceUI::Hover
+                : row.categoryHeader ? WorkspaceUI::Header
+                : WorkspaceUI::ControlBackground;
+            const HBRUSH fill = CreateSolidBrush(fillColor);
+            FillRect(dc, &rectangle, fill);
+            DeleteObject(fill);
+            RECT text = rectangle;
+            text.left += Scaled(window, row.categoryHeader ? 26 : 30);
+            DrawTextLine(dc, std::wstring(GetString(row.categoryHeader
+                    ? NodeLibraryCategoryStringKey(row.category)
+                    : NodeLibraryNodeStringKey(row.nodeKind))), text,
+                row.categoryHeader ? WorkspaceUI::Text
+                    : WorkspaceUI::SecondaryText,
+                DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            if (row.categoryHeader)
+            {
+                RECT marker = rectangle;
+                marker.left += Scaled(window, 7);
+                marker.right = marker.left + Scaled(window, 14);
+                const bool expanded = state.nodeLibraryState.expanded[
+                    NodeLibraryCategoryIndex(row.category)];
+                DrawTextLine(dc, expanded ? L"\u25be" : L"\u25b8", marker,
+                    WorkspaceUI::SecondaryText,
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            }
+            FrameRect(dc, &rectangle,
+                reinterpret_cast<HBRUSH>(GetStockObject(DKGRAY_BRUSH)));
+        }
+        RestoreDC(dc, libraryClip);
+    }
+
     const int canvasClip = SaveDC(dc);
     IntersectClipRect(dc, state.canvas.left, state.canvas.top,
         state.canvas.right, state.canvas.bottom);
     DrawWorkflowScene(dc, state.canvas, *state.model, EditorTransform(state),
-        DpiScale(window), &state.selectedNodes, &state.selectedSection,
+        DpiScale(window), &state.selectedNodes, &state.selectedSections,
+        &state.selectedSection,
         &state.selectedConnection,
         WorkflowPresentationTarget::Editor);
     if (state.drag == DragMode::Connection && state.connectionOrigin)
@@ -1373,6 +1740,46 @@ void Paint(HWND window, WindowState& state)
     }
     DrawWorkspaceTabs(window, state, dc);
 
+    if (NodeLibraryOverlayEnabled() && state.workspaceTabs.IsWorkflowActive())
+    {
+        const HPEN pen = CreatePen(PS_SOLID, 1, RGB(255, 96, 64));
+        const HGDIOBJ oldPen = SelectObject(dc, pen);
+        const HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+        for (const auto& row : state.nodeLibraryLayout.rows)
+        {
+            const auto projected = ProjectNodeLibraryRowToViewport(row,
+                state.nodeLibraryLayout, state.nodeLibraryViewport.top);
+            RECT rectangle{state.nodeLibraryViewport.left, projected.top,
+                state.nodeLibraryViewport.right, projected.top + projected.height};
+            Rectangle(dc, rectangle.left, rectangle.top,
+                rectangle.right, rectangle.bottom);
+            const int id = row.categoryHeader
+                ? NodeLibraryCategoryControlId(row.category)
+                : NodeControlId(row.nodeKind);
+            wchar_t label[64]{};
+            swprintf_s(label, L"%d r%llu", id,
+                static_cast<unsigned long long>(state.nodeLibraryPaintRevision));
+            DrawTextLine(dc, label, rectangle, RGB(255, 190, 160),
+                DT_RIGHT | DT_TOP | DT_SINGLELINE);
+        }
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    }
+
+#if defined(_DEBUG)
+    if (state.nodeLibraryDiagnostics.size() < 32)
+    {
+        std::ostringstream line;
+        line << "paintRevision=" << state.nodeLibraryPaintRevision
+            << " layoutRevision=" << state.nodeLibraryLayoutRevision
+            << " updateRect=" << paint.rcPaint.left << ',' << paint.rcPaint.top
+            << ',' << paint.rcPaint.right << ',' << paint.rcPaint.bottom
+            << " buffer=" << client.right << 'x' << client.bottom;
+        state.nodeLibraryDiagnostics.push_back(line.str());
+    }
+#endif
+
     BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
     SelectObject(dc, oldBitmap);
     DeleteObject(bitmap);
@@ -1383,29 +1790,42 @@ void Paint(HWND window, WindowState& state)
 void CreateAt(WindowState& state, WorkflowNodeFactoryKind kind, POINT client)
 {
     const WorkflowPoint screen = CanvasPoint(state, client);
-    const WorkflowPoint world = state.model->Viewport().ScreenToWorld(screen);
-    const auto created = state.model->CreateNode(kind, world);
-    if (created) (void)state.model->SelectNode(*created);
+    const WorkflowPoint requested = state.model->Viewport().ScreenToWorld(screen);
+    const WorkflowPoint world = state.model->AvailableInsertionPosition(
+        kind, requested);
+    std::optional<NodeId> created;
+    const bool changed = state.presentationHistory &&
+        state.presentationHistory->Execute("Create node", [&]
+        {
+            created = state.model->CreateNode(kind, world);
+            return created.has_value();
+        });
+    if (changed && created)
+    {
+        SelectOnly(state, *created);
+        NotifyStructuralMutation(state);
+    }
     else if (kind == WorkflowNodeFactoryKind::Output &&
         state.model->HasOutputNode())
         MessageBoxW(g_window, GetString(UIStringKey::OutputAlreadyExists).data(),
             GetString(UIStringKey::Workflow).data(), MB_OK | MB_ICONINFORMATION);
-    if (created && kind == WorkflowNodeFactoryKind::Output && state.navigate)
-        state.navigate(WorkflowWindowEvent::GraphBindingChanged,
-            state.model->Session().Current(), state.model->InstanceStore(),
-            state.model->Runtime(), &*created, "", state.navigateContext);
-    InvalidateRect(state.model ? g_window : nullptr, nullptr, FALSE);
+    if (changed) InvalidateRect(g_window, nullptr, FALSE);
 }
 
 void CreateSectionAt(WindowState& state, POINT client)
 {
     const WorkflowPoint world = state.model->Viewport().ScreenToWorld(
         CanvasPoint(state, client));
-    const auto created = state.model->CreateSection(world);
-    if (!created) return;
-    const std::wstring title = std::wstring(GetString(UIStringKey::Section)) + L" " +
-        std::to_wstring(state.model->Sections().size());
-    (void)state.model->RenameSection(*created, Utf8(title));
+    std::optional<WorkflowSectionId> created;
+    const bool changed = ExecutePresentationEdit(state, "Create section", [&] {
+        created = state.model->CreateSection(world);
+        if (!created) return false;
+        const std::wstring title = std::wstring(GetString(UIStringKey::Section)) + L" " +
+            std::to_wstring(state.model->Sections().size());
+        (void)state.model->RenameSection(*created, Utf8(title));
+        return true;
+    });
+    if (!changed || !created) return;
     SelectSectionOnly(state, *created);
     InvalidateRect(g_window, nullptr, FALSE);
 }
@@ -1453,7 +1873,11 @@ void FinishRename(HWND window, WindowState& state, bool commit)
                 state.navigateContext);
         }
         else if (sectionId)
-            (void)state.model->RenameSection(*sectionId, Utf8(text));
+        {
+            const std::string title = Utf8(text);
+            (void)ExecutePresentationEdit(state, "Rename section", [&] {
+                return state.model->RenameSection(*sectionId, title); });
+        }
     }
     if (edit) DestroyWindow(edit);
     InvalidateRect(window, nullptr, FALSE);
@@ -1666,6 +2090,35 @@ void NodeMenu(HWND window, WindowState& state, const NodeId& nodeId, POINT scree
     if (state.model->SectionForNode(nodeId))
         AppendMenuW(menu, MF_STRING, kRemoveFromSectionId,
             GetString(UIStringKey::RemoveFromSection).data());
+    if (state.selectedNodes.size() >= 2)
+    {
+        HMENU align = CreatePopupMenu();
+        const UIStringKey alignKeys[]{UIStringKey::AlignLeft,
+            UIStringKey::AlignHorizontalCenter, UIStringKey::AlignRight,
+            UIStringKey::AlignTop, UIStringKey::AlignVerticalCenter,
+            UIStringKey::AlignBottom};
+        for (int index = 0; index < 6; ++index)
+            AppendMenuW(align, MF_STRING, kAlignBaseId + index,
+                GetString(alignKeys[index]).data());
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(align),
+            GetString(UIStringKey::AlignSelection).data());
+        if (state.selectedNodes.size() >= 3)
+        {
+            HMENU distribute = CreatePopupMenu();
+            AppendMenuW(distribute, MF_STRING, kDistributeBaseId,
+                GetString(UIStringKey::DistributeHorizontal).data());
+            AppendMenuW(distribute, MF_STRING, kDistributeBaseId + 1,
+                GetString(UIStringKey::DistributeVertical).data());
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(distribute),
+                GetString(UIStringKey::DistributeSelection).data());
+        }
+        AppendMenuW(menu, MF_STRING, kFitSelectionId,
+            GetString(UIStringKey::FitSelection).data());
+        AppendMenuW(menu, MF_STRING, kCreateSectionFromSelectionId,
+            GetString(UIStringKey::CreateSectionFromSelection).data());
+    }
+    AppendMenuW(menu, MF_STRING, kDuplicateSelectionId,
+        GetString(UIStringKey::DuplicateSelection).data());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kDeleteId, GetString(UIStringKey::DeleteNode).data());
     const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -1675,50 +2128,86 @@ void NodeMenu(HWND window, WindowState& state, const NodeId& nodeId, POINT scree
     else if (command == kPropertiesId) Navigate(state);
     else if (command == kDisconnectAllId)
     {
-        if (state.model->DisconnectAll(nodeId) != 0 && state.navigate)
-            state.navigate(WorkflowWindowEvent::GraphBindingChanged,
-                state.model->Session().Current(), state.model->InstanceStore(),
-                state.model->Runtime(),
-                &nodeId, "", state.navigateContext);
+        const bool changed = state.presentationHistory &&
+            state.presentationHistory->Execute("Disconnect node", [&]
+            { return state.model->DisconnectAll(nodeId) != 0; });
+        if (changed) NotifyStructuralMutation(state);
     }
     else if (command == kDeleteId)
-    {
-        const WorkflowNode* deleting = state.model->Runtime().Graph().FindNode(nodeId);
-        const bool deletingOutput = deleting && deleting->TypeIdentity() == "output";
-        if (state.model->DeleteNode(nodeId))
-        {
-            if (state.navigate)
-                state.navigate(deletingOutput ? WorkflowWindowEvent::OutputDeleted :
-                        WorkflowWindowEvent::NodeDeleted,
-                    state.model->Session().Current(), state.model->InstanceStore(),
-                    state.model->Runtime(),
-                    &nodeId, "", state.navigateContext);
-            RemoveWorkspaceTabsForNode(window, state, nodeId);
-        }
-    }
+        (void)DeleteSelectedNodes(window, state);
     else if (command == kRemoveFromSectionId)
     {
-        for (const auto& selected : state.selectedNodes)
-            if (const auto sectionId = state.model->SectionForNode(selected))
-                (void)state.model->RemoveNodeFromSection(*sectionId, selected);
+        (void)ExecutePresentationEdit(state, "Remove from section", [&] {
+            bool changed = false;
+            for (const auto& selected : state.selectedNodes)
+                if (const auto sectionId = state.model->SectionForNode(selected))
+                    changed = state.model->RemoveNodeFromSection(*sectionId, selected) || changed;
+            return changed;
+        });
+    }
+    else if (command >= kAlignBaseId && command < kAlignBaseId + 6)
+    {
+        const std::vector<NodeId> nodes(
+            state.selectedNodes.begin(), state.selectedNodes.end());
+        (void)ExecutePresentationEdit(state, "Align nodes", [&] {
+            return state.model->AlignNodes(nodes,
+                static_cast<WorkflowAlignment>(command - kAlignBaseId)); });
+    }
+    else if (command == kDistributeBaseId || command == kDistributeBaseId + 1)
+    {
+        const std::vector<NodeId> nodes(
+            state.selectedNodes.begin(), state.selectedNodes.end());
+        (void)ExecutePresentationEdit(state, "Distribute nodes", [&] {
+            return state.model->DistributeNodes(nodes, command == kDistributeBaseId
+                ? WorkflowDistribution::Horizontal : WorkflowDistribution::Vertical); });
+    }
+    else if (command == kFitSelectionId)
+    {
+        const std::vector<NodeId> nodes(
+            state.selectedNodes.begin(), state.selectedNodes.end());
+        (void)ExecutePresentationEdit(state, "Fit selection", [&] {
+            return state.model->FitSelection(nodes,
+                state.canvas.right - state.canvas.left,
+                state.canvas.bottom - state.canvas.top); }, false);
+    }
+    else if (command == kDuplicateSelectionId)
+    {
+        state.clipboard.assign(state.selectedNodes.begin(), state.selectedNodes.end());
+        state.pasteCount = 0;
+        PasteClipboard(state);
+    }
+    else if (command == kCreateSectionFromSelectionId)
+    {
+        const std::vector<NodeId> nodes(
+            state.selectedNodes.begin(), state.selectedNodes.end());
+        (void)ExecutePresentationEdit(state, "Create section", [&] {
+            const auto bounds = state.model->SelectionBounds(nodes);
+            if (!bounds) return false;
+            const auto section = state.model->CreateSection(
+                {bounds->left - 28.0, bounds->top - 60.0});
+            if (!section) return false;
+            (void)state.model->AddNodesToSection(*section, nodes);
+            (void)state.model->FitSectionToContents(*section);
+            return true;
+        });
     }
     else if (command >= kAddToSectionBaseId &&
         static_cast<size_t>(command - kAddToSectionBaseId) < state.sectionMenuIds.size())
     {
         std::vector<NodeId> nodes(state.selectedNodes.begin(), state.selectedNodes.end());
-        (void)state.model->AddNodesToSection(state.sectionMenuIds[
-            static_cast<size_t>(command - kAddToSectionBaseId)], nodes);
+        (void)ExecutePresentationEdit(state, "Add to section", [&] {
+            return state.model->AddNodesToSection(state.sectionMenuIds[
+                static_cast<size_t>(command - kAddToSectionBaseId)], nodes); });
     }
     else if (command >= kDisconnectBaseId &&
         static_cast<size_t>(command - kDisconnectBaseId) < state.disconnectMenuIds.size())
     {
         const ConnectionId connectionId = state.disconnectMenuIds[
             static_cast<size_t>(command - kDisconnectBaseId)];
-        if (state.model->Disconnect(connectionId) && state.navigate)
-            state.navigate(WorkflowWindowEvent::GraphBindingChanged,
-                state.model->Session().Current(), state.model->InstanceStore(),
-                state.model->Runtime(),
-                &nodeId, "", state.navigateContext);
+        const bool changed = state.presentationHistory &&
+            state.presentationHistory->Execute("Disconnect nodes", [&]
+            { return state.model->Disconnect(connectionId); });
+        if (changed) NotifyStructuralMutation(state);
     }
     InvalidateRect(window, nullptr, FALSE);
 }
@@ -1726,11 +2215,18 @@ void NodeMenu(HWND window, WindowState& state, const NodeId& nodeId, POINT scree
 void SectionMenu(HWND window, WindowState& state,
     const WorkflowSectionId& sectionId, POINT screen)
 {
-    SelectSectionOnly(state, sectionId);
+    if (!state.selectedSections.contains(sectionId)) SelectSectionOnly(state, sectionId);
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kRenameId, GetString(UIStringKey::Rename).data());
     AppendMenuW(menu, MF_STRING, kFitSectionId,
         GetString(UIStringKey::FitSectionToContents).data());
+    const bool collapsed = state.model->Sections().at(sectionId).collapsed;
+    AppendMenuW(menu, MF_STRING, kCollapseSectionId,
+        GetString(collapsed ? UIStringKey::ExpandSection
+            : UIStringKey::CollapseSection).data());
+    if (state.selectedSections.size() >= 2)
+        AppendMenuW(menu, MF_STRING, kMergeSectionsId,
+            GetString(UIStringKey::MergeSections).data());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kDeleteId, GetString(UIStringKey::DeleteNode).data());
     const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -1738,13 +2234,82 @@ void SectionMenu(HWND window, WindowState& state,
     DestroyMenu(menu);
     if (command == kRenameId) BeginRenameSection(window, state, sectionId);
     else if (command == kFitSectionId)
-        (void)state.model->FitSectionToContents(sectionId);
+        (void)ExecutePresentationEdit(state, "Fit section", [&] {
+            return state.model->FitSectionToContents(sectionId); });
+    else if (command == kCollapseSectionId)
+        (void)ExecutePresentationEdit(state, "Collapse section", [&] {
+            return state.model->SetSectionCollapsed(sectionId, !collapsed); });
+    else if (command == kMergeSectionsId)
+    {
+        const std::vector<WorkflowSectionId> sections(
+            state.selectedSections.begin(), state.selectedSections.end());
+        std::optional<WorkflowSectionId> merged;
+        (void)ExecutePresentationEdit(state, "Merge sections", [&] {
+            merged = state.model->MergeSections(sections); return merged.has_value(); });
+        state.selectedSections.clear();
+        state.selectedSection = merged;
+        if (merged) state.selectedSections.insert(*merged);
+    }
     else if (command == kDeleteId)
     {
-        (void)state.model->DeleteSection(sectionId);
+        (void)ExecutePresentationEdit(state, "Delete section", [&] {
+            return state.model->DeleteSection(sectionId); });
         state.selectedSection.reset();
+        state.selectedSections.erase(sectionId);
     }
     InvalidateRect(window, nullptr, FALSE);
+}
+
+bool EnableManualRoute(WindowState& state, const ConnectionId& connectionId)
+{
+    const WorkflowConnection* connection =
+        state.model->Runtime().Graph().FindConnection(connectionId);
+    if (!connection) return false;
+    const auto sourcePresentation = state.model->Presentations().find(
+        connection->sourceNodeId);
+    const auto targetPresentation = state.model->Presentations().find(
+        connection->targetNodeId);
+    const WorkflowNode* sourceNode = state.model->Runtime().Graph().FindNode(
+        connection->sourceNodeId);
+    const WorkflowNode* targetNode = state.model->Runtime().Graph().FindNode(
+        connection->targetNodeId);
+    const PortDescriptor* sourcePort = sourceNode
+        ? sourceNode->FindPort(connection->sourcePortId) : nullptr;
+    const PortDescriptor* targetPort = targetNode
+        ? targetNode->FindPort(connection->targetPortId) : nullptr;
+    if (sourcePresentation == state.model->Presentations().end() ||
+        targetPresentation == state.model->Presentations().end() ||
+        !sourceNode || !targetNode || !sourcePort || !targetPort) return false;
+    const auto portAnchor = [](const NodePresentation& presentation,
+        const WorkflowNode& node, const PortDescriptor& port)
+    {
+        std::size_t index = 0, count = 0;
+        for (const auto& candidate : node.Ports())
+            if (candidate.direction == port.direction)
+            {
+                if (candidate.id == port.id) index = count;
+                ++count;
+            }
+        return CalculateNodePortAnchor(presentation, port.direction,
+            index, count, port.side);
+    };
+    const WorkflowPoint source = portAnchor(sourcePresentation->second,
+        *sourceNode, *sourcePort);
+    const WorkflowPoint target = portAnchor(targetPresentation->second,
+        *targetNode, *targetPort);
+    const WorkflowConnectionStyle style = state.model->ConnectionStyle(connectionId);
+    EdgeRoutePresentation route = state.model->ConnectionRoute(connectionId);
+    const bool missing = style == WorkflowConnectionStyle::Curve
+        ? !route.curve.has_value() : !route.orthogonal.has_value();
+    if (missing)
+    {
+        const auto materialized = MaterializeManualRoute(style, source, target,
+            CalculateWorkflowConnectionRoute(source, target, style));
+        if (style == WorkflowConnectionStyle::Curve) route.curve = materialized.curve;
+        else route.orthogonal = materialized.orthogonal;
+    }
+    route.mode = EdgeRouteMode::Manual;
+    return state.model->SetConnectionRoutePresentation(connectionId, std::move(route));
 }
 
 void EmptyMenu(HWND window, WindowState& state, POINT client, POINT screen)
@@ -1759,6 +2324,8 @@ void EmptyMenu(HWND window, WindowState& state, POINT client, POINT screen)
     AppendMenuW(add, MF_STRING, kAddAnimationId, GetString(UIStringKey::Animation).data());
     AppendMenuW(add, MF_STRING, kAddStatisticalAnalysisId,
         GetString(UIStringKey::NodeLibraryAnalysis).data());
+    AppendMenuW(add, MF_STRING, kAddRelationSamplingId,
+        GetString(UIStringKey::RelationSampling).data());
     AppendMenuW(add, MF_STRING, kAddMatrixSourceId,
         GetString(UIStringKey::MatrixSource).data());
     AppendMenuW(add, MF_STRING, kAddMatrixOperationId,
@@ -1786,6 +2353,8 @@ void EmptyMenu(HWND window, WindowState& state, POINT client, POINT screen)
     if (command == kAddAnimationId) CreateAt(state, WorkflowNodeFactoryKind::Animation, client);
     if (command == kAddStatisticalAnalysisId) CreateAt(state,
         WorkflowNodeFactoryKind::StatisticalAnalysis, client);
+    if (command == kAddRelationSamplingId) CreateAt(state,
+        WorkflowNodeFactoryKind::RelationSampling, client);
     if (command == kAddMatrixSourceId) CreateAt(state,
         WorkflowNodeFactoryKind::MatrixSource, client);
     if (command == kAddMatrixOperationId) CreateAt(state,
@@ -2113,7 +2682,7 @@ void ExportWorkflow(HWND window, WindowState& state)
         {(plan.padding - plan.worldBounds.left) * scale,
             (plan.padding - plan.worldBounds.top) * scale}, {}, scale};
     const WorkflowScene scene = BuildSharedWorkflowScene(canvas, *state.model,
-        transform, scale, nullptr, nullptr, nullptr,
+        transform, scale, nullptr, nullptr, nullptr, nullptr,
         WorkflowPresentationTarget::Export, options.showGrid);
     bool succeeded = false;
     if (options.format == WorkflowExportFormat::Png)
@@ -2145,9 +2714,20 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     {
         const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
         state = new WindowState;
-        state->model = g_model.get();
         const auto* arguments = reinterpret_cast<const WindowCreateArguments*>(
             create->lpCreateParams);
+        state->model = arguments ? arguments->model : g_model.get();
+        if (!state->model) { delete state; return -1; }
+        if (arguments && arguments->externalHistory)
+            state->presentationHistory = arguments->externalHistory;
+        else
+        {
+            state->ownedPresentationHistory =
+                std::make_unique<WorkflowPresentationHistory>(*state->model);
+            state->presentationHistory = state->ownedPresentationHistory.get();
+        }
+        state->historyCommand = arguments ? arguments->historyCommand : nullptr;
+        state->historyContext = arguments ? arguments->historyContext : nullptr;
         state->navigate = arguments ? arguments->navigate : nullptr;
         state->navigateContext = arguments ? arguments->navigateContext : nullptr;
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
@@ -2155,30 +2735,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
         InitCommonControlsEx(&commonControls);
         const HINSTANCE instance = GetModuleHandleW(nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Data", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddDataId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Chart", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddChartId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Function", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddFunctionId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Style", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddStyleId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Animation", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddAnimationId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Statistical Analysis", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddStatisticalAnalysisId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Matrix Source", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddMatrixSourceId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Matrix Operation", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddMatrixOperationId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Heatmap", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddHeatmapId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Composite", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddCompositeId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Transition", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddTransitionId)), instance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Output", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-            0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddOutputId)), instance, nullptr);
         CreateWindowExW(0, L"BUTTON", L"Create Section", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
             0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAddSectionId)), instance, nullptr);
         CreateWindowExW(0, L"BUTTON", L"Fit All", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
@@ -2195,14 +2751,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kApplyFormalId)), instance, nullptr);
         CreateWindowExW(0, L"BUTTON", L"Clear Formal Output", WS_CHILD | WS_TABSTOP,
             0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kClearFormalId)), instance, nullptr);
-        for (std::size_t index = 0;
-            index < static_cast<std::size_t>(NodeLibraryCategory::Count); ++index)
-            CreateWindowExW(0, L"BUTTON", L"",
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                0, 0, 0, 0, window,
-                reinterpret_cast<HMENU>(static_cast<INT_PTR>(
-                    kNodeLibraryCategoryBaseId + static_cast<int>(index))),
-                instance, nullptr);
         CreateWindowExW(0, L"SCROLLBAR", L"",
             WS_CHILD | SBS_VERT, 0, 0, 0, 0, window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kNodeLibraryScrollId)),
@@ -2355,56 +2903,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     reinterpret_cast<HBRUSH>(GetStockObject(GRAY_BRUSH)));
                 return TRUE;
             }
-            if (item)
-            {
-                const auto category = NodeLibraryCategoryFromControlId(
-                    static_cast<int>(item->CtlID));
-                const int nodeIds[]{kAddDataId, kAddChartId, kAddFunctionId,
-                    kAddStyleId,
-                    kAddAnimationId, kAddStatisticalAnalysisId,
-                    kAddMatrixSourceId, kAddMatrixOperationId,
-                    kAddHeatmapId, kAddCompositeId, kAddTransitionId,
-                    kAddOutputId};
-                const bool nodeButton = std::find(std::begin(nodeIds),
-                    std::end(nodeIds), static_cast<int>(item->CtlID)) !=
-                    std::end(nodeIds);
-                if (category || nodeButton)
-                {
-                    const bool pressed = (item->itemState & ODS_SELECTED) != 0;
-                    const bool hovered = (item->itemState & ODS_HOTLIGHT) != 0;
-                    const COLORREF fillColor = pressed
-                        ? WorkspaceUI::Pressed
-                        : hovered ? WorkspaceUI::Hover
-                        : category ? WorkspaceUI::Header
-                        : WorkspaceUI::ControlBackground;
-                    const HBRUSH fill = CreateSolidBrush(fillColor);
-                    FillRect(item->hDC, &item->rcItem, fill);
-                    DeleteObject(fill);
-                    RECT text = item->rcItem;
-                    text.left += Scaled(window, category ? 26 : 30);
-                    wchar_t caption[96]{};
-                    GetWindowTextW(item->hwndItem, caption,
-                        static_cast<int>(std::size(caption)));
-                    DrawTextLine(item->hDC, caption, text,
-                        category ? WorkspaceUI::Text :
-                            WorkspaceUI::SecondaryText,
-                        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-                    if (category)
-                    {
-                        const bool expanded = state->nodeLibraryState.expanded[
-                            NodeLibraryCategoryIndex(*category)];
-                        RECT marker = item->rcItem;
-                        marker.left += Scaled(window, 7);
-                        marker.right = marker.left + Scaled(window, 14);
-                        DrawTextLine(item->hDC, expanded ? L"\u25be" : L"\u25b8",
-                            marker, WorkspaceUI::SecondaryText,
-                            DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-                    }
-                    FrameRect(item->hDC, &item->rcItem,
-                        reinterpret_cast<HBRUSH>(GetStockObject(DKGRAY_BRUSH)));
-                    return TRUE;
-                }
-            }
         }
         break;
     case WM_HSCROLL:
@@ -2438,7 +2936,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             state->nodeLibraryAnimationTick = GetTickCount64();
             SetTimer(window, kNodeLibraryAnimationTimerId, 16, nullptr);
             ApplyNodeLibraryPresentation(window, *state);
-            InvalidateRect(window, &state->left, FALSE);
         }
         else if ((LOWORD(wParam) == kSectionBackgroundColorId ||
             LOWORD(wParam) == kSectionBorderColorId ||
@@ -2458,10 +2955,20 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         {
             const int selection = static_cast<int>(SendDlgItemMessageW(window,
                 kConnectionStyleComboId, CB_GETCURSEL, 0, 0));
-            if (state->model->SetConnectionStyle(*state->selectedConnection,
-                selection == 1 ? WorkflowConnectionStyle::Orthogonal
-                    : WorkflowConnectionStyle::Curve))
+            const EdgeRouteMode mode = state->model->ConnectionRoute(
+                *state->selectedConnection).mode;
+            if (ExecutePresentationEdit(*state, "Change connection style", [&] {
+                if (!state->model->SetConnectionStyle(*state->selectedConnection,
+                    selection == 1 ? WorkflowConnectionStyle::Orthogonal
+                        : WorkflowConnectionStyle::Curve)) return false;
+                if (mode == EdgeRouteMode::Manual)
+                    (void)EnableManualRoute(*state, *state->selectedConnection);
+                return true;
+            }))
+            {
+                state->routeHandle.reset();
                 InvalidateRect(window, nullptr, FALSE);
+            }
         }
         else if (LOWORD(wParam) == kAddDataId)
             CreateAt(*state, WorkflowNodeFactoryKind::Data,
@@ -2485,6 +2992,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                  (state->canvas.top + state->canvas.bottom) / 2});
         else if (LOWORD(wParam) == kAddStatisticalAnalysisId)
             CreateAt(*state, WorkflowNodeFactoryKind::StatisticalAnalysis,
+                {(state->canvas.left + state->canvas.right) / 2,
+                 (state->canvas.top + state->canvas.bottom) / 2});
+        else if (LOWORD(wParam) == kAddRelationSamplingId)
+            CreateAt(*state, WorkflowNodeFactoryKind::RelationSampling,
                 {(state->canvas.left + state->canvas.right) / 2,
                  (state->canvas.top + state->canvas.bottom) / 2});
         else if (LOWORD(wParam) == kAddMatrixSourceId)
@@ -2517,8 +3028,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                  (state->canvas.top + state->canvas.bottom) / 2});
         else if (LOWORD(wParam) == kFitAllId)
         {
-            (void)state->model->FitAll(state->canvas.right - state->canvas.left,
-                state->canvas.bottom - state->canvas.top);
+            (void)ExecutePresentationEdit(*state, "Fit all", [&] {
+                return state->model->FitAll(state->canvas.right - state->canvas.left,
+                    state->canvas.bottom - state->canvas.top); }, false);
             InvalidateRect(window, nullptr, FALSE);
         }
         else if (LOWORD(wParam) == kShortcutsId) ShowShortcutHelp(window);
@@ -2569,7 +3081,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             state->nodeLibraryLayout.scrollOffset = (std::clamp)(requested,
                 0, state->nodeLibraryLayout.maximumScroll);
             ApplyNodeLibraryPresentation(window, *state);
-            InvalidateRect(window, &state->left, FALSE);
             return 0;
         }
         break;
@@ -2583,7 +3094,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             const bool active = AdvanceNodeLibraryTransitions(
                 state->nodeLibraryState, elapsed);
             ApplyNodeLibraryPresentation(window, *state);
-            InvalidateRect(window, &state->left, FALSE);
             if (!active) KillTimer(window, kNodeLibraryAnimationTimerId);
             return 0;
         }
@@ -2605,11 +3115,37 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 }
                 return 0;
             }
+            if (const auto hit = HitNodeLibraryRow(*state, point))
+            {
+                state->nodeLibraryPressedId = hit->id;
+                state->nodeLibraryHotId = hit->id;
+                SetCapture(window);
+                InvalidateRect(window, &state->nodeLibraryViewport, FALSE);
+                return 0;
+            }
             if (!Contains(state->canvas, point)) break;
+            SetFocus(window);
+            if (const auto handle = HitSelectedRouteHandle(*state, point))
+            {
+                (void)state->presentationHistory->Begin("Edit connection route");
+                state->drag = DragMode::RouteHandle;
+                state->routeHandle = *handle;
+                SetCapture(window);
+                return 0;
+            }
             if (const auto port = HitPort(*state, point))
             {
-                if (state->model->BeginConnectionDrag(port->nodeId, port->portId))
+                const bool dragStarted = state->model->BeginConnectionDrag(
+                    port->nodeId, port->portId);
+                if (dragStarted)
                 {
+                    const bool historyStarted =
+                        state->presentationHistory->Begin("Connect nodes");
+                    if (!historyStarted)
+                    {
+                        state->model->CancelConnectionDrag();
+                        return 0;
+                    }
                     state->drag = DragMode::Connection;
                     state->connectionOrigin = std::pair{port->nodeId, port->portId};
                     state->connectionCursor = point;
@@ -2633,6 +3169,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 const ResizeEdge edge = HitResizeHandle(
                     NodeRect(*state, found->second), point, resizeRadius);
                 if (edge == ResizeEdge::None) continue;
+                (void)state->presentationHistory->Begin("Resize node");
                 state->drag = DragMode::ResizeNode;
                 state->resizeNode = nodeId;
                 state->resizeEdge = edge;
@@ -2649,6 +3186,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                         SectionRect(*state, found->second), point, resizeRadius);
                     if (edge != ResizeEdge::None)
                     {
+                        (void)state->presentationHistory->Begin("Resize section");
                         state->drag = DragMode::ResizeSection;
                         state->resizeSection = found->first;
                         state->resizeEdge = edge;
@@ -2662,6 +3200,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             {
                 if ((wParam & MK_CONTROL) != 0) ToggleSelection(*state, *node);
                 else if (!state->selectedNodes.contains(*node)) SelectOnly(*state, *node);
+                (void)state->presentationHistory->Begin("Move nodes");
                 state->drag = DragMode::Node;
                 state->dragNode = node;
                 state->lastMouse = point;
@@ -2677,7 +3216,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             }
             if (const auto section = HitSection(*state, point))
             {
-                SelectSectionOnly(*state, *section);
+                if ((wParam & MK_CONTROL) != 0)
+                    ToggleSectionSelection(*state, *section);
+                else if (!state->selectedSections.contains(*section))
+                    SelectSectionOnly(*state, *section);
+                (void)state->presentationHistory->Begin("Move section");
                 state->drag = DragMode::Section;
                 state->dragSection = section;
                 state->lastMouse = point;
@@ -2782,6 +3325,42 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 state->lastMouse = point;
                 InvalidateRect(window, nullptr, FALSE);
             }
+            else if (state->drag == DragMode::RouteHandle &&
+                state->selectedConnection && state->routeHandle)
+            {
+                auto route = state->model->ConnectionRoute(*state->selectedConnection);
+                const WorkflowPoint world = state->model->Viewport().ScreenToWorld(
+                    CanvasPoint(*state, point));
+                bool changed = false;
+                if (state->routeHandle->kind ==
+                    WorkflowConnectionPresentation::HandleKind::OrthogonalSegment)
+                {
+                    const auto* connection = state->model->Runtime().Graph().FindConnection(
+                        *state->selectedConnection);
+                    if (connection)
+                    {
+                        const auto presentation = ResolveWorkflowConnectionPresentation(
+                            *state->model, *connection, EditorTransform(*state));
+                        const std::size_t index = state->routeHandle->index;
+                        if (index + 1 < presentation.route.pointCount)
+                        {
+                            const auto a = presentation.route.points[index];
+                            const auto b = presentation.route.points[index + 1];
+                            changed = MoveOrthogonalManualSegment(route, index,
+                                std::abs(a.y - b.y) <= std::abs(a.x - b.x)
+                                    ? world.y : world.x);
+                        }
+                    }
+                }
+                else changed = MoveCurveManualHandle(route, state->routeHandle->kind,
+                    state->routeHandle->index, world);
+                if (changed)
+                {
+                    (void)state->model->SetConnectionRoutePresentation(
+                        *state->selectedConnection, std::move(route));
+                    InvalidateRect(window, &state->canvas, FALSE);
+                }
+            }
             else if (state->drag == DragMode::Pan)
             {
                 state->model->Viewport().PanBy({
@@ -2802,9 +3381,55 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 state->connectionCursor = point;
                 InvalidateRect(window, &state->canvas, FALSE);
             }
+            else
+            {
+                const auto hit = HitNodeLibraryRow(*state, point);
+                const int hot = hit ? hit->id : 0;
+                if (hot != state->nodeLibraryHotId)
+                {
+                    state->nodeLibraryHotId = hot;
+                    InvalidateRect(window, &state->nodeLibraryViewport, FALSE);
+                }
+                if (!state->nodeLibraryTrackingLeave)
+                {
+                    TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE,
+                        window, 0};
+                    state->nodeLibraryTrackingLeave =
+                        TrackMouseEvent(&tracking) != FALSE;
+                }
+            }
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        if (state)
+        {
+            state->nodeLibraryTrackingLeave = false;
+            if (state->nodeLibraryHotId != 0)
+            {
+                state->nodeLibraryHotId = 0;
+                InvalidateRect(window, &state->nodeLibraryViewport, FALSE);
+            }
         }
         return 0;
     case WM_LBUTTONUP:
+        // Capture can deliver the button-up at a newer coordinate than the
+        // last coalesced WM_MOUSEMOVE.  Materialize that final coordinate
+        // before committing history so the authoritative geometry and the
+        // last presented drag frame cannot diverge.
+        if (state && state->nodeLibraryPressedId != 0)
+        {
+            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const int pressed = std::exchange(state->nodeLibraryPressedId, 0);
+            if (GetCapture() == window) ReleaseCapture();
+            const auto hit = HitNodeLibraryRow(*state, point);
+            InvalidateRect(window, &state->nodeLibraryViewport, FALSE);
+            if (hit && hit->id == pressed)
+                SendMessageW(window, WM_COMMAND,
+                    MAKEWPARAM(static_cast<WORD>(pressed), BN_CLICKED), 0);
+            return 0;
+        }
+        if (state && state->drag != DragMode::None)
+            SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, lParam);
         if (state && state->drag == DragMode::Connection)
         {
             const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -2812,13 +3437,21 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             {
                 const auto result = state->model->CompleteConnectionDrag(
                     port->nodeId, port->portId);
-                if (result.IsValid() && state->navigate)
-                    state->navigate(WorkflowWindowEvent::GraphBindingChanged,
-                        state->model->Session().Current(), state->model->InstanceStore(),
-                        state->model->Runtime(),
-                        &port->nodeId, "", state->navigateContext);
+                if (result.IsValid())
+                {
+                    const bool committed = state->presentationHistory->Commit();
+                    if (committed)
+                        NotifyStructuralMutation(*state);
+                    else state->presentationHistory->Cancel();
+                }
+                else
+                    state->presentationHistory->Cancel();
             }
-            else state->model->CancelConnectionDrag();
+            else
+            {
+                state->model->CancelConnectionDrag();
+                state->presentationHistory->Cancel();
+            }
             state->connectionOrigin.reset();
             state->drag = DragMode::None;
             if (GetCapture() == window) ReleaseCapture();
@@ -2827,19 +3460,38 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         }
         if (state && state->drag == DragMode::Node)
         {
+            const bool changed = state->presentationHistory->Commit();
+            if (changed && state->navigate)
+                state->navigate(WorkflowWindowEvent::PersistentPresentationChanged,
+                    state->model->Session().Current(), state->model->InstanceStore(),
+                    state->model->Runtime(), nullptr, "", state->navigateContext);
             state->dragNode.reset();
             state->drag = DragMode::None;
             if (GetCapture() == window) ReleaseCapture();
             return 0;
         }
         if (state && (state->drag == DragMode::ResizeNode ||
-            state->drag == DragMode::Section || state->drag == DragMode::ResizeSection))
+            state->drag == DragMode::Section || state->drag == DragMode::ResizeSection ||
+            state->drag == DragMode::RouteHandle))
         {
+            const bool changed = state->presentationHistory->Commit();
+            if (changed && state->navigate)
+                state->navigate(WorkflowWindowEvent::PersistentPresentationChanged,
+                    state->model->Session().Current(), state->model->InstanceStore(),
+                    state->model->Runtime(), nullptr, "", state->navigateContext);
             state->resizeNode.reset();
             state->dragSection.reset();
             state->resizeSection.reset();
             state->resizeEdge = ResizeEdge::None;
             state->drag = DragMode::None;
+            if (GetCapture() == window) ReleaseCapture();
+            return 0;
+        }
+        if (state && state->drag == DragMode::Pan)
+        {
+            // Viewport panning is navigation, not a canonical document edit.
+            state->drag = DragMode::None;
+            state->spacePan = false;
             if (GetCapture() == window) ReleaseCapture();
             return 0;
         }
@@ -2859,6 +3511,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_MBUTTONUP:
         if (state && state->drag == DragMode::Pan)
         {
+            // Viewport panning is navigation, not a canonical document edit.
             state->drag = DragMode::None;
             state->spacePan = false;
             if (GetCapture() == window) ReleaseCapture();
@@ -2867,21 +3520,16 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         break;
     case WM_KEYDOWN:
         if (!state) break;
-        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && wParam == VK_TAB)
         {
-            if (state->workspaceTabs.ActivateNext(
-                (GetKeyState(VK_SHIFT) & 0x8000) != 0))
-                ActivateWorkspaceTab(window, *state,
-                    state->workspaceTabs.ActiveId());
-            return 0;
+            const auto shortcut = ResolveWorkflowShortcut(
+                (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+                (GetKeyState(VK_SHIFT) & 0x8000) != 0,
+                static_cast<std::uint32_t>(wParam), IsTextInputFocus(window));
+            if (ExecuteWorkflowShortcut(window, *state, shortcut))
+                return 0;
         }
-        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && wParam == 'W')
-        {
-            CloseWorkspaceTab(window, *state, state->workspaceTabs.ActiveId());
-            return 0;
-        }
-        if (IsTextInputFocus(window)) break;
-        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0)
+        if (!IsTextInputFocus(window) &&
+            (GetKeyState(VK_CONTROL) & 0x8000) != 0)
         {
             if (wParam == 'A')
             {
@@ -2910,48 +3558,45 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 return 0;
             }
         }
-        if (wParam == VK_DELETE)
+        if (wParam == VK_DELETE || wParam == VK_BACK)
         {
             if (state->selectedConnection)
             {
                 const ConnectionId connection = *state->selectedConnection;
-                if (state->model->Disconnect(connection) && state->navigate)
-                    state->navigate(WorkflowWindowEvent::GraphBindingChanged,
-                        state->model->Session().Current(),
-                        state->model->InstanceStore(), state->model->Runtime(),
-                        nullptr, "", state->navigateContext);
+                if (state->routeHandle && state->routeHandle->kind ==
+                    WorkflowConnectionPresentation::HandleKind::CurveAnchor)
+                {
+                    auto route = state->model->ConnectionRoute(connection);
+                    if (RemoveCurveManualAnchor(route, state->routeHandle->index))
+                        (void)ExecutePresentationEdit(*state,
+                            "Remove connection control point", [&] {
+                                return state->model->SetConnectionRoutePresentation(
+                                    connection, std::move(route)); });
+                    state->routeHandle.reset();
+                    InvalidateRect(window, nullptr, FALSE);
+                    return 0;
+                }
+                const bool changed = state->presentationHistory &&
+                    state->presentationHistory->Execute("Disconnect nodes", [&]
+                    { return state->model->Disconnect(connection); });
+                if (changed) NotifyStructuralMutation(*state);
                 state->selectedConnection.reset();
+                state->routeHandle.reset();
                 RefreshPresentationControls(window, *state);
                 InvalidateRect(window, nullptr, FALSE);
                 return 0;
             }
             if (state->selectedSection)
             {
-                (void)state->model->DeleteSection(*state->selectedSection);
+                const WorkflowSectionId sectionId = *state->selectedSection;
+                (void)ExecutePresentationEdit(*state, "Delete section", [&] {
+                    return state->model->DeleteSection(sectionId); });
                 state->selectedSection.reset();
                 RefreshPresentationControls(window, *state);
                 InvalidateRect(window, nullptr, FALSE);
                 return 0;
             }
-            const auto selected = state->selectedNodes;
-            for (const auto& nodeId : selected)
-            {
-                const WorkflowNode* deleting =
-                    state->model->Runtime().Graph().FindNode(nodeId);
-                const bool deletingOutput = deleting &&
-                    deleting->TypeIdentity() == "output";
-                if (state->model->DeleteNode(nodeId))
-                {
-                    if (state->navigate)
-                        state->navigate(deletingOutput ? WorkflowWindowEvent::OutputDeleted :
-                                WorkflowWindowEvent::NodeDeleted,
-                            state->model->Session().Current(), state->model->InstanceStore(),
-                            state->model->Runtime(), &nodeId, "", state->navigateContext);
-                    RemoveWorkspaceTabsForNode(window, *state, nodeId);
-                }
-            }
-            ClearSelection(*state);
-            InvalidateRect(window, nullptr, FALSE);
+            (void)DeleteSelectedNodes(window, *state);
             return 0;
         }
         if (wParam == 'W' || wParam == 'A' || wParam == 'S' || wParam == 'D')
@@ -2962,11 +3607,17 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             if (wParam == 'A') delta.x = step;
             if (wParam == 'S') delta.y = -step;
             if (wParam == 'D') delta.x = -step;
-            state->model->Viewport().PanBy(delta);
+            (void)ExecutePresentationEdit(*state, "Pan viewport", [&] {
+                state->model->Viewport().PanBy(delta); return true; }, false);
             InvalidateRect(window, &state->canvas, FALSE);
             return 0;
         }
         break;
+    case kHostedShortcutMessage:
+        if (state)
+            (void)ExecuteWorkflowShortcut(window, *state,
+                static_cast<WorkflowShortcutCommand>(wParam));
+        return 0;
     case WM_MOUSEWHEEL:
         if (state)
         {
@@ -2981,12 +3632,13 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                         steps * Scaled(window, 60),
                     0, state->nodeLibraryLayout.maximumScroll);
                 ApplyNodeLibraryPresentation(window, *state);
-                InvalidateRect(window, &state->left, FALSE);
             }
             else if (Contains(state->canvas, point))
             {
-                (void)state->model->Viewport().ZoomAt(CanvasPoint(*state, point),
-                    GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1.1 : 1.0 / 1.1);
+                (void)ExecutePresentationEdit(*state, "Zoom viewport", [&] {
+                    return state->model->Viewport().ZoomAt(CanvasPoint(*state, point),
+                        GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1.1 : 1.0 / 1.1); },
+                    false);
                 InvalidateRect(window, &state->canvas, FALSE);
             }
             return 0;
@@ -3004,20 +3656,83 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             {
                 SelectConnectionOnly(*state, *connection);
                 HMENU menu = CreatePopupMenu();
+                const EdgeRoutePresentation route =
+                    state->model->ConnectionRoute(*connection);
+                AppendMenuW(menu, MF_STRING |
+                    (route.mode == EdgeRouteMode::Auto ? MF_CHECKED : 0),
+                    kEdgeAutoRouteId, GetString(UIStringKey::EdgeAutoRoute).data());
+                AppendMenuW(menu, MF_STRING |
+                    (route.mode == EdgeRouteMode::Manual ? MF_CHECKED : 0),
+                    kEdgeManualRouteId, GetString(UIStringKey::EdgeManualRoute).data());
+                AppendMenuW(menu, MF_STRING, kEdgeResetRouteId,
+                    GetString(UIStringKey::EdgeResetAuto).data());
+                if (state->model->ConnectionStyle(*connection) ==
+                    WorkflowConnectionStyle::Curve && route.mode == EdgeRouteMode::Manual)
+                {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                    AppendMenuW(menu, MF_STRING, kEdgeAddControlPointId,
+                        GetString(UIStringKey::AddControlPoint).data());
+                    if (state->routeHandle && state->routeHandle->kind ==
+                        WorkflowConnectionPresentation::HandleKind::CurveAnchor)
+                        AppendMenuW(menu, MF_STRING, kEdgeRemoveControlPointId,
+                            GetString(UIStringKey::RemoveControlPoint).data());
+                }
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING, kDisconnectAllId,
                     GetString(UIStringKey::Disconnect).data());
-                if (TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                    screen.x, screen.y, 0, window, nullptr) == kDisconnectAllId)
+                const int command = TrackPopupMenu(menu,
+                    TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                    screen.x, screen.y, 0, window, nullptr);
+                if (command == kEdgeAutoRouteId || command == kEdgeResetRouteId)
                 {
-                    (void)state->model->Disconnect(*connection);
+                    (void)ExecutePresentationEdit(*state, "Reset connection route", [&] {
+                        return state->model->ResetConnectionRoute(*connection); });
+                    state->routeHandle.reset();
+                }
+                else if (command == kEdgeManualRouteId)
+                    (void)ExecutePresentationEdit(*state, "Enable manual route", [&] {
+                        return EnableManualRoute(*state, *connection); });
+                else if (command == kEdgeAddControlPointId)
+                {
+                    auto routeState = state->model->ConnectionRoute(*connection);
+                    const auto* semantic = state->model->Runtime().Graph().FindConnection(
+                        *connection);
+                    if (semantic)
+                    {
+                        const auto resolved = ResolveWorkflowConnectionPresentation(
+                            *state->model, *semantic, WorkflowSceneTransform{});
+                        if (!resolved.curveSegments.empty() &&
+                            InsertCurveManualAnchor(routeState,
+                                resolved.curveSegments.front().points[0],
+                                resolved.curveSegments.back().points[3],
+                                state->model->Viewport().ScreenToWorld(
+                                    CanvasPoint(*state, client))))
+                            (void)ExecutePresentationEdit(*state,
+                                "Add connection control point", [&] {
+                                    return state->model->SetConnectionRoutePresentation(
+                                        *connection, std::move(routeState)); });
+                    }
+                    state->routeHandle.reset();
+                }
+                else if (command == kEdgeRemoveControlPointId && state->routeHandle)
+                {
+                    auto routeState = state->model->ConnectionRoute(*connection);
+                    if (RemoveCurveManualAnchor(routeState, state->routeHandle->index))
+                        (void)ExecutePresentationEdit(*state,
+                            "Remove connection control point", [&] {
+                                return state->model->SetConnectionRoutePresentation(
+                                    *connection, std::move(routeState)); });
+                    state->routeHandle.reset();
+                }
+                else if (command == kDisconnectAllId)
+                {
+                    const bool changed = state->presentationHistory &&
+                        state->presentationHistory->Execute("Disconnect nodes", [&]
+                        { return state->model->Disconnect(*connection); });
                     state->selectedConnection.reset();
+                    state->routeHandle.reset();
                     RefreshPresentationControls(window, *state);
-                    if (state->navigate)
-                        state->navigate(WorkflowWindowEvent::GraphBindingChanged,
-                            state->model->Session().Current(),
-                            state->model->InstanceStore(), state->model->Runtime(),
-                            nullptr, "",
-                            state->navigateContext);
+                    if (changed) NotifyStructuralMutation(*state);
                 }
                 DestroyMenu(menu);
                 InvalidateRect(window, nullptr, FALSE);
@@ -3036,7 +3751,13 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_CANCELMODE:
         if (state)
         {
-            if (state->drag == DragMode::Connection) state->model->CancelConnectionDrag();
+            if (state->drag == DragMode::Connection)
+            {
+                state->model->CancelConnectionDrag();
+                state->presentationHistory->Cancel();
+            }
+            else if (state->drag != DragMode::None)
+                state->presentationHistory->Cancel();
             state->drag = DragMode::None;
             state->dragNode.reset();
             state->resizeNode.reset();
@@ -3053,6 +3774,21 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_NCDESTROY:
         if (state)
         {
+#if defined(_DEBUG)
+            if (!state->nodeLibraryDiagnostics.empty())
+            {
+                wchar_t directory[MAX_PATH]{};
+                if (GetTempPathW(MAX_PATH, directory) != 0)
+                {
+                    const std::filesystem::path path =
+                        std::filesystem::path(directory) /
+                        L"BasicS_WorkflowLayout.log";
+                    std::ofstream log(path, std::ios::out | std::ios::trunc);
+                    for (const auto& line : state->nodeLibraryDiagnostics)
+                        log << line << '\n';
+                }
+            }
+#endif
             KillTimer(window, kNodeLibraryAnimationTimerId);
             if (state->renameEdit) DestroyWindow(state->renameEdit);
             delete state;
@@ -3070,6 +3806,14 @@ void ShowWorkflowWindow(HWND owner, WorkflowNavigateCallback callback,
 {
     if (!g_model) g_model = std::make_unique<WorkflowCanvasModel>(
         WorkflowId{"workflow.session"});
+    ShowWorkflowWindow(owner, *g_model, callback, callbackContext);
+}
+
+void ShowWorkflowWindow(HWND owner, Workflow::WorkflowCanvasModel& model,
+    WorkflowNavigateCallback callback, void* callbackContext,
+    Workflow::WorkflowPresentationHistory* externalHistory,
+    WorkflowHistoryCommandCallback historyCommand, void* historyContext)
+{
     if (!g_window)
     {
         WNDCLASSW windowClass{};
@@ -3079,7 +3823,8 @@ void ShowWorkflowWindow(HWND owner, WorkflowNavigateCallback callback,
         windowClass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
         windowClass.lpszClassName = kWindowClass;
         RegisterClassW(&windowClass);
-        WindowCreateArguments arguments{callback, callbackContext};
+        WindowCreateArguments arguments{&model, callback, callbackContext,
+            externalHistory, historyCommand, historyContext};
         g_window = CreateWindowExW(WS_EX_TOOLWINDOW, kWindowClass,
             GetString(UIStringKey::Workflow).data(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -3088,8 +3833,13 @@ void ShowWorkflowWindow(HWND owner, WorkflowNavigateCallback callback,
     }
     else if (WindowState* state = State(g_window))
     {
+        if (state->model != &model) return;
         state->navigate = callback;
         state->navigateContext = callbackContext;
+        if (externalHistory && state->presentationHistory != externalHistory)
+            return;
+        state->historyCommand = historyCommand;
+        state->historyContext = historyContext;
     }
     if (!g_window) return;
     ApplyStrings(g_window);
@@ -3150,12 +3900,23 @@ namespace
 LRESULT CALLBACK WorkspaceShortcutSubclass(HWND window, UINT message,
     WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
 {
-    if (message == WM_KEYDOWN && g_window &&
-        (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
-        (wParam == VK_TAB || wParam == 'W'))
+    if (message == WM_KEYDOWN && g_window)
     {
-        SendMessageW(g_window, WM_KEYDOWN, wParam, lParam);
-        return 0;
+        const auto shortcut = ResolveWorkflowShortcut(
+            (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+            (GetKeyState(VK_SHIFT) & 0x8000) != 0,
+            static_cast<std::uint32_t>(wParam), IsTextInputFocus(g_window));
+        if (shortcut != WorkflowShortcutCommand::None)
+        {
+            // Do not synchronously execute an action that can close this
+            // hosted HWND while its subclass callback remains on the stack.
+            // The posted typed command retains modifier semantics without
+            // consulting key state after the key has been released.
+            const BOOL posted = PostMessageW(g_window, kHostedShortcutMessage,
+                static_cast<WPARAM>(shortcut), 0);
+            if (posted)
+                return 0;
+        }
     }
     return DefSubclassProc(window, message, wParam, lParam);
 }
@@ -3171,4 +3932,33 @@ void InstallWorkflowHostedShortcutForwarding(HWND hostedRoot)
             SetWindowSubclass(child, WorkspaceShortcutSubclass, 55, 0);
             return TRUE;
         }, 0);
+}
+
+bool BeginWorkflowHostedMutation(const char* label) noexcept
+{
+    WindowState* state = g_window && IsWindow(g_window) ? State(g_window) : nullptr;
+    return state && state->presentationHistory &&
+        state->presentationHistory->Begin(label ? label : "Hosted edit");
+}
+
+bool CommitWorkflowHostedMutation() noexcept
+{
+    WindowState* state = g_window && IsWindow(g_window) ? State(g_window) : nullptr;
+    return state && state->presentationHistory &&
+        state->presentationHistory->Commit();
+}
+
+void CancelWorkflowHostedMutation() noexcept
+{
+    WindowState* state = g_window && IsWindow(g_window) ? State(g_window) : nullptr;
+    if (state && state->presentationHistory)
+        state->presentationHistory->Cancel();
+}
+
+bool RecordWorkflowHostedMutation(const char* label) noexcept
+{
+    WindowState* state = g_window && IsWindow(g_window) ? State(g_window) : nullptr;
+    return state && state->presentationHistory &&
+        state->presentationHistory->RecordObservedMutation(
+            label ? label : "Hosted edit");
 }

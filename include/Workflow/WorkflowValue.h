@@ -13,6 +13,7 @@ namespace Workflow
 enum class ValueType
 {
     Scalar,
+    MathematicalRelation,
     Series,
     Matrix,
     Dataset,

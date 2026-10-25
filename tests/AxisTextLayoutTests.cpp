@@ -32,6 +32,13 @@ int main()
     assert(titled.bottomMargin > base.bottomMargin);
     assert(Near(titled.xTitleAnchor.x, plot.x + plot.width * .5f));
     assert(Near(titled.yTitleAnchor.y, plot.y + plot.height * .5f));
+    const auto topRight = BuildCartesianAxisTextLayout(object, plot, 10, 42,
+        16, {80, 18, 14}, {120, 45, 14}, titles, style, -1.0f, -1.0f);
+    assert(topRight.topMargin > base.topMargin);
+    assert(topRight.rightMargin > base.rightMargin);
+    assert(topRight.xTitleAnchor.y < plot.y);
+    assert(topRight.yTitleAnchor.x > plot.x + plot.width);
+    assert(!topRight.xTitleBelow && !topRight.yTitleLeft);
 
     AxisTitleState emptyEnabled{true, L"", true, L"   "};
     const auto empty = BuildCartesianAxisTextLayout(object, plot, 10, 42, 16,

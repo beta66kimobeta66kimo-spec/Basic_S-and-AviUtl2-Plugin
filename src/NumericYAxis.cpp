@@ -73,11 +73,14 @@ std::vector<NumericYAxisLabelCommand> BuildNumericYAxisLabelCommands(
         style.color = PackTextRgb(axisColor);
         style.opacity = axisOpacity;
         style.renderAlpha = renderAlpha;
-        style.horizontalAlignment = TextHorizontalAlignment::Right;
+        style.horizontalAlignment = tickLength < 0.0f
+            ? TextHorizontalAlignment::Left : TextHorizontalAlignment::Right;
         style.verticalAlignment = TextVerticalAlignment::Middle;
         style.clipRect = objectClip;
         commands.push_back({std::move(text),
-            {axisBaselineX - tickLength - kAxisTickLabelGap, tick.pixelY},
+            {axisBaselineX - tickLength +
+                (tickLength < 0.0f ? kAxisTickLabelGap : -kAxisTickLabelGap),
+             tick.pixelY},
             std::move(style), tick.value});
     }
     return commands;
@@ -100,7 +103,7 @@ void DrawNumericYAxisLabels(
     if (textBackend == nullptr) return;
 
     const auto commands = BuildNumericYAxisLabelCommands(layout,
-        yAxis.GetBaselineX(), yAxis.GetTickLength(), labelColor,
+        yAxis.GetBaselineX(), yAxis.GetTickLength() * yAxis.GetTickDirection(), labelColor,
         static_cast<float>(yAxis.GetOpacity()) / 100.0f,
         renderAlpha, objectClip, labelSize);
     float maximumHeight = 0.0f;

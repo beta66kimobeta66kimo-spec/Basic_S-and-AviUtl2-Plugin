@@ -6,7 +6,8 @@
 enum class FunctionEditorLayoutMode
 {
     Expression,
-    Piecewise
+    Piecewise,
+    RelationSystem
 };
 
 enum class FunctionEditorLayoutItem
@@ -15,9 +16,11 @@ enum class FunctionEditorLayoutItem
     Mode,
     ModeDescription,
     Expression,
+    MathPresentation,
     BranchList,
     BranchEnabled,
     BranchExpression,
+    BranchCondition,
     HasLower,
     Lower,
     LowerInclusive,
@@ -30,7 +33,7 @@ enum class FunctionEditorLayoutItem
     MoveDown,
     MathPadLabel,
     MathButtonFirst,
-    SpecialConstantsLabel = MathButtonFirst + 39,
+    SpecialConstantsLabel = MathButtonFirst + 43,
     ContextNumber,
     Coefficient,
     Exponent,
@@ -67,6 +70,8 @@ struct FunctionEditorLayoutInput
     int modeDescriptionLines = 2;
     int specialConstantsLines = 2;
     bool outputRangeEnabled = false;
+    int mathematicalRowCount = 2;
+    bool definitionOnly = false;
 };
 
 struct FunctionEditorLayoutResult

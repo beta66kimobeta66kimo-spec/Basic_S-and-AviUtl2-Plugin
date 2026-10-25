@@ -2,6 +2,7 @@
 
 #include "ChartRenderer.h"
 #include "Color.h"
+#include "FunctionAnimationGeometry.h"
 #include "FunctionAsymptoteGeometry.h"
 #include "LineClipping.h"
 #include "LineRenderer.h"
@@ -15,7 +16,9 @@ void DrawFunctionCurveGeometry(ChartRenderer& renderer, const PlotArea& plotArea
     if (!IsValidFunctionLayerStyle(style) || !mapper.IsValid()) return;
     Color color = Colors::FromInt(static_cast<int>(style.color));
     color.a = static_cast<float>(style.opacity / 100.0);
-    for (const auto& segment : geometry.segments)
+    const auto visibleGeometry = BuildAnimatedFunctionCurveGeometry(
+        geometry, renderer.GetRenderState());
+    for (const auto& segment : visibleGeometry.segments)
         for (std::size_t index = 1; index < segment.points.size(); ++index)
         {
             const auto mappedX0 = mapper.MapX(segment.points[index - 1].x);

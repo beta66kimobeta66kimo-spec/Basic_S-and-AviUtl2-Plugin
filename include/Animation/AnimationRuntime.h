@@ -17,6 +17,8 @@ namespace Animation
         float endValue = 100.0f;
         const SerializedAnimationCurve* curve = nullptr;
         bool lineChart = false;
+        float staggerFraction = 0.0f;
+        StaggerOrder staggerOrder = StaggerOrder::Forward;
     };
 
     AnimationStyle AnimationStyleFromItemValue(int value);

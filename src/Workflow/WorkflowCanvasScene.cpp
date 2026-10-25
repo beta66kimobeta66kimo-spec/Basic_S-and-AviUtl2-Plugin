@@ -1,7 +1,9 @@
 #include "Workflow/WorkflowCanvasScene.h"
+#include "Workflow/TransitionWorkflowNode.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace Workflow
@@ -104,9 +106,29 @@ std::string PortLabel(const PortDescriptor& port)
     if (port.id.Value() == "series.in") return "DATA";
     if (port.id.Value() == "visual.out") return "OUT";
     if (port.id.Value() == "visual.in") return "VISUAL";
-    if (port.id.Value() == "visual.a") return "A";
-    if (port.id.Value() == "visual.b") return "B";
+    if (port.id.Value() == "visual.a") return "VISUAL A";
+    if (port.id.Value() == "visual.b") return "VISUAL B";
+    if (port.id.Value() == "relation.a") return "FORMULA A";
+    if (port.id.Value() == "relation.b") return "FORMULA B";
+    if (port.id.Value() == "relation.out") return "FORMULA";
     return {};
+}
+
+bool IsTransitionPortEmphasized(const WorkflowCanvasModel& model,
+    const WorkflowNode& node, const PortDescriptor& port) noexcept
+{
+    if (node.TypeIdentity() != "transition" ||
+        port.direction == PortDirection::Output) return true;
+    const auto* state = model.InstanceStore().FindTransition(node.Id());
+    if (!state) return false;
+    const auto required = RequiredInputsForTransitionMode(*state);
+    if (!required.valid) return false;
+    if (port.id == kTransitionInputAPortId) return required.visualA;
+    if (port.id == kTransitionInputBPortId) return required.visualB;
+    if (port.id == kTransitionRelationInputAPortId) return required.relationA;
+    if (port.id == kTransitionRelationInputBPortId) return required.relationB;
+    if (port.id == kTransitionMatrixInputPortId) return required.matrix;
+    return false;
 }
 
 WorkflowPoint PortPoint(const WorkflowSceneTransform& transform,
@@ -122,6 +144,35 @@ WorkflowPoint PortPoint(const WorkflowSceneTransform& transform,
         }
     return TransformWorkflowScenePoint(transform, CalculateNodePortAnchor(
         presentation, selected.direction, index, count, selected.side));
+}
+
+WorkflowPoint WorldPortPoint(const NodePresentation& presentation,
+    const WorkflowNode& node, const PortDescriptor& selected) noexcept
+{
+    std::size_t index = 0, count = 0;
+    for (const auto& port : node.Ports())
+        if (port.direction == selected.direction)
+        {
+            if (port.id == selected.id) index = count;
+            ++count;
+        }
+    return CalculateNodePortAnchor(presentation, selected.direction,
+        index, count, selected.side);
+}
+
+WorkflowPoint BoundaryPoint(WorkflowSceneRect rectangle, WorkflowPoint toward) noexcept
+{
+    const WorkflowPoint center{(rectangle.left + rectangle.right) * 0.5,
+        (rectangle.top + rectangle.bottom) * 0.5};
+    const double dx = toward.x - center.x;
+    const double dy = toward.y - center.y;
+    if (dx == 0.0 && dy == 0.0) return {rectangle.right, center.y};
+    const double tx = dx == 0.0 ? std::numeric_limits<double>::infinity()
+        : (dx > 0.0 ? rectangle.right - center.x : rectangle.left - center.x) / dx;
+    const double ty = dy == 0.0 ? std::numeric_limits<double>::infinity()
+        : (dy > 0.0 ? rectangle.bottom - center.y : rectangle.top - center.y) / dy;
+    const double t = (std::min)(std::abs(tx), std::abs(ty));
+    return {center.x + dx * t, center.y + dy * t};
 }
 
 void AddRectangle(WorkflowScene& scene, WorkflowScenePrimitive primitive,
@@ -240,6 +291,253 @@ bool HitTestWorkflowConnectionRoute(const WorkflowConnectionRoute& route,
     return false;
 }
 
+EdgeRoutePresentation MaterializeManualRoute(
+    WorkflowConnectionStyle style, WorkflowPoint source, WorkflowPoint target,
+    const WorkflowConnectionRoute& automaticRoute)
+{
+    EdgeRoutePresentation state;
+    state.mode = EdgeRouteMode::Manual;
+    if (style == WorkflowConnectionStyle::Curve)
+    {
+        WorkflowPoint control1{};
+        WorkflowPoint control2{};
+        if (automaticRoute.pointCount >= 4)
+        {
+            control1 = automaticRoute.points[1];
+            control2 = automaticRoute.points[2];
+        }
+        else
+        {
+            const auto controls = CalculateWorkflowConnectionBezier(source, target);
+            control1 = controls[1];
+            control2 = controls[2];
+        }
+        state.curve.emplace().segments.push_back(
+            {control1, control2, target});
+    }
+    else
+    {
+        auto& orthogonal = state.orthogonal.emplace();
+        if (automaticRoute.pointCount >= 4)
+            orthogonal.interiorPoints.assign(automaticRoute.points.begin() + 1,
+                automaticRoute.points.begin() + automaticRoute.pointCount - 1);
+        orthogonal.firstSegmentHorizontal = orthogonal.interiorPoints.empty() ||
+            std::abs(orthogonal.interiorPoints.front().y - source.y) <= 1e-9;
+        orthogonal.lastSegmentHorizontal = orthogonal.interiorPoints.empty() ||
+            std::abs(orthogonal.interiorPoints.back().y - target.y) <= 1e-9;
+    }
+    return state;
+}
+
+bool MoveCurveManualHandle(EdgeRoutePresentation& route,
+    WorkflowConnectionPresentation::HandleKind kind,
+    std::size_t segmentIndex, WorkflowPoint point) noexcept
+{
+    if (!route.curve || segmentIndex >= route.curve->segments.size() ||
+        !std::isfinite(point.x) || !std::isfinite(point.y)) return false;
+    auto& segment = route.curve->segments[segmentIndex];
+    if (kind == WorkflowConnectionPresentation::HandleKind::CurveControl1)
+        segment.control1 = point;
+    else if (kind == WorkflowConnectionPresentation::HandleKind::CurveControl2)
+        segment.control2 = point;
+    else if (kind == WorkflowConnectionPresentation::HandleKind::CurveAnchor &&
+        segmentIndex + 1 < route.curve->segments.size())
+        segment.endAnchor = point;
+    else return false;
+    return true;
+}
+
+bool InsertCurveManualAnchor(EdgeRoutePresentation& route,
+    WorkflowPoint source, WorkflowPoint target, WorkflowPoint nearPoint) noexcept
+{
+    if (!route.curve || route.curve->segments.empty() ||
+        !std::isfinite(nearPoint.x) || !std::isfinite(nearPoint.y)) return false;
+    std::size_t bestSegment = 0;
+    double bestT = 0.5;
+    double bestDistance = std::numeric_limits<double>::infinity();
+    WorkflowPoint start = source;
+    for (std::size_t segmentIndex = 0;
+        segmentIndex < route.curve->segments.size(); ++segmentIndex)
+    {
+        const auto& segment = route.curve->segments[segmentIndex];
+        const WorkflowPoint end = segmentIndex + 1 == route.curve->segments.size()
+            ? target : segment.endAnchor;
+        std::array<WorkflowPoint, 6> cubic{start, segment.control1,
+            segment.control2, end};
+        for (int sample = 1; sample < 32; ++sample)
+        {
+            const double t = static_cast<double>(sample) / 32.0;
+            const WorkflowPoint point = CubicPoint(cubic, t);
+            const double distance = std::hypot(point.x - nearPoint.x,
+                point.y - nearPoint.y);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                bestSegment = segmentIndex;
+                bestT = t;
+            }
+        }
+        start = end;
+    }
+    auto& segments = route.curve->segments;
+    const WorkflowPoint p0 = bestSegment == 0
+        ? source : segments[bestSegment - 1].endAnchor;
+    const WorkflowPoint p1 = segments[bestSegment].control1;
+    const WorkflowPoint p2 = segments[bestSegment].control2;
+    const WorkflowPoint p3 = bestSegment + 1 == segments.size()
+        ? target : segments[bestSegment].endAnchor;
+    const auto lerp = [](WorkflowPoint a, WorkflowPoint b, double t)
+    { return WorkflowPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; };
+    const WorkflowPoint q0 = lerp(p0, p1, bestT);
+    const WorkflowPoint q1 = lerp(p1, p2, bestT);
+    const WorkflowPoint q2 = lerp(p2, p3, bestT);
+    const WorkflowPoint r0 = lerp(q0, q1, bestT);
+    const WorkflowPoint r1 = lerp(q1, q2, bestT);
+    const WorkflowPoint split = lerp(r0, r1, bestT);
+    const EdgeRoutePresentation::CurveSegment left{q0, r0, split};
+    const EdgeRoutePresentation::CurveSegment right{r1, q2, p3};
+    segments[bestSegment] = left;
+    segments.insert(segments.begin() + static_cast<std::ptrdiff_t>(bestSegment + 1), right);
+    return true;
+}
+
+bool RemoveCurveManualAnchor(EdgeRoutePresentation& route,
+    std::size_t segmentIndex) noexcept
+{
+    if (!route.curve || segmentIndex + 1 >= route.curve->segments.size()) return false;
+    auto& segments = route.curve->segments;
+    segments[segmentIndex] = {segments[segmentIndex].control1,
+        segments[segmentIndex + 1].control2,
+        segments[segmentIndex + 1].endAnchor};
+    segments.erase(segments.begin() + static_cast<std::ptrdiff_t>(segmentIndex + 1));
+    return true;
+}
+
+bool MoveOrthogonalManualSegment(EdgeRoutePresentation& route,
+    std::size_t segmentIndex, double coordinate) noexcept
+{
+    if (!route.orthogonal || !std::isfinite(coordinate) || segmentIndex == 0 ||
+        segmentIndex >= route.orthogonal->interiorPoints.size()) return false;
+    auto& points = route.orthogonal->interiorPoints;
+    WorkflowPoint& first = points[segmentIndex - 1];
+    WorkflowPoint& second = points[segmentIndex];
+    if (std::abs(first.y - second.y) <= std::abs(first.x - second.x))
+        first.y = second.y = coordinate;
+    else first.x = second.x = coordinate;
+    return true;
+}
+
+WorkflowConnectionPresentation ResolveWorkflowConnectionPresentation(
+    const WorkflowCanvasModel& model, const WorkflowConnection& connection,
+    const WorkflowSceneTransform& transform) noexcept
+{
+    WorkflowConnectionPresentation result;
+    const auto sourcePresentation = model.Presentations().find(connection.sourceNodeId);
+    const auto targetPresentation = model.Presentations().find(connection.targetNodeId);
+    const WorkflowNode* sourceNode = model.Runtime().Graph().FindNode(connection.sourceNodeId);
+    const WorkflowNode* targetNode = model.Runtime().Graph().FindNode(connection.targetNodeId);
+    const PortDescriptor* sourcePort = sourceNode
+        ? sourceNode->FindPort(connection.sourcePortId) : nullptr;
+    const PortDescriptor* targetPort = targetNode
+        ? targetNode->FindPort(connection.targetPortId) : nullptr;
+    if (sourcePresentation == model.Presentations().end() ||
+        targetPresentation == model.Presentations().end() || !sourceNode ||
+        !targetNode || !sourcePort || !targetPort) return result;
+
+    const WorkflowPoint sourceWorld = WorldPortPoint(sourcePresentation->second,
+        *sourceNode, *sourcePort);
+    const WorkflowPoint targetWorld = WorldPortPoint(targetPresentation->second,
+        *targetNode, *targetPort);
+    WorkflowPoint source = TransformWorkflowScenePoint(transform, sourceWorld);
+    WorkflowPoint target = TransformWorkflowScenePoint(transform, targetWorld);
+    const auto sourceSection = model.SectionForNode(connection.sourceNodeId);
+    const auto targetSection = model.SectionForNode(connection.targetNodeId);
+    const bool sourceHidden = sourceSection &&
+        model.Sections().at(*sourceSection).collapsed;
+    const bool targetHidden = targetSection &&
+        model.Sections().at(*targetSection).collapsed;
+    if (sourceHidden && targetHidden && sourceSection == targetSection) return result;
+    if (sourceHidden)
+    {
+        source = BoundaryPoint(TransformRect(transform,
+            SectionPresentationBounds(model.Sections().at(*sourceSection))), target);
+        result.boundaryProxies[result.boundaryProxyCount++] = source;
+    }
+    if (targetHidden)
+    {
+        target = BoundaryPoint(TransformRect(transform,
+            SectionPresentationBounds(model.Sections().at(*targetSection))), source);
+        result.boundaryProxies[result.boundaryProxyCount++] = target;
+    }
+
+    const WorkflowConnectionStyle style = model.ConnectionStyle(connection.id);
+    const EdgeRoutePresentation routeState = model.ConnectionRoute(connection.id);
+    if (routeState.mode == EdgeRouteMode::Manual && !sourceHidden && !targetHidden &&
+        style == WorkflowConnectionStyle::Curve && routeState.curve &&
+        !routeState.curve->segments.empty())
+    {
+        WorkflowPoint start = source;
+        for (std::size_t index = 0; index < routeState.curve->segments.size(); ++index)
+        {
+            const auto& stateSegment = routeState.curve->segments[index];
+            const WorkflowPoint control1 = TransformWorkflowScenePoint(
+                transform, stateSegment.control1);
+            const WorkflowPoint control2 = TransformWorkflowScenePoint(
+                transform, stateSegment.control2);
+            const WorkflowPoint end = index + 1 == routeState.curve->segments.size()
+                ? target : TransformWorkflowScenePoint(transform, stateSegment.endAnchor);
+            WorkflowConnectionRoute segment;
+            segment.style = WorkflowConnectionStyle::Curve;
+            segment.points = {start, control1, control2, end};
+            segment.pointCount = 4;
+            result.curveSegments.push_back(segment);
+            result.controlGuides.push_back({start, control1});
+            result.controlGuides.push_back({end, control2});
+            result.manualHandles.push_back({control1,
+                WorkflowConnectionPresentation::HandleKind::CurveControl1, index});
+            result.manualHandles.push_back({control2,
+                WorkflowConnectionPresentation::HandleKind::CurveControl2, index});
+            if (index + 1 < routeState.curve->segments.size())
+                result.manualHandles.push_back({end,
+                    WorkflowConnectionPresentation::HandleKind::CurveAnchor, index});
+            start = end;
+        }
+        result.route = result.curveSegments.front();
+    }
+    else if (routeState.mode == EdgeRouteMode::Manual && !sourceHidden &&
+        !targetHidden && style == WorkflowConnectionStyle::Orthogonal &&
+        routeState.orthogonal && routeState.orthogonal->interiorPoints.size() >= 2)
+    {
+        auto interior = routeState.orthogonal->interiorPoints;
+        if (routeState.orthogonal->firstSegmentHorizontal)
+            interior.front().y = sourceWorld.y;
+        else interior.front().x = sourceWorld.x;
+        if (routeState.orthogonal->lastSegmentHorizontal)
+            interior.back().y = targetWorld.y;
+        else interior.back().x = targetWorld.x;
+        result.route.style = WorkflowConnectionStyle::Orthogonal;
+        result.route.points[0] = source;
+        std::size_t count = 1;
+        for (const auto& point : interior)
+            if (count + 1 < result.route.points.size())
+                result.route.points[count++] = TransformWorkflowScenePoint(transform, point);
+        result.route.points[count++] = target;
+        result.route.pointCount = count;
+        for (std::size_t index = 1; index + 2 < count; ++index)
+        {
+            const WorkflowPoint a = result.route.points[index];
+            const WorkflowPoint b = result.route.points[index + 1];
+            result.manualHandles.push_back({{(a.x + b.x) * 0.5,
+                (a.y + b.y) * 0.5},
+                WorkflowConnectionPresentation::HandleKind::OrthogonalSegment, index});
+        }
+    }
+    else result.route = CalculateWorkflowConnectionRoute(source, target,
+        style, 40.0 * transform.scale);
+    result.visible = result.route.pointCount >= 2;
+    return result;
+}
+
 WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
     const WorkflowSceneBuildOptions& options,
     const WorkflowSceneTextProvider& textProvider)
@@ -273,8 +571,9 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
         if (!rectangle.IsFinite()) continue;
         const auto content = ResolveWorkflowSectionContentLayout(
             RoundedRect(rectangle), policy.lod, options.dpiScale);
-        const bool selected = options.selectedSection &&
-            *options.selectedSection == sectionId;
+        const bool selected = (options.selectedSections &&
+            options.selectedSections->contains(sectionId)) ||
+            (options.selectedSection && *options.selectedSection == sectionId);
         const auto& style = section.style;
         const auto background = Color(style.backgroundColor.red,
             style.backgroundColor.green, style.backgroundColor.blue,
@@ -319,44 +618,73 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
 
     for (const auto& [id, connection] : model.Runtime().Graph().Connections())
     {
-        const auto sourcePresentation = model.Presentations().find(connection.sourceNodeId);
-        const auto targetPresentation = model.Presentations().find(connection.targetNodeId);
-        const WorkflowNode* sourceNode = model.Runtime().Graph().FindNode(
-            connection.sourceNodeId);
-        const WorkflowNode* targetNode = model.Runtime().Graph().FindNode(
-            connection.targetNodeId);
-        const PortDescriptor* sourcePort = sourceNode
-            ? sourceNode->FindPort(connection.sourcePortId) : nullptr;
-        const PortDescriptor* targetPort = targetNode
-            ? targetNode->FindPort(connection.targetPortId) : nullptr;
-        if (sourcePresentation == model.Presentations().end() ||
-            targetPresentation == model.Presentations().end() || !sourceNode ||
-            !targetNode || !sourcePort || !targetPort) continue;
-        WorkflowSceneCommand command;
+        const auto presentation = ResolveWorkflowConnectionPresentation(
+            model, connection, options.transform);
+        if (!presentation.visible) continue;
         const bool selected = options.selectedConnection &&
             *options.selectedConnection == id && editorDecorations;
-        const auto route = CalculateWorkflowConnectionRoute(
-            PortPoint(options.transform, sourcePresentation->second,
-                *sourceNode, *sourcePort),
-            PortPoint(options.transform, targetPresentation->second,
-            *targetNode, *targetPort), model.ConnectionStyle(id),
-            40.0 * options.transform.scale);
-        command.primitive = route.style == WorkflowConnectionStyle::Curve
-            ? WorkflowScenePrimitive::CubicBezier
-            : WorkflowScenePrimitive::Polyline;
-        command.role = WorkflowSceneRole::Connection;
-        command.points = route.points;
-        command.pointCount = route.pointCount;
-        command.color = selected ? Color(170, 215, 255) : Color(94, 158, 230);
-        command.strokeWidth = selected
-            ? policy.connectionWidth + policy.selectionWidth
-            : policy.connectionWidth;
-        scene.commands.push_back(std::move(command));
+        const auto appendRoute = [&](const WorkflowConnectionRoute& route)
+        {
+            WorkflowSceneCommand command;
+            command.primitive = route.style == WorkflowConnectionStyle::Curve
+                ? WorkflowScenePrimitive::CubicBezier
+                : WorkflowScenePrimitive::Polyline;
+            command.role = WorkflowSceneRole::Connection;
+            command.points = route.points;
+            command.pointCount = route.pointCount;
+            command.color = selected ? Color(170, 215, 255) : Color(94, 158, 230);
+            command.strokeWidth = selected
+                ? policy.connectionWidth + policy.selectionWidth
+                : policy.connectionWidth;
+            scene.commands.push_back(std::move(command));
+        };
+        if (presentation.curveSegments.empty()) appendRoute(presentation.route);
+        else for (const auto& segment : presentation.curveSegments) appendRoute(segment);
+        for (std::size_t index = 0; index < presentation.boundaryProxyCount; ++index)
+        {
+            WorkflowSceneCommand proxy;
+            proxy.primitive = WorkflowScenePrimitive::Circle;
+            proxy.role = WorkflowSceneRole::BoundaryProxy;
+            proxy.points[0] = presentation.boundaryProxies[index];
+            proxy.radius = ScaleWorkflowPixel(options.dpiScale, 5);
+            proxy.color = Color(94, 158, 230);
+            scene.commands.push_back(std::move(proxy));
+        }
+        if (selected)
+        {
+            for (const auto& guidePoints : presentation.controlGuides)
+            {
+                WorkflowSceneCommand guide;
+                guide.primitive = WorkflowScenePrimitive::Polyline;
+                guide.role = WorkflowSceneRole::RouteGuide;
+                guide.points[0] = guidePoints[0];
+                guide.points[1] = guidePoints[1];
+                guide.pointCount = 2;
+                guide.color = Color(132, 143, 158, 150);
+                guide.strokeWidth = ScaleWorkflowPixel(options.dpiScale, 1);
+                scene.commands.push_back(std::move(guide));
+            }
+            for (const auto& routeHandle : presentation.manualHandles)
+            {
+                WorkflowSceneCommand handle;
+                handle.primitive = WorkflowScenePrimitive::Circle;
+                handle.role = WorkflowSceneRole::RouteHandle;
+                handle.points[0] = routeHandle.point;
+                handle.radius = ScaleWorkflowPixel(options.dpiScale,
+                    routeHandle.kind == WorkflowConnectionPresentation::HandleKind::CurveAnchor
+                        ? 7 : 6);
+                handle.color = routeHandle.kind ==
+                    WorkflowConnectionPresentation::HandleKind::OrthogonalSegment
+                    ? Color(110, 205, 180) : Color(245, 184, 72);
+                scene.commands.push_back(std::move(handle));
+            }
+        }
         ++scene.connectionCount;
     }
 
     for (const auto& [nodeId, presentation] : model.Presentations())
     {
+        if (!model.IsNodeVisible(nodeId)) continue;
         const WorkflowNode* node = model.Runtime().Graph().FindNode(nodeId);
         if (!node) continue;
         std::size_t inputCount = 0, outputCount = 0;
@@ -410,12 +738,15 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
         {
             const WorkflowPoint center = PortPoint(
                 options.transform, presentation, *node, port);
+            const bool emphasized = IsTransitionPortEmphasized(
+                model, *node, port);
             WorkflowSceneCommand circle;
             circle.primitive = WorkflowScenePrimitive::Circle;
             circle.role = WorkflowSceneRole::Node;
             circle.points[0] = center;
             circle.radius = policy.portRadius;
-            circle.color = Color(105, 175, 235);
+            circle.color = emphasized
+                ? Color(105, 175, 235) : Color(82, 91, 108);
             circle.clip = rectangle;
             scene.commands.push_back(std::move(circle));
             const bool showLabel = port.direction == PortDirection::Input
@@ -424,11 +755,17 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
             if (!showLabel || label.empty()) continue;
             const auto& column = port.direction == PortDirection::Input
                 ? content.inputLabels : content.outputLabels;
-            const int halfHeight = ScaleWorkflowPixel(options.dpiScale, 9);
+            const bool compactPortLabel = port.direction == PortDirection::Input
+                ? inputCount > 2 : outputCount > 2;
+            const int halfHeight = ScaleWorkflowPixel(options.dpiScale,
+                compactPortLabel ? 6 : 9);
+            const double portFontSize = ScaleWorkflowPixel(options.dpiScale,
+                compactPortLabel ? 11 : 14);
             AddText(scene, WorkflowSceneRole::Node,
                 {static_cast<double>(column.left), center.y - halfHeight,
                     static_cast<double>(column.right), center.y + halfHeight + 1.0},
-                std::move(label), Color(185, 205, 230), fontSize,
+                std::move(label), emphasized
+                    ? Color(185, 205, 230) : Color(120, 128, 145), portFontSize,
                 port.direction == PortDirection::Input
                     ? WorkflowSceneTextAlignment::Left
                     : WorkflowSceneTextAlignment::Right,

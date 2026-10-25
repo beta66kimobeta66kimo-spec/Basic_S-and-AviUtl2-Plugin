@@ -18,16 +18,20 @@ public:
     void SetThickness(float thickness);
     void SetColor(const Color& color);
     void SetOpacity(int opacity);
+    void SetTickDirection(float direction);
     void SetNormalizedTickPositions(const std::vector<float>& positions);
     void ClearNormalizedTickPositions();
 
     void Draw(ChartRenderer& renderer) override;
     void SetVisible(bool visible);
     void SetTicksVisible(bool visible);
+    void SetTickColor(const Color& color);
+    void SetTickThickness(float thickness);
 
     bool IsVisible() const;
     bool AreTicksVisible() const;
     float GetTickLength() const;
+    float GetTickDirection() const;
     Color GetColor() const;
     int GetOpacity() const;
     float GetBaselineY() const;
@@ -51,6 +55,9 @@ private:
 
    bool visible = true;
    bool ticksVisible = true;
+   Color tickColor = Colors::White;
+   float tickThickness = 2.0f;
+   float tickDirection = 1.0f;
    std::vector<float> normalizedTickPositions;
    bool usesCustomTickPositions = false;
 };

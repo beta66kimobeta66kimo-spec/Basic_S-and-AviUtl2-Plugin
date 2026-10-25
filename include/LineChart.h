@@ -25,7 +25,11 @@
 #include "FunctionRuntime.h"
 #include "FunctionViewport.h"
 #include "CartesianNumericMapper.h"
+#include "FunctionAnalysis.h"
 #include <string>
+#include <cstdint>
+#include <optional>
+#include <utility>
 
 class LineChart : public Chart
 {
@@ -60,6 +64,8 @@ public:
         const FunctionLayerStyle& style, const FunctionAsymptoteStyle& asymptoteStyle,
         std::wstring expression, double functionXMinimum, double functionXMaximum);
     void SetFunctionViewport(const FunctionViewportSettings& settings);
+    void SetFunctionAnalysis(const MathematicalAnalysisState& state,
+        const MathematicalAnalysisResult& result);
     void SetBackgroundVisible(bool visible);
     void SetBackgroundColor(const Color& color);
     void SetBackgroundOpacity(int opacity);
@@ -80,6 +86,7 @@ public:
     void AddValue(float value, const Color& color);
     void SetDataSeries(const DataModel::DataSeries& data, const std::vector<Color>& pointColors,
         DataModel::XLayoutMode xMode = DataModel::XLayoutMode::Ordinal);
+    void SetSegmentStarts(const std::vector<std::uint8_t>& starts);
     void SetSeries(const LineSeries& series);
 
 protected:
@@ -98,7 +105,9 @@ private:
     void DrawStandardDeviationBoundaryLines(ChartRenderer& renderer) const;
     void DrawAnimatedLines(ChartRenderer& renderer);
     std::vector<Animation::AnimatedLinePoint> BuildFinalAnimatedLineGeometry(
-        const Animation::RenderState& state) const;
+        const Animation::RenderState& state, std::size_t begin = 0,
+        std::size_t end = static_cast<std::size_t>(-1)) const;
+    std::vector<std::pair<std::size_t, std::size_t>> SegmentRanges() const;
     void DrawColoredSegment(ChartRenderer& renderer, const PointLayout& start, float startValue,
         const PointLayout& end, float endValue, Color color) const;
     void DrawVisibleMarkers(
@@ -127,6 +136,8 @@ private:
     double functionXMinimum = 0.0;
     double functionXMaximum = 0.0;
     FunctionViewportSettings functionViewport;
+    std::optional<MathematicalAnalysisState> functionAnalysis;
+    std::optional<MathematicalAnalysisResult> functionAnalysisResult;
     Scale scale;
     TickGenerator tickGenerator;
     std::vector<float> ticks;
@@ -139,6 +150,7 @@ private:
     ExplicitXAxisLayout explicitXAxisLayout;
     bool numericXAxisActive = false;
     bool hasDataSeries = false;
+    std::vector<std::uint8_t> segmentStarts;
 
     std::shared_ptr<Grid> grid;
     std::shared_ptr<Axis> xAxis;

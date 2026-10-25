@@ -1,4 +1,5 @@
 #include "Workflow/WorkflowLauncherUI.h"
+#include "Workflow/WorkflowShortcutRouting.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -52,6 +53,29 @@ int main()
         1, 0, 1, 0), "launcher routes its open command");
     Require(!IsOpenWorkflowCommand(WindowClientRole::LegacyEditor,
         1, 0, 1, 0), "legacy role cannot route launcher command");
+
+    Require(ResolveWorkflowShortcut(true, false, 'Z', false) ==
+            WorkflowShortcutCommand::Undo &&
+        ResolveWorkflowShortcut(true, false, 'Y', false) ==
+            WorkflowShortcutCommand::Redo &&
+        ResolveWorkflowShortcut(true, true, 'Z', false) ==
+            WorkflowShortcutCommand::Redo,
+        "canvas Undo and both Redo conventions resolve explicitly");
+    Require(ResolveWorkflowShortcut(true, false, 'Z', true) ==
+            WorkflowShortcutCommand::None &&
+        ResolveWorkflowShortcut(true, false, 'Y', true) ==
+            WorkflowShortcutCommand::None,
+        "native text input retains its own Undo and Redo routing");
+    Require(ResolveWorkflowShortcut(true, false, 0x09u, true) ==
+            WorkflowShortcutCommand::ActivateNextTab &&
+        ResolveWorkflowShortcut(true, true, 0x09u, true) ==
+            WorkflowShortcutCommand::ActivatePreviousTab &&
+        ResolveWorkflowShortcut(true, false, 'W', true) ==
+            WorkflowShortcutCommand::CloseTab,
+        "hosted tab commands remain available independently of text focus");
+    Require(ResolveWorkflowShortcut(false, false, 'Z', false) ==
+            WorkflowShortcutCommand::None,
+        "unmodified Z never enters Workflow history");
 
     std::cout << "Workflow launcher UI tests passed\n";
     return 0;

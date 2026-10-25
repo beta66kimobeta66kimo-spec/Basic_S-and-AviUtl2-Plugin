@@ -4,9 +4,267 @@ project(DataVisualization)
 
 set(CMAKE_CXX_STANDARD 20)
 
+option(BASIC_S_ENABLE_PR98_T2_DIAGNOSTICS
+    "Enable aggregate hosted Transition preview performance diagnostics" OFF)
+
 # PR #48 bounded Composite transport has one emergency registration-off mode.
 set(BASIC_S_COMPOSITE_TRANSPORT_STAGE "0" CACHE STRING
     "PR #48 Composite transport stage (0=bounded production, -1=registration off)")
+
+# PR #88 truthful host-independent assembly. This is intentionally a bounded
+# first extraction: Formal/UI may still compile additional legacy source lists,
+# but both consume the same EditorState validation and public Core boundary.
+set(BASIC_S_CORE_SOURCES
+    src/Application/DocumentSession.cpp
+    src/Application/EditorApplicationServices.cpp
+    src/Application/DatasetRegistry.cpp
+    src/Application/DashboardState.cpp
+    src/Application/DashboardRenderer.cpp
+    src/Application/WorkflowEditorAdapter.cpp
+    src/Application/RasterImageExport.cpp
+    src/Application/AnimationFrameExport.cpp
+    src/Application/ApplicationPreferences.cpp
+    src/Application/PersistentValueRecords.cpp
+    src/Application/ProjectSerializer.cpp
+    src/EditorStateValidation.cpp
+    src/EditorStateChartBuilder.cpp
+    src/ExploratoryChart.cpp
+    src/DelimitedTextParser.cpp
+    src/DataImportModel.cpp
+    src/ChartRenderer.cpp
+    src/ChartGallery.cpp
+    src/Chart.cpp
+    src/BarChart.cpp
+    src/Canvas.cpp
+    src/RectShape.cpp
+    src/LineShape.cpp
+    src/Axis.cpp
+    src/AxisPresentationStyle.cpp
+    src/AxisTextLayout.cpp
+    src/AxisTextRenderer.cpp
+    src/Series.cpp
+    src/BarSeries.cpp
+    src/Component.cpp
+    src/Grid.cpp
+    src/ChartBackground.cpp
+    src/Scale.cpp
+    src/TickGenerator.cpp
+    src/LineChart.cpp
+    src/LineRenderer.cpp
+    src/ScatterChart.cpp
+    src/BoxPlotChart.cpp
+    src/BarPresentation.cpp
+    src/HeatmapValueMapping.cpp
+    src/HeatmapGeometry.cpp
+    src/HeatmapPresentation.cpp
+    src/HeatmapMatrixLayout.cpp
+    src/HeatmapChart.cpp
+    src/CurveLayer.cpp
+    src/CurvePresentation.cpp
+    src/CurveRenderer.cpp
+    src/DataTransform.cpp
+    src/XYDataModel.cpp
+    src/CartesianNumericMapper.cpp
+    src/ImagePlacement.cpp
+    src/ImageResource.cpp
+    src/Statistics.cpp
+    src/StatisticalInterval.cpp
+    src/StandardDeviationBand.cpp
+    src/NormalDistribution.cpp
+    src/DistributionFit.cpp
+    src/DistributionCurve.cpp
+    src/NormalDistributionGeometry.cpp
+    src/FunctionExpression.cpp
+    src/FunctionAnalysis.cpp
+    src/FunctionAnalysisRenderer.cpp
+    src/FunctionSampling.cpp
+    src/MathematicalRelation.cpp
+    src/MathematicalRelationAnalysis.cpp
+    src/MathematicalRelationSampling.cpp
+    src/PiecewiseFunction.cpp
+    src/RelationSystem.cpp
+    src/FunctionRuntime.cpp
+    src/FunctionViewport.cpp
+    src/FunctionEditorCore.cpp
+    src/FunctionAsymptoteGeometry.cpp
+    src/FunctionAnimationGeometry.cpp
+    src/FunctionCurveRenderer.cpp
+    src/DashedLineGeometry.cpp
+    src/NumericAxis.cpp
+    src/ExplicitXAxis.cpp
+    src/ExplicitXAxisLabels.cpp
+    src/NumericYAxis.cpp
+    src/NumericYAxisCore.cpp
+    src/NormalDistributionPresentation.cpp
+    src/NormalDistributionChart.cpp
+    src/ReferenceLine.cpp
+    src/ReferenceLineRenderer.cpp
+    src/AboveBelowMean.cpp
+    src/AreaGeometry.cpp
+    src/StatisticalOutlier.cpp
+    src/RegressionGeometry.cpp
+    src/ResidualStatistics.cpp
+    src/RegressionResidualBand.cpp
+    src/RegressionPresentation.cpp
+    src/RegressionLine.cpp
+    src/ResidualGeometry.cpp
+    src/MarkerRenderer.cpp
+    src/PolarRenderer.cpp
+    src/PolarChart.cpp
+    src/MatrixData.cpp
+    src/MatrixOperation.cpp
+    src/TypedDataset.cpp
+    src/DatasetStatistics.cpp
+    src/DataTransformationPipeline.cpp
+    src/StatisticalInference.cpp
+    src/StatisticalRegression.cpp
+    src/ExploratoryStatistics.cpp
+    src/ResolvedAnalysisData.cpp
+    src/DatasetPipelineInspection.cpp
+    src/DatasetPipelineWorkspace.cpp
+    src/DatasetChartAdapter.cpp
+    src/DatasetChartRecommendation.cpp
+    src/ResolvedChartPresentation.cpp
+    src/DataViewPresentation.cpp
+    src/DataViewTransition.cpp
+    src/MultiSeriesChart.cpp
+    src/MultiDatasetChartPresentation.cpp
+    src/MathematicalParameterTrack.cpp
+    src/IntegralDecomposition.cpp
+    src/RelationDatasetSampling.cpp
+    src/MathPresentationFixed.cpp
+    src/MathematicalAnimation.cpp
+    src/MatrixCalculationSequence.cpp
+    src/MathematicalAnimationRenderer.cpp
+    src/Animation/AnimationProcessor.cpp
+    src/Animation/AnimationExecutor.cpp
+    src/Animation/AnimationRuntime.cpp
+    src/Animation/AnimationCapabilities.cpp
+    src/Animation/AnimationRefinement.cpp
+    src/Animation/AnimatedLineGeometry.cpp
+    src/Animation/FadeStrategy.cpp
+    src/Animation/GrowStrategy.cpp
+    src/Animation/IAnimationStrategy.cpp
+    src/Workflow/WorkflowIdentity.cpp
+    src/Workflow/WorkflowValue.cpp
+    src/Workflow/WorkflowNode.cpp
+    src/Workflow/WorkflowGraph.cpp
+    src/Workflow/WorkflowRuntimeValue.cpp
+    src/Workflow/WorkflowEvaluator.cpp
+    src/Workflow/WorkflowExecutionPlan.cpp
+    src/Workflow/WorkflowRuntime.cpp
+    src/Workflow/WorkflowEditorContext.cpp
+    src/Workflow/WorkflowEditorBinding.cpp
+    src/Workflow/VisualProjectionContextResolver.cpp
+    src/Workflow/GeneratedVisual.cpp
+    src/Workflow/GeneratedVisualResolver.cpp
+    src/Workflow/WorkflowInstanceState.cpp
+    src/Workflow/WorkflowCanvasModel.cpp
+    src/Workflow/WorkflowPresentationPersistence.cpp
+    src/Workflow/WorkflowDocumentSnapshot.cpp
+    src/Workflow/WorkflowPresentationHistory.cpp
+    src/Workflow/MatrixWorkflowNode.cpp
+    src/Workflow/MatrixSourceWorkflowNode.cpp
+    src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/HeatmapWorkflowNode.cpp
+    src/Workflow/RelationSamplingWorkflowNode.cpp
+    src/Workflow/UniversalVisualTransition.cpp
+    src/Workflow/CrossVisualTransitionRuntime.cpp
+    src/Workflow/TransitionMotionGrammar.cpp
+    src/Workflow/TransitionPresentation.cpp
+    src/Workflow/LiquidTransitionAppearance.cpp
+    src/Workflow/TemporalVisualSequence.cpp
+    src/Workflow/StableFunctionSampling.cpp
+    src/Workflow/FunctionTransitionGeometry.cpp
+    src/Workflow/EditorStateTransitionGeometry.cpp
+    src/Workflow/ResolvedVisualPresentation.cpp
+    src/Workflow/GeneratedVisualSurfaceRenderer.cpp
+    src/Rendering/RgbaSurface.cpp)
+
+add_library(BasicSCore STATIC ${BASIC_S_CORE_SOURCES})
+target_include_directories(BasicSCore PUBLIC include)
+set_target_properties(BasicSCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Host-independent localization resources are shared by both frontends.
+add_library(BasicSLocalization STATIC src/UIPlugin/Localization.cpp)
+target_include_directories(BasicSLocalization PUBLIC include)
+set_source_files_properties(src/UIPlugin/Localization.cpp PROPERTIES COMPILE_OPTIONS "/utf-8")
+
+# PR #89 first standalone architecture proof.  This application shell owns
+# only Win32 lifetime/presentation and consumes the same Core chart geometry
+# through the host-neutral rendering contract.
+add_executable(BasicSStandalone WIN32
+    src/Standalone/BasicSMain.cpp
+    src/Standalone/StandaloneChartGallery.cpp
+    src/Standalone/StandaloneInferenceDialog.cpp
+    src/Standalone/StandaloneDatasetManagerDialog.cpp
+      src/Standalone/StandaloneDatasetTableEditorDialog.cpp
+    src/Standalone/StandalonePresentationDialog.cpp
+    src/Standalone/StandaloneParametricControls.cpp
+    src/Standalone/StandaloneImportDialog.cpp
+    src/Standalone/StandaloneDatasetChartDialog.cpp
+    src/Standalone/StandaloneDataPipelineDialog.cpp
+    src/Standalone/StandaloneDataOperationsDialog.cpp
+    src/Standalone/StandaloneTransformationDialog.cpp
+    src/Standalone/StandaloneStyleDialog.cpp
+    src/DataImportWorkflow.cpp
+    src/Standalone/StandaloneRenderBackend.cpp
+    src/Standalone/StandaloneSvgRenderBackend.cpp
+    src/Standalone/WorkflowFrameRenderer.cpp
+    src/UIPlugin/WorkflowWindow.cpp
+    src/UIPlugin/WorkflowProjectionPageWindow.cpp
+    src/UIPlugin/CompositeEditorWindow.cpp
+    src/UIPlugin/MatrixEditorWindow.cpp
+    src/UIPlugin/MatrixEditorModel.cpp
+    src/UIPlugin/PR61HotfixDiagnostics.cpp
+    src/AnalysisAnimation.cpp
+    src/MatrixImport.cpp
+    src/MatrixShapeSuggestion.cpp
+    src/Workflow/GeneratedVisual.cpp
+    src/Workflow/GeneratedVisualResolver.cpp
+    src/Workflow/PreviewRuntime.cpp
+    src/Workflow/WorkflowProjectionPageModel.cpp
+    src/Workflow/WorkflowImportAdapter.cpp
+    src/Workflow/WorkflowPresentationHistory.cpp
+    src/Workflow/WorkflowWorkspaceTabs.cpp
+    src/Workflow/WorkflowCanvasExport.cpp
+    src/Workflow/WorkflowCanvasExportSystem.cpp
+    src/Workflow/WorkflowCanvasScene.cpp
+    src/FunctionEditorLayout.cpp
+    src/UIPlugin/FunctionEditorWindow.cpp)
+set_source_files_properties(src/Standalone/StandaloneDataOperationsDialog.cpp
+    PROPERTIES COMPILE_OPTIONS "/utf-8")
+set_source_files_properties(src/Standalone/StandaloneTransformationDialog.cpp
+    PROPERTIES COMPILE_OPTIONS "/utf-8")
+set_source_files_properties(src/Standalone/StandaloneDataPipelineDialog.cpp
+    PROPERTIES COMPILE_OPTIONS "/utf-8")
+set_source_files_properties(
+      src/Standalone/BasicSMain.cpp
+    src/Standalone/StandaloneChartGallery.cpp
+    src/Standalone/StandaloneImportDialog.cpp
+      src/Standalone/StandaloneInferenceDialog.cpp
+    src/Standalone/StandalonePresentationDialog.cpp
+    src/Standalone/StandaloneStyleDialog.cpp
+    PROPERTIES COMPILE_OPTIONS "/utf-8")
+target_include_directories(BasicSStandalone PRIVATE include)
+target_link_libraries(BasicSStandalone PRIVATE
+    BasicSCore
+    BasicSLocalization
+    comctl32
+    user32
+    gdi32
+    comdlg32
+    shell32
+    msimg32
+    windowscodecs
+    uxtheme
+    ole32
+    uuid)
+set_target_properties(BasicSStandalone PROPERTIES OUTPUT_NAME "BasicS")
+if(BASIC_S_ENABLE_PR98_T2_DIAGNOSTICS)
+    target_compile_definitions(BasicSStandalone PRIVATE
+        BASIC_S_PR98_T2_DIAGNOSTICS=1)
+endif()
 
 add_library(DataVisualization SHARED
     src/MediaFilter.cpp
@@ -44,6 +302,21 @@ add_library(DataVisualization SHARED
     src/DataTransform.cpp
     src/CurveLayer.cpp
     src/FunctionExpression.cpp
+    src/MathematicalRelation.cpp
+    src/MathematicalRelationAnalysis.cpp
+    src/MathematicalRelationSampling.cpp
+    src/TypedDataset.cpp
+    src/DatasetChartAdapter.cpp
+    src/MathematicalParameterTrack.cpp
+    src/IntegralDecomposition.cpp
+    src/RelationDatasetSampling.cpp
+    src/RelationSystem.cpp
+    src/MathPresentationFixed.cpp
+    src/MathematicalAnimation.cpp
+    src/MatrixCalculationSequence.cpp
+    src/MathematicalAnimationRenderer.cpp
+    src/MathematicalAnimationFormalRenderer.cpp
+    src/FunctionAnalysis.cpp
     src/FunctionSampling.cpp
     src/FunctionRuntime.cpp
     src/FunctionViewport.cpp
@@ -53,6 +326,7 @@ add_library(DataVisualization SHARED
     src/FunctionEditorCore.cpp
     src/PiecewiseFunction.cpp
     src/FunctionAsymptoteGeometry.cpp
+    src/FunctionAnimationGeometry.cpp
     src/FunctionCurveRenderer.cpp
     src/DashedLineGeometry.cpp
     src/CurvePresentation.cpp
@@ -105,11 +379,21 @@ add_library(DataVisualization SHARED
     src/Workflow/WorkflowEditorBinding.cpp
     src/Workflow/VisualProjectionContextResolver.cpp
     src/Workflow/WorkflowInstanceState.cpp
-    src/Workflow/WorkflowCanvasModel.cpp
     src/Workflow/MatrixWorkflowNode.cpp
     src/Workflow/MatrixSourceWorkflowNode.cpp
     src/Workflow/DataWorkflowNode.cpp
     src/Workflow/HeatmapWorkflowNode.cpp
+    src/Workflow/RelationSamplingWorkflowNode.cpp
+    src/Workflow/UniversalVisualTransition.cpp
+    src/Workflow/CrossVisualTransitionRuntime.cpp
+    src/Workflow/TransitionMotionGrammar.cpp
+    src/Workflow/TransitionPresentation.cpp
+    src/Workflow/LiquidTransitionAppearance.cpp
+    src/Workflow/TemporalVisualSequence.cpp
+    src/Workflow/StableFunctionSampling.cpp
+    src/Workflow/FunctionTransitionGeometry.cpp
+    src/Workflow/GeneratedVisualFormalTransport.cpp
+    src/Workflow/GeneratedVisualFormalRenderer.cpp
     src/AviUtlRenderBackend.cpp
     src/TextRenderer.cpp
     src/AxisTextLayout.cpp
@@ -123,6 +407,7 @@ target_compile_definitions(DataVisualization PRIVATE
     BASIC_S_COMPOSITE_TRANSPORT_STAGE=${BASIC_S_COMPOSITE_TRANSPORT_STAGE})
 
 target_link_libraries(DataVisualization PRIVATE
+    BasicSCore
     d3d11
     d3dcompiler
     d2d1
@@ -163,7 +448,6 @@ add_library(DataVisualizationUI SHARED
     src/UIPlugin/FunctionEditorWindow.cpp
     src/UIPlugin/MatrixEditorWindow.cpp
     src/UIPlugin/MatrixEditorModel.cpp
-    src/UIPlugin/Localization.cpp
     src/DataImportWorkflow.cpp
     src/DataImportModel.cpp
     src/DataImportCommit.cpp
@@ -172,6 +456,19 @@ add_library(DataVisualizationUI SHARED
     src/DataTransform.cpp
     src/CurveLayer.cpp
     src/FunctionExpression.cpp
+    src/MathematicalRelation.cpp
+    src/MathematicalRelationSampling.cpp
+    src/MathematicalRelationAnalysis.cpp
+    src/TypedDataset.cpp
+    src/DatasetChartAdapter.cpp
+    src/MathematicalParameterTrack.cpp
+    src/IntegralDecomposition.cpp
+    src/RelationDatasetSampling.cpp
+    src/RelationSystem.cpp
+    src/MathPresentationFixed.cpp
+    src/MathematicalAnimation.cpp
+    src/MatrixCalculationSequence.cpp
+    src/MathematicalAnimationRenderer.cpp
     src/FunctionSampling.cpp
     src/FunctionRuntime.cpp
     src/FunctionAnalysis.cpp
@@ -185,6 +482,7 @@ add_library(DataVisualizationUI SHARED
     src/FunctionEditorLayout.cpp
     src/PiecewiseFunction.cpp
     src/FunctionAsymptoteGeometry.cpp
+    src/FunctionAnimationGeometry.cpp
     src/DashedLineGeometry.cpp
     src/CurvePresentation.cpp
     src/NumericAxis.cpp
@@ -239,13 +537,18 @@ add_library(DataVisualizationUI SHARED
     src/Workflow/GeneratedVisualResolver.cpp
     src/Workflow/UniversalVisualTransition.cpp
     src/Workflow/CrossVisualTransitionRuntime.cpp
+    src/Workflow/TransitionMotionGrammar.cpp
     src/Workflow/TransitionPresentation.cpp
     src/Workflow/LiquidTransitionAppearance.cpp
+    src/Workflow/TemporalVisualSequence.cpp
+    src/Workflow/StableFunctionSampling.cpp
+    src/Workflow/FunctionTransitionGeometry.cpp
+    src/Workflow/GeneratedVisualFormalTransport.cpp
     src/Workflow/PreviewRuntime.cpp
     src/Workflow/WorkflowProjectionPageModel.cpp
     src/Workflow/WorkflowImportAdapter.cpp
     src/Workflow/WorkflowInstanceState.cpp
-    src/Workflow/WorkflowCanvasModel.cpp
+    src/Workflow/WorkflowPresentationHistory.cpp
     src/Workflow/WorkflowWorkspaceTabs.cpp
     src/Workflow/WorkflowCanvasExport.cpp
     src/Workflow/WorkflowCanvasExportSystem.cpp
@@ -253,6 +556,7 @@ add_library(DataVisualizationUI SHARED
     src/Workflow/MatrixWorkflowNode.cpp
     src/Workflow/MatrixSourceWorkflowNode.cpp
     src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/RelationSamplingWorkflowNode.cpp
     src/Workflow/HeatmapWorkflowNode.cpp
     src/MatrixImport.cpp
     src/MatrixShapeSuggestion.cpp
@@ -265,6 +569,8 @@ target_compile_definitions(DataVisualizationUI PRIVATE
     BASIC_S_COMPOSITE_TRANSPORT_STAGE=${BASIC_S_COMPOSITE_TRANSPORT_STAGE})
 
 target_link_libraries(DataVisualizationUI PRIVATE
+    BasicSCore
+    BasicSLocalization
     comctl32
     comdlg32
     shell32
@@ -273,8 +579,9 @@ target_link_libraries(DataVisualizationUI PRIVATE
     msimg32
 )
 
-set_source_files_properties(src/UIPlugin/Localization.cpp PROPERTIES COMPILE_OPTIONS "/utf-8")
 set_source_files_properties(src/UIPlugin/WorkflowProjectionPageWindow.cpp
+    PROPERTIES COMPILE_OPTIONS "/utf-8")
+set_source_files_properties(src/UIPlugin/FunctionEditorWindow.cpp
     PROPERTIES COMPILE_OPTIONS "/utf-8")
 
 set_target_properties(DataVisualizationUI PROPERTIES
@@ -321,11 +628,27 @@ if(BUILD_TESTING)
         src/Workflow/WorkflowEditorBinding.cpp
         src/Workflow/VisualProjectionContextResolver.cpp
         src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
         src/Workflow/WorkflowCanvasModel.cpp
+        src/ResolvedChartPresentation.cpp
+        src/DatasetStatistics.cpp
+        src/ResolvedAnalysisData.cpp
+        src/DataViewPresentation.cpp
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
+        src/Workflow/RelationSamplingWorkflowNode.cpp
+        src/FunctionExpression.cpp
+        src/FunctionAnalysis.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationAnalysis.cpp
+        src/TypedDataset.cpp
+        src/DatasetChartAdapter.cpp
+        src/RelationDatasetSampling.cpp
         src/MatrixOperation.cpp
         src/MatrixData.cpp
         src/XYDataModel.cpp
@@ -345,6 +668,10 @@ if(BUILD_TESTING)
         src/Workflow/WorkflowRuntime.cpp
         src/Workflow/WorkflowEditorContext.cpp
         src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/MatrixOperation.cpp
@@ -368,6 +695,10 @@ if(BUILD_TESTING)
         src/Workflow/WorkflowRuntime.cpp
         src/Workflow/WorkflowEditorContext.cpp
         src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
         src/Workflow/MatrixWorkflowNode.cpp
         src/MatrixOperation.cpp
         src/MatrixData.cpp
@@ -391,11 +722,27 @@ if(BUILD_TESTING)
         src/Workflow/WorkflowEditorBinding.cpp
         src/Workflow/VisualProjectionContextResolver.cpp
         src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
         src/Workflow/WorkflowCanvasModel.cpp
+        src/ResolvedChartPresentation.cpp
+        src/DatasetStatistics.cpp
+        src/ResolvedAnalysisData.cpp
+        src/DataViewPresentation.cpp
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
+        src/Workflow/RelationSamplingWorkflowNode.cpp
+        src/FunctionExpression.cpp
+        src/FunctionAnalysis.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationAnalysis.cpp
+        src/TypedDataset.cpp
+        src/DatasetChartAdapter.cpp
+        src/RelationDatasetSampling.cpp
         src/MatrixOperation.cpp
         src/MatrixData.cpp
         src/XYDataModel.cpp
@@ -458,42 +805,18 @@ if(BUILD_TESTING)
 
     add_executable(WorkflowCanvasModelTests
         tests/WorkflowCanvasModelTests.cpp
-        src/Workflow/WorkflowIdentity.cpp
-        src/Workflow/WorkflowValue.cpp
-        src/Workflow/WorkflowNode.cpp
-        src/Workflow/WorkflowGraph.cpp
-        src/Workflow/WorkflowRuntimeValue.cpp
-        src/Workflow/WorkflowEvaluator.cpp
-        src/Workflow/WorkflowExecutionPlan.cpp
-        src/Workflow/WorkflowRuntime.cpp
-        src/Workflow/WorkflowEditorContext.cpp
-        src/Workflow/WorkflowEditorBinding.cpp
-        src/Workflow/VisualProjectionContextResolver.cpp
-        src/Workflow/GeneratedVisual.cpp
-        src/Workflow/GeneratedVisualResolver.cpp
-        src/Workflow/UniversalVisualTransition.cpp
-        src/Workflow/TransitionPresentation.cpp
         src/Workflow/PreviewRuntime.cpp
         src/Workflow/WorkflowProjectionPageModel.cpp
-        src/Workflow/WorkflowInstanceState.cpp
-        src/Workflow/WorkflowCanvasModel.cpp
+        src/Workflow/WorkflowPresentationHistory.cpp
         src/Workflow/WorkflowWorkspaceTabs.cpp
         src/Workflow/WorkflowCanvasExport.cpp
         src/Workflow/WorkflowCanvasExportSystem.cpp
         src/Workflow/WorkflowCanvasScene.cpp
-        src/Workflow/MatrixWorkflowNode.cpp
-        src/Workflow/MatrixSourceWorkflowNode.cpp
-        src/Workflow/DataWorkflowNode.cpp
-        src/Workflow/HeatmapWorkflowNode.cpp
         src/UIPlugin/Localization.cpp
-        src/FunctionEditorCore.cpp
-        src/MatrixOperation.cpp
-        src/XYDataModel.cpp
-        src/MatrixData.cpp
     )
     target_include_directories(WorkflowCanvasModelTests PRIVATE include)
     target_link_libraries(WorkflowCanvasModelTests PRIVATE
-        windowscodecs ole32 gdi32 user32 msimg32)
+        BasicSCore windowscodecs ole32 gdi32 user32 msimg32)
     add_test(NAME WorkflowCanvasModelTests COMMAND WorkflowCanvasModelTests)
 
     add_executable(WorkflowOutputTests
@@ -511,14 +834,32 @@ if(BUILD_TESTING)
         src/Workflow/VisualProjectionContextResolver.cpp
         src/Workflow/GeneratedVisual.cpp
         src/Workflow/GeneratedVisualResolver.cpp
+        src/MathPresentationFixed.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
         src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/TransitionMotionGrammar.cpp
         src/Workflow/TransitionPresentation.cpp
         src/Workflow/WorkflowInstanceState.cpp
         src/Workflow/WorkflowCanvasModel.cpp
+        src/ResolvedChartPresentation.cpp
+        src/DatasetStatistics.cpp
+        src/ResolvedAnalysisData.cpp
+        src/DataViewPresentation.cpp
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
+        src/Workflow/RelationSamplingWorkflowNode.cpp
+        src/FunctionExpression.cpp
+        src/FunctionAnalysis.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationAnalysis.cpp
+        src/TypedDataset.cpp
+        src/DatasetChartAdapter.cpp
+        src/RelationDatasetSampling.cpp
         src/MatrixOperation.cpp
         src/XYDataModel.cpp
         src/MatrixData.cpp
@@ -538,12 +879,67 @@ if(BUILD_TESTING)
         tests/CrossVisualTransitionRuntimeTests.cpp
         src/Workflow/UniversalVisualTransition.cpp
         src/Workflow/CrossVisualTransitionRuntime.cpp
+        src/Workflow/TransitionMotionGrammar.cpp
         src/Workflow/TransitionPresentation.cpp
         src/Workflow/LiquidTransitionAppearance.cpp
     )
     target_include_directories(CrossVisualTransitionRuntimeTests PRIVATE include)
     add_test(NAME CrossVisualTransitionRuntimeTests
         COMMAND CrossVisualTransitionRuntimeTests)
+
+    add_executable(TransitionMotionGrammarTests
+        tests/TransitionMotionGrammarTests.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/CrossVisualTransitionRuntime.cpp
+        src/Workflow/TransitionMotionGrammar.cpp
+        src/Workflow/TransitionPresentation.cpp
+        src/Workflow/LiquidTransitionAppearance.cpp)
+    target_include_directories(TransitionMotionGrammarTests PRIVATE include)
+    add_test(NAME TransitionMotionGrammarTests
+        COMMAND TransitionMotionGrammarTests)
+
+    add_executable(GeneratedVisualFormalTransportTests
+        tests/GeneratedVisualFormalTransportTests.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/CrossVisualTransitionRuntime.cpp
+        src/Workflow/TransitionMotionGrammar.cpp
+        src/Workflow/TransitionPresentation.cpp
+        src/Workflow/LiquidTransitionAppearance.cpp
+        src/Workflow/GeneratedVisualFormalTransport.cpp)
+    target_include_directories(GeneratedVisualFormalTransportTests PRIVATE include)
+    add_test(NAME GeneratedVisualFormalTransportTests
+        COMMAND GeneratedVisualFormalTransportTests)
+
+    add_executable(TemporalVisualSequenceTests
+        tests/TemporalVisualSequenceTests.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+        src/MatrixOperation.cpp
+        src/Workflow/UniversalVisualTransition.cpp
+        src/Workflow/TransitionMotionGrammar.cpp
+        src/Workflow/TransitionPresentation.cpp
+        src/Workflow/TemporalVisualSequence.cpp)
+    target_include_directories(TemporalVisualSequenceTests PRIVATE include)
+    add_test(NAME TemporalVisualSequenceTests COMMAND TemporalVisualSequenceTests)
+
+    add_executable(StableFunctionSamplingTests
+        tests/StableFunctionSamplingTests.cpp
+        src/Workflow/StableFunctionSampling.cpp)
+    target_include_directories(StableFunctionSamplingTests PRIVATE include)
+    add_test(NAME StableFunctionSamplingTests COMMAND StableFunctionSamplingTests)
 
     add_executable(CompositeWorkflowTests
         tests/CompositeWorkflowTests.cpp
@@ -559,11 +955,27 @@ if(BUILD_TESTING)
         src/Workflow/WorkflowEditorBinding.cpp
         src/Workflow/VisualProjectionContextResolver.cpp
         src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
         src/Workflow/WorkflowCanvasModel.cpp
+        src/ResolvedChartPresentation.cpp
+        src/DatasetStatistics.cpp
+        src/ResolvedAnalysisData.cpp
+        src/DataViewPresentation.cpp
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
+        src/Workflow/RelationSamplingWorkflowNode.cpp
+        src/FunctionExpression.cpp
+        src/FunctionAnalysis.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationAnalysis.cpp
+        src/TypedDataset.cpp
+        src/DatasetChartAdapter.cpp
+        src/RelationDatasetSampling.cpp
         src/MatrixOperation.cpp
         src/XYDataModel.cpp
         src/MatrixData.cpp
@@ -600,6 +1012,13 @@ if(BUILD_TESTING)
         src/Workflow/VisualProjectionContextResolver.cpp
         src/Workflow/WorkflowImportAdapter.cpp
         src/Workflow/WorkflowInstanceState.cpp
+        src/ResolvedChartPresentation.cpp
+        src/DatasetChartAdapter.cpp
+        src/TypedDataset.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
         src/MatrixOperation.cpp
         src/XYDataModel.cpp
         src/MatrixData.cpp
@@ -880,6 +1299,108 @@ if(BUILD_TESTING)
     target_include_directories(TextRendererTests PRIVATE include)
     add_test(NAME TextRendererTests COMMAND TextRendererTests)
 
+    add_executable(RenderingBoundaryTests
+        tests/RenderingBoundaryTests.cpp
+        src/ChartRenderer.cpp)
+    target_include_directories(RenderingBoundaryTests PRIVATE include)
+    add_test(NAME RenderingBoundaryTests COMMAND RenderingBoundaryTests)
+
+    add_executable(RgbaSurfaceTests tests/RgbaSurfaceTests.cpp)
+    target_link_libraries(RgbaSurfaceTests PRIVATE BasicSCore)
+    target_include_directories(RgbaSurfaceTests PRIVATE include)
+    add_test(NAME RgbaSurfaceTests COMMAND RgbaSurfaceTests)
+
+    add_executable(GeneratedVisualSurfaceRendererTests
+        tests/GeneratedVisualSurfaceRendererTests.cpp)
+    target_link_libraries(GeneratedVisualSurfaceRendererTests PRIVATE BasicSCore)
+    target_include_directories(GeneratedVisualSurfaceRendererTests PRIVATE include)
+    add_test(NAME GeneratedVisualSurfaceRendererTests
+        COMMAND GeneratedVisualSurfaceRendererTests)
+
+    add_executable(ResolvedVisualPresentationTests
+        tests/ResolvedVisualPresentationTests.cpp)
+    target_link_libraries(ResolvedVisualPresentationTests PRIVATE BasicSCore)
+    target_include_directories(ResolvedVisualPresentationTests PRIVATE include)
+    add_test(NAME ResolvedVisualPresentationTests
+        COMMAND ResolvedVisualPresentationTests)
+
+    add_executable(CoreAssemblyTests tests/CoreAssemblyTests.cpp)
+    target_link_libraries(CoreAssemblyTests PRIVATE BasicSCore)
+    target_include_directories(CoreAssemblyTests PRIVATE include)
+    add_test(NAME CoreAssemblyTests COMMAND CoreAssemblyTests)
+
+    string(JOIN "|" BASIC_S_CORE_SOURCE_MANIFEST ${BASIC_S_CORE_SOURCES})
+    add_test(NAME BasicSCorePublicHeaderBoundary
+        COMMAND ${CMAKE_COMMAND}
+            -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+            -DCORE_SOURCES=${BASIC_S_CORE_SOURCE_MANIFEST}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/VerifyBasicSCoreBoundary.cmake)
+
+    add_executable(StandaloneRenderBackendTests
+        tests/StandaloneRenderBackendTests.cpp
+        src/Standalone/StandaloneRenderBackend.cpp)
+    target_include_directories(StandaloneRenderBackendTests PRIVATE include)
+    target_link_libraries(StandaloneRenderBackendTests PRIVATE
+        BasicSCore gdi32 ole32 uuid)
+    add_test(NAME StandaloneRenderBackendTests
+        COMMAND StandaloneRenderBackendTests)
+
+    add_executable(StandaloneSvgRenderBackendTests
+        tests/StandaloneSvgRenderBackendTests.cpp
+        src/Standalone/StandaloneSvgRenderBackend.cpp)
+    target_include_directories(StandaloneSvgRenderBackendTests PRIVATE include)
+    target_link_libraries(StandaloneSvgRenderBackendTests PRIVATE
+        BasicSCore gdi32 ole32 uuid)
+    add_test(NAME StandaloneSvgRenderBackendTests
+        COMMAND StandaloneSvgRenderBackendTests)
+
+    add_executable(WorkflowFrameRendererTests
+        tests/WorkflowFrameRendererTests.cpp
+        src/Standalone/StandaloneRenderBackend.cpp
+        src/Standalone/WorkflowFrameRenderer.cpp)
+    target_include_directories(WorkflowFrameRendererTests PRIVATE include)
+    target_link_libraries(WorkflowFrameRendererTests PRIVATE
+        BasicSCore gdi32 ole32 uuid)
+    add_test(NAME WorkflowFrameRendererTests COMMAND WorkflowFrameRendererTests)
+
+    add_test(NAME BasicSStandaloneBoundary
+        COMMAND ${CMAKE_COMMAND}
+            -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/VerifyStandaloneBoundary.cmake)
+
+    add_executable(EditorStateChartBuilderTests
+        tests/EditorStateChartBuilderTests.cpp)
+    target_link_libraries(EditorStateChartBuilderTests PRIVATE BasicSCore)
+    target_include_directories(EditorStateChartBuilderTests PRIVATE include)
+    add_test(NAME EditorStateChartBuilderTests
+        COMMAND EditorStateChartBuilderTests)
+
+    add_executable(StandaloneWorkspaceUITests
+        tests/StandaloneWorkspaceUITests.cpp)
+    target_link_libraries(StandaloneWorkspaceUITests PRIVATE BasicSCore BasicSLocalization)
+    target_link_libraries(StandaloneWorkspaceUITests PRIVATE user32 comctl32)
+    target_include_directories(StandaloneWorkspaceUITests PRIVATE include)
+    add_test(NAME StandaloneWorkspaceUITests COMMAND StandaloneWorkspaceUITests)
+
+    add_executable(ApplicationServicesTests
+        tests/ApplicationServicesTests.cpp)
+    target_include_directories(ApplicationServicesTests PRIVATE include)
+    target_link_libraries(ApplicationServicesTests PRIVATE BasicSCore)
+    target_link_libraries(ApplicationServicesTests PRIVATE ole32 uuid)
+    add_test(NAME ApplicationServicesTests COMMAND ApplicationServicesTests)
+
+    add_executable(ProjectSerializerTests
+        tests/ProjectSerializerTests.cpp)
+    set_source_files_properties(tests/ProjectSerializerTests.cpp
+        PROPERTIES COMPILE_OPTIONS "/utf-8")
+    target_include_directories(ProjectSerializerTests PRIVATE include)
+    target_link_libraries(ProjectSerializerTests PRIVATE BasicSCore ole32 uuid)
+    add_test(NAME ProjectSerializerTests COMMAND ProjectSerializerTests)
+    add_executable(DocumentLifecycleTests tests/DocumentLifecycleTests.cpp)
+    target_include_directories(DocumentLifecycleTests PRIVATE include)
+    target_link_libraries(DocumentLifecycleTests PRIVATE BasicSCore)
+    add_test(NAME DocumentLifecycleTests COMMAND DocumentLifecycleTests)
+
     add_executable(AxisTextLayoutTests
         tests/AxisTextLayoutTests.cpp
         src/AxisTextLayout.cpp
@@ -940,6 +1461,9 @@ if(BUILD_TESTING)
     add_executable(FunctionRuntimeTests
         tests/FunctionRuntimeTests.cpp
         src/FunctionExpression.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationSampling.cpp
+        src/RelationSystem.cpp
         src/FunctionSampling.cpp
         src/FunctionRuntime.cpp
         src/FunctionViewport.cpp
@@ -947,6 +1471,10 @@ if(BUILD_TESTING)
         src/FunctionEditorCore.cpp
         src/PiecewiseFunction.cpp
         src/FunctionAsymptoteGeometry.cpp
+        src/FunctionAnimationGeometry.cpp
+        src/Workflow/StableFunctionSampling.cpp
+        src/Workflow/FunctionTransitionGeometry.cpp
+        src/Workflow/UniversalVisualTransition.cpp
         src/DashedLineGeometry.cpp
         src/XYDataModel.cpp
         src/Scale.cpp
@@ -960,7 +1488,11 @@ if(BUILD_TESTING)
     add_executable(FunctionAnalysisTests
         tests/FunctionAnalysisTests.cpp
         src/FunctionExpression.cpp
+        src/MathematicalRelation.cpp
+        src/PiecewiseFunction.cpp
+        src/FunctionSampling.cpp
         src/FunctionAnalysis.cpp
+        src/FunctionSampling.cpp
         src/AnalysisAnimation.cpp
         src/FunctionTransition.cpp
     )
@@ -971,6 +1503,7 @@ if(BUILD_TESTING)
     add_executable(FunctionEditorTests
         tests/FunctionEditorTests.cpp
         src/FunctionExpression.cpp
+        src/MathematicalRelation.cpp
         src/FunctionSampling.cpp
         src/FunctionEditorCore.cpp
         src/FunctionEditorLayout.cpp
@@ -979,4 +1512,236 @@ if(BUILD_TESTING)
     target_include_directories(FunctionEditorTests PRIVATE include)
     target_compile_options(FunctionEditorTests PRIVATE /utf-8)
     add_test(NAME FunctionEditorTests COMMAND FunctionEditorTests)
+
+    add_executable(MathematicalRelationTests
+        tests/MathematicalRelationTests.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationSampling.cpp
+        src/FunctionAnalysis.cpp
+        src/MathematicalRelationAnalysis.cpp
+        src/RelationSystem.cpp
+        src/CurveLayer.cpp
+        src/DataTransform.cpp
+        src/XYDataModel.cpp
+        src/Statistics.cpp
+    )
+    target_include_directories(MathematicalRelationTests PRIVATE include)
+    target_compile_options(MathematicalRelationTests PRIVATE /utf-8)
+    add_test(NAME MathematicalRelationTests COMMAND MathematicalRelationTests)
+
+    add_executable(MathematicalDatasetTests
+        tests/MathematicalDatasetTests.cpp
+        src/FunctionExpression.cpp
+        src/FunctionAnalysis.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationAnalysis.cpp
+        src/XYDataModel.cpp
+        src/MatrixData.cpp
+        src/MatrixOperation.cpp
+        src/Statistics.cpp
+        src/TypedDataset.cpp
+        src/DatasetChartAdapter.cpp
+        src/ResolvedChartPresentation.cpp
+        src/DatasetStatistics.cpp
+        src/ResolvedAnalysisData.cpp
+        src/DataViewPresentation.cpp
+        src/MathematicalParameterTrack.cpp
+        src/IntegralDecomposition.cpp
+        src/RelationDatasetSampling.cpp
+        src/Workflow/WorkflowIdentity.cpp
+        src/Workflow/WorkflowValue.cpp
+        src/Workflow/WorkflowNode.cpp
+        src/Workflow/WorkflowGraph.cpp
+        src/Workflow/WorkflowRuntimeValue.cpp
+        src/Workflow/WorkflowEvaluator.cpp
+        src/Workflow/WorkflowExecutionPlan.cpp
+        src/Workflow/WorkflowRuntime.cpp
+        src/Workflow/WorkflowInstanceState.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
+        src/Workflow/RelationSamplingWorkflowNode.cpp)
+    target_include_directories(MathematicalDatasetTests PRIVATE include)
+    set_source_files_properties(tests/MathematicalDatasetTests.cpp
+        PROPERTIES COMPILE_OPTIONS "/utf-8")
+    add_test(NAME MathematicalDatasetTests COMMAND MathematicalDatasetTests)
+
+    add_executable(TypedDatasetTests
+        tests/TypedDatasetTests.cpp
+        src/TypedDataset.cpp
+        src/DatasetChartAdapter.cpp)
+    target_include_directories(TypedDatasetTests PRIVATE include)
+    add_test(NAME TypedDatasetTests COMMAND TypedDatasetTests)
+
+    add_executable(DatasetStatisticsTests
+        tests/DatasetStatisticsTests.cpp)
+    target_link_libraries(DatasetStatisticsTests PRIVATE BasicSCore)
+    target_include_directories(DatasetStatisticsTests PRIVATE include)
+    add_test(NAME DatasetStatisticsTests COMMAND DatasetStatisticsTests)
+
+    add_executable(DataTransformationPipelineTests
+        tests/DataTransformationPipelineTests.cpp)
+    target_link_libraries(DataTransformationPipelineTests PRIVATE BasicSCore)
+    target_include_directories(DataTransformationPipelineTests PRIVATE include)
+    add_test(NAME DataTransformationPipelineTests
+        COMMAND DataTransformationPipelineTests)
+
+    add_executable(TransformationDialogLayoutTests
+        tests/TransformationDialogLayoutTests.cpp)
+    target_include_directories(TransformationDialogLayoutTests PRIVATE include)
+    add_test(NAME TransformationDialogLayoutTests
+        COMMAND TransformationDialogLayoutTests)
+
+    add_executable(StatisticalInferenceTests
+        tests/StatisticalInferenceTests.cpp)
+    target_link_libraries(StatisticalInferenceTests PRIVATE BasicSCore)
+    target_include_directories(StatisticalInferenceTests PRIVATE include)
+    add_test(NAME StatisticalInferenceTests COMMAND StatisticalInferenceTests)
+
+    add_executable(StatisticalAnalysisTests
+        tests/StatisticalAnalysisTests.cpp)
+    target_link_libraries(StatisticalAnalysisTests PRIVATE BasicSCore)
+    target_include_directories(StatisticalAnalysisTests PRIVATE include)
+    add_test(NAME StatisticalAnalysisTests COMMAND StatisticalAnalysisTests)
+
+    add_executable(DatasetRegistryTests tests/DatasetRegistryTests.cpp)
+    target_link_libraries(DatasetRegistryTests PRIVATE BasicSCore)
+    target_include_directories(DatasetRegistryTests PRIVATE include)
+    add_test(NAME DatasetRegistryTests COMMAND DatasetRegistryTests)
+
+    add_executable(ExploratoryStatisticsTests
+        tests/ExploratoryStatisticsTests.cpp)
+    target_link_libraries(ExploratoryStatisticsTests PRIVATE BasicSCore)
+    target_include_directories(ExploratoryStatisticsTests PRIVATE include)
+    add_test(NAME ExploratoryStatisticsTests COMMAND ExploratoryStatisticsTests)
+
+    add_executable(DashboardFoundationTests tests/DashboardFoundationTests.cpp)
+    target_link_libraries(DashboardFoundationTests PRIVATE BasicSCore)
+    target_include_directories(DashboardFoundationTests PRIVATE include)
+    target_compile_options(DashboardFoundationTests PRIVATE /utf-8)
+    add_test(NAME DashboardFoundationTests COMMAND DashboardFoundationTests)
+
+    add_executable(AnimationRefinementTests tests/AnimationRefinementTests.cpp)
+    target_sources(AnimationRefinementTests PRIVATE
+        src/Standalone/StandaloneParametricControls.cpp)
+    target_link_libraries(AnimationRefinementTests PRIVATE BasicSCore windowscodecs comctl32)
+    target_include_directories(AnimationRefinementTests PRIVATE include)
+    add_test(NAME AnimationRefinementTests COMMAND AnimationRefinementTests)
+
+    add_executable(AnalysisVisualizationIntegrationTests
+        tests/AnalysisVisualizationIntegrationTests.cpp)
+    target_link_libraries(AnalysisVisualizationIntegrationTests PRIVATE BasicSCore)
+    target_include_directories(AnalysisVisualizationIntegrationTests PRIVATE include)
+    add_test(NAME AnalysisVisualizationIntegrationTests
+        COMMAND AnalysisVisualizationIntegrationTests)
+
+    add_executable(DatasetWorkflowResourceTests
+        tests/DatasetWorkflowResourceTests.cpp
+        src/Workflow/WorkflowPresentationHistory.cpp)
+    target_link_libraries(DatasetWorkflowResourceTests PRIVATE BasicSCore)
+    target_include_directories(DatasetWorkflowResourceTests PRIVATE include)
+    add_test(NAME DatasetWorkflowResourceTests COMMAND DatasetWorkflowResourceTests)
+
+    add_executable(DatasetChartRecommendationTests
+        tests/DatasetChartRecommendationTests.cpp)
+    target_link_libraries(DatasetChartRecommendationTests PRIVATE BasicSCore)
+    target_include_directories(DatasetChartRecommendationTests PRIVATE include)
+    add_test(NAME DatasetChartRecommendationTests
+        COMMAND DatasetChartRecommendationTests)
+
+    add_executable(ChartGalleryTests tests/ChartGalleryTests.cpp)
+    target_link_libraries(ChartGalleryTests PRIVATE BasicSCore)
+    target_include_directories(ChartGalleryTests PRIVATE include)
+    add_test(NAME ChartGalleryTests COMMAND ChartGalleryTests)
+
+    add_executable(MultiDatasetChartPresentationTests
+        tests/MultiDatasetChartPresentationTests.cpp)
+    target_link_libraries(MultiDatasetChartPresentationTests PRIVATE BasicSCore)
+    target_include_directories(MultiDatasetChartPresentationTests PRIVATE include)
+    add_test(NAME MultiDatasetChartPresentationTests
+        COMMAND MultiDatasetChartPresentationTests)
+
+    add_executable(ApplicationPreferencesTests
+        tests/ApplicationPreferencesTests.cpp)
+    target_link_libraries(ApplicationPreferencesTests PRIVATE BasicSCore)
+    target_include_directories(ApplicationPreferencesTests PRIVATE include)
+    add_test(NAME ApplicationPreferencesTests COMMAND ApplicationPreferencesTests)
+
+    add_executable(ResolvedChartPresentationTests
+        tests/ResolvedChartPresentationTests.cpp)
+    target_link_libraries(ResolvedChartPresentationTests PRIVATE BasicSCore)
+    target_include_directories(ResolvedChartPresentationTests PRIVATE include)
+    add_test(NAME ResolvedChartPresentationTests
+        COMMAND ResolvedChartPresentationTests)
+
+    add_executable(DatasetPipelineWorkspaceTests
+        tests/DatasetPipelineWorkspaceTests.cpp)
+    target_link_libraries(DatasetPipelineWorkspaceTests PRIVATE BasicSCore)
+    target_include_directories(DatasetPipelineWorkspaceTests PRIVATE include)
+    add_test(NAME DatasetPipelineWorkspaceTests
+        COMMAND DatasetPipelineWorkspaceTests)
+    add_executable(DataViewPresentationTests
+        tests/DataViewPresentationTests.cpp)
+    target_link_libraries(DataViewPresentationTests PRIVATE BasicSCore)
+    target_include_directories(DataViewPresentationTests PRIVATE include)
+    add_test(NAME DataViewPresentationTests COMMAND DataViewPresentationTests)
+    add_executable(DataViewTransitionTests
+        tests/DataViewTransitionTests.cpp)
+    target_link_libraries(DataViewTransitionTests PRIVATE BasicSCore)
+    target_include_directories(DataViewTransitionTests PRIVATE include)
+    add_test(NAME DataViewTransitionTests COMMAND DataViewTransitionTests)
+
+    add_executable(RelationSystemTests
+        tests/RelationSystemTests.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/MathematicalRelationSampling.cpp
+        src/RelationSystem.cpp
+    )
+    target_include_directories(RelationSystemTests PRIVATE include)
+    target_compile_options(RelationSystemTests PRIVATE /utf-8)
+    add_test(NAME RelationSystemTests COMMAND RelationSystemTests)
+
+    add_executable(MathPresentationTests
+        tests/MathPresentationTests.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
+        src/PiecewiseFunction.cpp
+        src/MathematicalRelation.cpp
+        src/RelationSystem.cpp
+        src/MathPresentationFixed.cpp
+    )
+    target_include_directories(MathPresentationTests PRIVATE include)
+    target_compile_options(MathPresentationTests PRIVATE /utf-8)
+    add_test(NAME MathPresentationTests COMMAND MathPresentationTests)
+
+    add_executable(MathematicalAnimationTests
+        tests/MathematicalAnimationTests.cpp
+        src/MathematicalAnimation.cpp
+        src/MatrixCalculationSequence.cpp
+        src/MathematicalAnimationRenderer.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
+        src/MatrixData.cpp)
+    target_include_directories(MathematicalAnimationTests PRIVATE include)
+    target_compile_options(MathematicalAnimationTests PRIVATE /utf-8)
+    add_test(NAME MathematicalAnimationTests COMMAND MathematicalAnimationTests)
+
+    add_executable(MatrixCalculationSequenceTests
+        tests/MatrixCalculationSequenceTests.cpp
+        src/MatrixCalculationSequence.cpp
+        src/MathematicalAnimation.cpp
+        src/FunctionExpression.cpp
+        src/FunctionSampling.cpp
+        src/MatrixData.cpp)
+    target_include_directories(MatrixCalculationSequenceTests PRIVATE include)
+    target_compile_options(MatrixCalculationSequenceTests PRIVATE /utf-8)
+    add_test(NAME MatrixCalculationSequenceTests
+        COMMAND MatrixCalculationSequenceTests)
 endif()

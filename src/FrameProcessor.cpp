@@ -54,6 +54,11 @@
 #include "CompositeBoundedTransport.h"
 #include "CompositeFormalRenderer.h"
 #include "CompositeTransportStage.h"
+#include "Workflow/GeneratedVisualFormalTransport.h"
+#include "Workflow/GeneratedVisualFormalRenderer.h"
+#include "MathematicalAnimationFormalTransport.h"
+#include "MatrixCalculationFormalTransport.h"
+#include "MathematicalAnimationFormalRenderer.h"
 namespace
 {
 constexpr uint32_t kLegacyDataPalette[] =
@@ -110,6 +115,90 @@ CompositeBoundedTransport::TransportSet ReadCompositeTransportSet()
     return result;
 }
 
+Workflow::GeneratedVisualFormalTransport::TransportSet
+ReadGeneratedVisualTransportSet()
+{
+    Workflow::GeneratedVisualFormalTransport::TransportSet result;
+    if (FilterItems::workflowGeneratedHeader.value)
+        result.header = *FilterItems::workflowGeneratedHeader.value;
+    for (std::size_t index = 0; index < result.endpoints.size(); ++index)
+        if (FilterItems::workflowGeneratedEndpoints[index].value)
+            result.endpoints[index] =
+                *FilterItems::workflowGeneratedEndpoints[index].value;
+    for (std::size_t index = 0; index < result.pointChunks.size(); ++index)
+        if (FilterItems::workflowGeneratedPointChunks[index].value)
+            result.pointChunks[index] =
+                *FilterItems::workflowGeneratedPointChunks[index].value;
+    return result;
+}
+
+Mathematics::FormalTransport::TransportSet
+ReadMathematicalAnimationTransportSet()
+{
+    Mathematics::FormalTransport::TransportSet result;
+    if (FilterItems::workflowMathAnimationHeader.value)
+        result.header = *FilterItems::workflowMathAnimationHeader.value;
+    if (FilterItems::workflowMathAnimationMatrix.value)
+        result.matrix = *FilterItems::workflowMathAnimationMatrix.value;
+    if (FilterItems::workflowMatrixTransformObject.value)
+        result.object = *FilterItems::workflowMatrixTransformObject.value;
+    if (FilterItems::workflowMatrixExpressions.value)
+        result.expressions = *FilterItems::workflowMatrixExpressions.value;
+    if (FilterItems::workflowLinearTransformSemantic.value)
+        result.semantic = *FilterItems::workflowLinearTransformSemantic.value;
+    return result;
+}
+
+Mathematics::FormalTransport::SequenceTransportSet
+ReadMatrixTransformationSequenceTransportSet()
+{
+    Mathematics::FormalTransport::SequenceTransportSet result;
+    if (FilterItems::workflowMatrixSequenceHeader.value)
+        result.header = *FilterItems::workflowMatrixSequenceHeader.value;
+    for (std::size_t index = 0; index < result.chunks.size(); ++index)
+        if (FilterItems::workflowMatrixSequenceChunks[index].value)
+            result.chunks[index] =
+                *FilterItems::workflowMatrixSequenceChunks[index].value;
+    if (FilterItems::workflowMathAnimationMatrix.value)
+        result.matrix = *FilterItems::workflowMathAnimationMatrix.value;
+    if (FilterItems::workflowMatrixTransformObject.value)
+        result.object = *FilterItems::workflowMatrixTransformObject.value;
+    if (FilterItems::workflowLinearTransformSemantic.value)
+        result.semantic = *FilterItems::workflowLinearTransformSemantic.value;
+    for (std::size_t index = 0; index < result.expressionChunks.size(); ++index)
+        if (FilterItems::workflowMatrixSequenceExpressionChunks[index].value)
+            result.expressionChunks[index] =
+                *FilterItems::workflowMatrixSequenceExpressionChunks[index].value;
+    return result;
+}
+
+Mathematics::CalculationFormalTransport::TransportSet
+ReadMatrixCalculationTransportSet()
+{
+    Mathematics::CalculationFormalTransport::TransportSet result;
+    if (FilterItems::workflowMatrixCalculationHeader.value)
+        result.header = *FilterItems::workflowMatrixCalculationHeader.value;
+    for (std::size_t index = 0; index < result.chunks.size(); ++index)
+        if (FilterItems::workflowMatrixCalculationChunks[index].value)
+            result.chunks[index] =
+                *FilterItems::workflowMatrixCalculationChunks[index].value;
+    for (std::size_t index = 0;
+        index < result.matrixOperandChunks.size(); ++index)
+        if (FilterItems::workflowMatrixCalculationMatrixOperandChunks[index].value)
+            result.matrixOperandChunks[index] =
+                *FilterItems::workflowMatrixCalculationMatrixOperandChunks[index].value;
+    for (std::size_t index = 0; index < result.parameterChunks.size(); ++index)
+        if (FilterItems::workflowMatrixCalculationParameterChunks[index].value)
+            result.parameterChunks[index] =
+                *FilterItems::workflowMatrixCalculationParameterChunks[index].value;
+    for (std::size_t index = 0;
+        index < result.scalarOperandChunks.size(); ++index)
+        if (FilterItems::workflowMatrixCalculationScalarOperandChunks[index].value)
+            result.scalarOperandChunks[index] =
+                *FilterItems::workflowMatrixCalculationScalarOperandChunks[index].value;
+    return result;
+}
+
 }
 
 bool FrameProcessor::Process(FILTER_PROC_VIDEO* video)
@@ -151,6 +240,65 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
             static_cast<double>(FilterItems::animationHostEnd.value));
     // Invalid mapping has no temporal output, not an arbitrary endpoint.
     if (!formalTemporalContext) return false;
+    const auto calculationTransport = ReadMatrixCalculationTransportSet();
+    Mathematics::MatrixCalculationSequence calculationSequence;
+    if (Mathematics::CalculationFormalTransport::Decode(
+            calculationTransport, calculationSequence))
+    {
+        Mathematics::FormalTransport::Decoded decoded;
+        decoded.available = true;
+        decoded.configuration.mode = Mathematics::MathematicalAnimationMode::
+            MatrixCalculationSequence;
+        decoded.configuration.matrixCalculationSequence =
+            std::move(calculationSequence);
+        return Mathematics::Formal::Render(video, decoded,
+            *formalTemporalContext, frame.width, frame.height);
+    }
+    if (calculationTransport.header.valid != 0)
+    {
+        AviUtlRenderBackend emptyBackend(video, frame.width, frame.height);
+        return emptyBackend.IsReady();
+    }
+    const auto sequenceTransport =
+        ReadMatrixTransformationSequenceTransportSet();
+    const auto sequenceDecode =
+        Mathematics::FormalTransport::DecodeSequence(sequenceTransport);
+    if (sequenceDecode.available)
+        return Mathematics::Formal::Render(video, sequenceDecode,
+            *formalTemporalContext, frame.width, frame.height);
+    if (sequenceTransport.header.valid != 0)
+    {
+        // A committed v3 sequence is authoritative. Malformed sequence state
+        // fails closed rather than falling back to stale v2/chart state.
+        AviUtlRenderBackend emptyBackend(video, frame.width, frame.height);
+        return emptyBackend.IsReady();
+    }
+    const auto mathTransport = ReadMathematicalAnimationTransportSet();
+    const auto mathematicalDecode =
+        Mathematics::FormalTransport::Decode(mathTransport);
+    if (mathematicalDecode.available)
+        return Mathematics::Formal::Render(video, mathematicalDecode,
+            *formalTemporalContext, frame.width, frame.height);
+    if (mathTransport.header.valid != 0)
+    {
+        // A committed mathematical-animation authority is malformed.  It is
+        // authoritative and must fail closed rather than showing stale chart
+        // or generated-visual state.
+        AviUtlRenderBackend emptyBackend(video, frame.width, frame.height);
+        return emptyBackend.IsReady();
+    }
+    const auto generatedDecode =
+        Workflow::GeneratedVisualFormalTransport::Decode(
+            ReadGeneratedVisualTransportSet());
+    if (generatedDecode.IsAvailable())
+        return Workflow::GeneratedVisualFormal::Render(video,
+            generatedDecode, *formalTemporalContext, frame.width, frame.height);
+    if (generatedDecode.error != Workflow::GeneratedVisualFormalTransport::
+            ValidationError::Unavailable)
+    {
+        AviUtlRenderBackend emptyBackend(video, frame.width, frame.height);
+        return emptyBackend.IsReady();
+    }
 #if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
     const auto compositeDecode = CompositeBoundedTransport::Decode(
         ReadCompositeTransportSet());
@@ -263,6 +411,27 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
         : DataTransform::DataTransformResult{};
     std::optional<DataModel::DataSeries> runtimeDataSeries = transformed.valid
         ? std::optional<DataModel::DataSeries>(transformed.series) : std::nullopt;
+    std::vector<std::uint8_t> runtimeSegmentStarts;
+    if (runtimeDataSeries)
+    {
+        const auto& storedTopology = *FilterItems::chartSegmentTopology.value;
+        const bool validTopology = ChartSegmentTopology::IsValid(storedTopology) &&
+            storedTopology.count == rawRuntimeData.size();
+        runtimeSegmentStarts.assign(runtimeDataSeries->points.size(), 0);
+        if (!runtimeSegmentStarts.empty()) runtimeSegmentStarts[0] = 1;
+        if (validTopology && transformed.sourceIndices.size() ==
+                runtimeSegmentStarts.size())
+        {
+            for (std::size_t index = 0; index < runtimeSegmentStarts.size(); ++index)
+            {
+                const std::size_t sourceIndex = transformed.sourceIndices[index];
+                if (sourceIndex < storedTopology.count)
+                    runtimeSegmentStarts[index] =
+                        storedTopology.segmentStarts[sourceIndex];
+            }
+            if (!runtimeSegmentStarts.empty()) runtimeSegmentStarts[0] = 1;
+        }
+    }
     std::vector<ObservationStyle::ResolvedStyle> displayStyles;
     std::vector<Color> runtimePointColors;
     if (runtimeDataSeries)
@@ -350,7 +519,8 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
     functionRequest.enabled = FilterItems::functionPlottingEnabled.value &&
         (chartType == ChartType::Line || chartType == ChartType::Scatter);
     functionRequest.inputMode = FilterItems::functionInputMode.value == 1 ?
-        FunctionInputMode::Piecewise : FunctionInputMode::Expression;
+        FunctionInputMode::Piecewise : FilterItems::functionInputMode.value == 2 ?
+        FunctionInputMode::RelationSystem : FunctionInputMode::Expression;
     functionRequest.expression = FilterItems::functionExpression.value != nullptr
         ? FilterItems::functionExpression.value : L"";
     const bool piecewiseLoaded = FilterItems::piecewiseDefinition.value != nullptr &&
@@ -358,6 +528,14 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
             functionRequest.piecewise);
     if (functionRequest.inputMode == FunctionInputMode::Piecewise && !piecewiseLoaded)
         functionRequest.inputMode = FunctionInputMode::Expression;
+    if (functionRequest.inputMode == FunctionInputMode::RelationSystem)
+    {
+        Mathematics::RelationSystem loaded;
+        if (Mathematics::DeserializeRelationSystem(
+                functionRequest.expression, loaded))
+            functionRequest.relationSystem = std::move(loaded);
+        else functionRequest.enabled = false;
+    }
     functionRequest.outputRange.enabled = FilterItems::functionOutputRangeEnabled.value;
     functionRequest.outputRange.hasMinimum = FilterItems::functionOutputHasMinimum.value;
     functionRequest.outputRange.minimum = FilterItems::functionOutputMinimum.value;
@@ -405,6 +583,14 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
     axisPresentationStyle.titleSize = static_cast<float>(FilterItems::axisTitleSize.value);
     axisPresentationStyle.followAxisColorForTitles = FilterItems::axisTitleColorMode.value == 0;
     axisPresentationStyle.titleColor = static_cast<uint32_t>(FilterItems::axisTitleColor.value.code) & 0x00FFFFFFu;
+    axisPresentationStyle.xPosition = static_cast<XAxisPosition>(
+        FilterItems::xAxisPosition.value);
+    axisPresentationStyle.yPosition = static_cast<YAxisPosition>(
+        FilterItems::yAxisPosition.value);
+    axisPresentationStyle.xCustomValue = FilterItems::xAxisCustomValue.value;
+    axisPresentationStyle.yCustomValue = FilterItems::yAxisCustomValue.value;
+    axisPresentationStyle.titlePosition = static_cast<AxisTitlePosition>(
+        FilterItems::axisTitlePosition.value);
     axisPresentationStyle = SanitizeAxisPresentationStyle(axisPresentationStyle);
 
     auto configureCartesianChart = [&axisPresentationStyle](auto& chart)
@@ -698,7 +884,12 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
     {
         auto lineChart = std::make_unique<LineChart>();
         configureChart(*lineChart);
-        if (runtimeDataSeries) lineChart->SetDataSeries(*runtimeDataSeries, runtimePointColors, runtimeXLayoutMode);
+        if (runtimeDataSeries)
+        {
+            lineChart->SetDataSeries(*runtimeDataSeries, runtimePointColors,
+                runtimeXLayoutMode);
+            lineChart->SetSegmentStarts(runtimeSegmentStarts);
+        }
         configureCartesianChart(*lineChart);
 
         lineChart->SetSeriesColor(
@@ -731,7 +922,9 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
                 functionStyle, functionAsymptoteStyle,
                 functionRequest.inputMode == FunctionInputMode::Expression ?
                     functionRequest.expression :
-                    SerializePiecewiseDefinition(functionRequest.piecewise),
+                    functionRequest.inputMode == FunctionInputMode::Piecewise ?
+                        SerializePiecewiseDefinition(functionRequest.piecewise) :
+                        Mathematics::SerializeRelationSystem(functionRequest.relationSystem),
                 functionRequest.sampling.xMin, functionRequest.sampling.xMax);
 
         chart = std::move(lineChart);
@@ -773,7 +966,9 @@ bool FrameProcessor::Render(FILTER_PROC_VIDEO* video)
                 functionStyle, functionAsymptoteStyle,
                 functionRequest.inputMode == FunctionInputMode::Expression ?
                     functionRequest.expression :
-                    SerializePiecewiseDefinition(functionRequest.piecewise),
+                    functionRequest.inputMode == FunctionInputMode::Piecewise ?
+                        SerializePiecewiseDefinition(functionRequest.piecewise) :
+                        Mathematics::SerializeRelationSystem(functionRequest.relationSystem),
                 functionRequest.sampling.xMin, functionRequest.sampling.xMax);
 
         chart = std::move(scatterChart);

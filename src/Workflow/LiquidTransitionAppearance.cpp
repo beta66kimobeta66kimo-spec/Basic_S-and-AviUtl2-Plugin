@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace Workflow
@@ -38,12 +39,175 @@ bool Finite(TransitionPoint2D point) noexcept
     return std::isfinite(point.x) && std::isfinite(point.y);
 }
 
+std::uint32_t MixColor(std::uint32_t a, std::uint32_t b, double progress)
+{
+    progress = (std::clamp)(progress, 0.0, 1.0);
+    const auto channel = [progress](std::uint32_t x, std::uint32_t y)
+    {
+        return static_cast<std::uint32_t>(std::lround(
+            static_cast<double>(x) + (static_cast<double>(y) - x) *
+                progress));
+    };
+    return channel((a >> 16) & 255u, (b >> 16) & 255u) << 16 |
+        channel((a >> 8) & 255u, (b >> 8) & 255u) << 8 |
+        channel(a & 255u, b & 255u);
+}
+
+double SmoothStep(double value) noexcept
+{
+    value = (std::clamp)(value, 0.0, 1.0);
+    return value * value * (3.0 - 2.0 * value);
+}
+
+double SpatialColorWeight(const SpatialColorInteractionPlan& color,
+    double progress, double localPhase) noexcept
+{
+    progress = (std::clamp)(progress, 0.0, 1.0);
+    localPhase = (std::clamp)(localPhase, 0.0, 1.0);
+    const double delay = color.interactionRange * color.propagation *
+        localPhase;
+    const double propagated = delay >= 1.0 ? progress :
+        SmoothStep((progress - delay) / (1.0 - delay));
+    return progress + (propagated - progress) * color.strength;
+}
+
+std::size_t NearestElement(const TransitionGeometryInput& input,
+    TransitionPoint2D point) noexcept
+{
+    std::size_t best = 0;
+    double bestDistance = std::numeric_limits<double>::infinity();
+    for (std::size_t index = 0; index < input.elements.size(); ++index)
+    {
+        const double distance = std::hypot(
+            input.elements[index].anchor.x - point.x,
+            input.elements[index].anchor.y - point.y);
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = index;
+        }
+    }
+    return best;
+}
+
+CrossVisualTransitionFrame ApplySpatialColorInteraction(
+    const CrossVisualTransitionFrame& base,
+    const UniversalVisualTransitionPlan& plan,
+    const TransitionGeometryInput& source,
+    const TransitionGeometryInput& target,
+    const TransitionAppearanceSettings& settings,
+    const MotionPlan& motionPlan)
+{
+    const auto& policy = settings.colorInteraction;
+    if (!base.valid || policy.mode == SpatialColorInteractionMode::None ||
+        base.progress <= 0.0 || base.progress >= 1.0 ||
+        source.elements.empty() || target.elements.empty())
+        return base;
+
+    CrossVisualTransitionFrame result = base;
+    const bool coherent = plan.spatialInteraction.kind ==
+            SpatialInteractionKind::CoherentExtrude ||
+        plan.spatialInteraction.kind == SpatialInteractionKind::CoherentAbsorb;
+    const bool absorb = plan.spatialInteraction.kind ==
+        SpatialInteractionKind::CoherentAbsorb;
+    std::vector<TransitionDrawElement> gradient;
+    gradient.reserve(result.elements.size() * 4);
+    for (std::size_t elementIndex = 0;
+        elementIndex < result.elements.size(); ++elementIndex)
+    {
+        auto element = result.elements[elementIndex];
+        if (element.points.empty())
+        {
+            gradient.push_back(std::move(element));
+            continue;
+        }
+        const auto center = Centroid(element.points);
+        std::size_t sourceIndex = 0;
+        std::size_t targetIndex = 0;
+        if (coherent)
+        {
+            if (absorb) sourceIndex = NearestElement(source, center);
+            else targetIndex = NearestElement(target, center);
+        }
+        else if (elementIndex < plan.correspondence.edges.size())
+        {
+            sourceIndex = plan.correspondence.edges[elementIndex].sourceIndex;
+            targetIndex = plan.correspondence.edges[elementIndex].targetIndex;
+        }
+        if (sourceIndex >= source.elements.size() ||
+            targetIndex >= target.elements.size())
+        {
+            gradient.push_back(std::move(element));
+            continue;
+        }
+        const auto sourceColor = source.elements[sourceIndex].color;
+        const auto targetColor = target.elements[targetIndex].color;
+        const double spatialDistance = (std::min)(1.0, std::hypot(
+            target.elements[targetIndex].anchor.x -
+                source.elements[sourceIndex].anchor.x,
+            target.elements[targetIndex].anchor.y -
+                source.elements[sourceIndex].anchor.y));
+        double colorProgress = base.progress;
+        if (coherent)
+            colorProgress = EvaluateTransitionMotion(motionPlan,
+                base.progress, 0).progress;
+        else if (elementIndex < plan.correspondence.edges.size())
+            colorProgress = EvaluateTransitionMotion(motionPlan,
+                base.progress, elementIndex,
+                plan.correspondence.edges[elementIndex].weight).progress;
+        if (plan.correspondence.sourceCount <
+            plan.correspondence.targetCount)
+            colorProgress *= 0.5 + 0.5 *
+                (std::clamp)(element.opacity, 0.0, 1.0);
+        const double uniformWeight = SpatialColorWeight(policy,
+            colorProgress, spatialDistance);
+        element.color = MixColor(sourceColor, targetColor, uniformWeight);
+
+        // Coherent Curve/Region fields are already bounded ordered strips;
+        // coloring each strip by its local ownership is itself a gradient and
+        // needs no second tessellation. Point interactions likewise remain one
+        // logical marker. SpatialFuse rings use a small triangle fan so color
+        // can propagate along the existing radial/boundary parameter without
+        // a shader or per-pixel analysis.
+        if (policy.mode != SpatialColorInteractionMode::GradientFuse ||
+            coherent || !element.closed || element.points.size() < 3 ||
+            plan.spatialInteraction.kind != SpatialInteractionKind::SpatialFuse)
+        {
+            gradient.push_back(std::move(element));
+            continue;
+        }
+        constexpr std::size_t kMaximumGradientSectors = 12;
+        const auto ring = ResampleTransitionPath(element.points,
+            (std::min)(kMaximumGradientSectors, element.points.size()), true);
+        if (ring.size() < 3)
+        {
+            gradient.push_back(std::move(element));
+            continue;
+        }
+        for (std::size_t index = 0; index < ring.size(); ++index)
+        {
+            const double phase = static_cast<double>(index) / ring.size();
+            const double contactPhase = (std::clamp)(
+                0.65 * std::abs(phase - 0.5) * 2.0 +
+                    0.35 * spatialDistance, 0.0, 1.0);
+            gradient.push_back({{center, ring[index],
+                    ring[(index + 1) % ring.size()]},
+                MixColor(sourceColor, targetColor,
+                    SpatialColorWeight(policy, colorProgress, contactPhase)),
+                element.opacity, true});
+        }
+    }
+    result.elements = std::move(gradient);
+    return result;
+}
+
 CrossVisualTransitionFrame ApplySpatialPropagation(
     const CrossVisualTransitionFrame& base,
     const UniversalVisualTransitionPlan& plan,
     const TransitionGeometryInput& source,
     const TransitionGeometryInput& target,
-    const TransitionAppearanceSettings& settings)
+    const TransitionAppearanceSettings& settings,
+    const MotionPlan& motionPlan)
 {
     const double fluidity = ClampLiquidFluidity(settings.fluidity);
     if (!base.valid || fluidity <= 0.0 || base.progress <= 0.0 ||
@@ -55,7 +219,8 @@ CrossVisualTransitionFrame ApplySpatialPropagation(
     for (std::size_t index = 0; index <= kTemporalIntervals; ++index)
     {
         frames[index] = EvaluateCrossVisualTransition(plan, source, target,
-            static_cast<double>(index) / kTemporalIntervals, base.strategy);
+            static_cast<double>(index) / kTemporalIntervals, base.strategy,
+            motionPlan);
         if (!frames[index].valid ||
             frames[index].elements.size() != base.elements.size()) return base;
     }
@@ -260,12 +425,49 @@ CrossVisualTransitionFrame EvaluatePresentedTransition(
     TransitionStrategySelection strategySelection,
     const TransitionAppearanceSettings& appearance)
 {
+    TransitionMotionSettings legacy;
+    legacy.profile = MotionProfile::Direct;
+    legacy.stagger = 0.0;
+    legacy.travelArc = 0.0;
+    legacy.settle = 0.0;
+    return EvaluatePresentedTransition(plan, source, target, easedProgress,
+        strategySelection, appearance, legacy);
+}
+
+CrossVisualTransitionFrame EvaluatePresentedTransition(
+    const UniversalVisualTransitionPlan& plan,
+    const TransitionGeometryInput& source,
+    const TransitionGeometryInput& target, double easedProgress,
+    TransitionStrategySelection strategySelection,
+    const TransitionAppearanceSettings& appearance,
+    const TransitionMotionSettings& motion)
+{
     const auto strategy = ResolveTransitionStrategy(plan, strategySelection);
     if (!strategy) return {};
+    const auto motionPlan = ResolveTransitionMotionPlan(plan, *strategy, motion);
+    if (!motionPlan.IsValid()) return {};
+    return EvaluatePresentedTransition(plan, source, target, easedProgress,
+        strategySelection, appearance, motionPlan);
+}
+
+CrossVisualTransitionFrame EvaluatePresentedTransition(
+    const UniversalVisualTransitionPlan& plan,
+    const TransitionGeometryInput& source,
+    const TransitionGeometryInput& target, double easedProgress,
+    TransitionStrategySelection strategySelection,
+    const TransitionAppearanceSettings& appearance,
+    const MotionPlan& motionPlan)
+{
+    const auto strategy = ResolveTransitionStrategy(plan, strategySelection);
+    if (!strategy || motionPlan.strategy != *strategy ||
+        !motionPlan.IsValid()) return {};
     const auto base = EvaluateCrossVisualTransition(plan, source, target,
-        easedProgress, *strategy);
+        easedProgress, *strategy, motionPlan);
     const auto propagated = appearance.mode == TransitionAppearanceMode::Liquid
-        ? ApplySpatialPropagation(base, plan, source, target, appearance) : base;
-    return ApplyTransitionAppearance(propagated, plan, appearance);
+        ? ApplySpatialPropagation(base, plan, source, target, appearance,
+            motionPlan) : base;
+    const auto shaped = ApplyTransitionAppearance(propagated, plan, appearance);
+    return ApplySpatialColorInteraction(shaped, plan, source, target,
+        appearance, motionPlan);
 }
 }

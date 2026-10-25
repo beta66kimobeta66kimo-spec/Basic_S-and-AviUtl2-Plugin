@@ -27,6 +27,8 @@ RevealUnit PresentationUnit(CapabilityContext context,
     {
     case ChartType::Bar: return RevealUnit::Bar;
     case ChartType::Line:
+    case ChartType::Area:
+    case ChartType::StackedArea:
         return mode == SemanticRevealMode::Fade
             ? RevealUnit::Point : RevealUnit::Curve;
     case ChartType::Scatter: return RevealUnit::Point;

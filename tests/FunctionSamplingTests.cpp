@@ -173,6 +173,26 @@ int main()
     for (const auto& asymptote : smoothHighFrequency.geometry.asymptotes)
         assert(asymptote.kind != FunctionAsymptoteKind::Vertical);
 
+    // A confirmed reciprocal pole must not leave an exploding finite tail
+    // for viewport clipping to present as a false vertical stroke.
+    const auto reciprocalPresentation = Sample(L"1/x", -10, 10, 128);
+    assert(reciprocalPresentation.HasDrawableSegments());
+    for (const auto& segment : reciprocalPresentation.geometry.segments)
+    {
+        const auto& nearest = std::abs(segment.points.front().x) <
+            std::abs(segment.points.back().x) ? segment.points.front() :
+            segment.points.back();
+        assert(std::abs(nearest.y) <= 16.0);
+    }
+
+    // Steep but continuous geometry is not trimmed without independent pole
+    // evidence.
+    const auto steepContinuous = Sample(L"1000*x", -1, 1, 65);
+    assert(steepContinuous.geometry.asymptotes.empty());
+    assert(steepContinuous.geometry.segments.size() == 1);
+    assert(steepContinuous.geometry.segments.front().points.front().x == -1.0);
+    assert(steepContinuous.geometry.segments.front().points.back().x == 1.0);
+
     const auto entirelyInvalid = Sample(L"sqrt(x)", -4, -1);
     assert(entirelyInvalid.requestValid && !entirelyInvalid.HasDrawableSegments());
     assert(entirelyInvalid.geometry.asymptotes.empty());

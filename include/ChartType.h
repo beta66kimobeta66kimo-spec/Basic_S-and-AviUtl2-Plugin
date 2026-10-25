@@ -11,7 +11,13 @@ enum class ChartType
     Polar = 3,
     BoxPlot = 4,
     Heatmap = 5,
-    NormalDistribution = 6
+    NormalDistribution = 6,
+    Area = 7,
+    StackedArea = 8,
+    Violin = 9,
+    CorrelationMatrix = 10,
+    Residual = 11,
+    ErrorBar = 12
 };
 
 struct ChartTypeDescriptor
@@ -29,7 +35,15 @@ inline constexpr std::array kSupportedChartTypes{
     ChartTypeDescriptor{ChartType::BoxPlot, L"Box Plot", L"Box Plot"},
     ChartTypeDescriptor{ChartType::Heatmap, L"Heatmap", L"Heatmap"},
     ChartTypeDescriptor{ChartType::NormalDistribution,
-        L"Normal Distribution", L"Normal Distribution"}
+        L"Normal Distribution", L"Normal Distribution"},
+    ChartTypeDescriptor{ChartType::Area, L"Area Chart", L"Area"},
+    ChartTypeDescriptor{ChartType::StackedArea,
+        L"Stacked Area Chart", L"Stacked Area"},
+    ChartTypeDescriptor{ChartType::Violin, L"Violin Plot", L"Violin"},
+    ChartTypeDescriptor{ChartType::CorrelationMatrix,
+        L"Correlation Matrix", L"Correlation"},
+    ChartTypeDescriptor{ChartType::Residual, L"Residual Plot", L"Residual"},
+    ChartTypeDescriptor{ChartType::ErrorBar, L"Error Bar Chart", L"Error Bar"}
 };
 
 [[nodiscard]] constexpr bool TryGetSupportedChartType(

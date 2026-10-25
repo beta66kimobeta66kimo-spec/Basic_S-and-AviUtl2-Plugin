@@ -44,6 +44,7 @@ void TestRepresentationAndTopology()
     const auto line = DescribeVisualEndpoint(VisualEndpointKind::Line, 4);
     const auto scatter = DescribeVisualEndpoint(VisualEndpointKind::Scatter, 4);
     const auto pie = DescribeVisualEndpoint(VisualEndpointKind::Pie, 4);
+    const auto rose = DescribeVisualEndpoint(VisualEndpointKind::Rose, 4);
     const auto function = DescribeVisualEndpoint(VisualEndpointKind::Function, 1);
     Require(HasRepresentation(bar.representations,
                 VisualRepresentation::Anchors0D) &&
@@ -65,6 +66,10 @@ void TestRepresentationAndTopology()
             HasRepresentation(pie.representations,
                 VisualRepresentation::Regions2D),
         "Pie exposes ordered closed curve/region capabilities");
+    Require(rose.kind != pie.kind &&
+            rose.representations == pie.representations &&
+            rose.topology == pie.topology,
+        "Rose retains distinct semantic identity with the same radial region capabilities");
     Require(HasTopology(function.topology, VisualTopology::Continuous) &&
             HasRepresentation(function.representations,
                 VisualRepresentation::Curves1D),
@@ -181,6 +186,140 @@ void TestCapabilityDrivenStrategies()
     Require(!invalid.IsValid() && invalid.strategies.empty(),
         "unsupported representation fails closed without fabricated output");
 }
+
+void TestSemanticIdentityAndRepresentationBridges()
+{
+    const auto line = DescribeVisualEndpoint(VisualEndpointKind::Line, 5);
+    const auto function = DescribeVisualEndpoint(VisualEndpointKind::Function, 1);
+    const auto distribution = DescribeVisualEndpoint(
+        VisualEndpointKind::NormalDistribution, 1);
+    const auto boxPlot = DescribeVisualEndpoint(VisualEndpointKind::BoxPlot, 4);
+    const auto heatmap = DescribeVisualEndpoint(VisualEndpointKind::Heatmap, 12);
+    const auto region = DescribeVisualEndpoint(VisualEndpointKind::Region, 4);
+    Require(line.kind != function.kind && function.kind != distribution.kind &&
+            boxPlot.kind != region.kind && heatmap.kind != region.kind,
+        "semantic identities remain distinct from geometry families");
+    Require(HasRepresentation(line.representations,
+                VisualRepresentation::Curves1D) &&
+            HasRepresentation(function.representations,
+                VisualRepresentation::Curves1D) &&
+            HasRepresentation(distribution.representations,
+                VisualRepresentation::Curves1D),
+        "distinct Line, Function and Distribution semantics may share curves");
+    Require(HasStructuralTrait(boxPlot.structuralTraits,
+                VisualStructuralTrait::CompositeGeometry) &&
+            HasStructuralTrait(heatmap.structuralTraits,
+                VisualStructuralTrait::GridStructured),
+        "Box Plot and Heatmap retain structural constraints");
+
+    const auto bar = DescribeVisualEndpoint(VisualEndpointKind::Bar, 6);
+    const auto lineBar = ResolveUniversalVisualTransition(line, bar);
+    const auto functionBar = ResolveUniversalVisualTransition(function, bar);
+    const auto scatterBar = ResolveUniversalVisualTransition(
+        DescribeVisualEndpoint(VisualEndpointKind::Scatter, 5), bar);
+    Require(lineBar.bridge.kind == RepresentationBridgeKind::Extrude &&
+            lineBar.bridge.policy ==
+                RepresentationBridgePolicy::AreaCapableCurve &&
+            functionBar.bridge.kind == RepresentationBridgeKind::Extrude &&
+            functionBar.bridge.policy ==
+                RepresentationBridgePolicy::AreaCapableCurve &&
+            scatterBar.bridge.kind == RepresentationBridgeKind::Extrude &&
+            scatterBar.bridge.policy ==
+                RepresentationBridgePolicy::GenericDegenerateRegions,
+        "capabilities resolve area-capable and generic Extrude policies");
+
+    for (const auto target : {line, function,
+             DescribeVisualEndpoint(VisualEndpointKind::Scatter, 5)})
+    {
+        const auto plan = ResolveUniversalVisualTransition(bar, target);
+        Require(plan.IsValid() &&
+                plan.bridge.kind == RepresentationBridgeKind::Absorb,
+            "Bar to lower-dimensional geometry resolves shared Absorb");
+    }
+
+    const auto pie = DescribeVisualEndpoint(VisualEndpointKind::Pie, 4);
+    Require(ResolveUniversalVisualTransition(bar, pie).bridge.kind ==
+            RepresentationBridgeKind::Fuse &&
+        ResolveUniversalVisualTransition(pie, bar).bridge.kind ==
+            RepresentationBridgeKind::Fuse,
+        "simple compatible region sets resolve bounded Fuse");
+    for (const auto constrained : {boxPlot, heatmap})
+    {
+        const auto plan = ResolveUniversalVisualTransition(constrained, bar);
+        Require(plan.IsValid() && plan.bridge.kind ==
+                RepresentationBridgeKind::None &&
+                plan.strategies == std::vector<VisualTransitionStrategy>{
+                    VisualTransitionStrategy::Crossfade},
+            "grid/composite semantics reject inappropriate generic region morph");
+
+    auto heatmapSameA = DescribeVisualEndpoint(
+        VisualEndpointKind::Heatmap, 12);
+    auto heatmapSameB = heatmapSameA;
+    heatmapSameA.structurePrimary = heatmapSameB.structurePrimary = 3;
+    heatmapSameA.structureSecondary = heatmapSameB.structureSecondary = 4;
+    const auto sameGrid = ResolveUniversalVisualTransition(
+        heatmapSameA, heatmapSameB);
+    Require(sameGrid.IsValid() &&
+            sameGrid.Supports(VisualTransitionStrategy::RegionMorph),
+        "same-grid Heatmap resolves deterministic cell correspondence");
+    heatmapSameB.structurePrimary = 2;
+    heatmapSameB.structureSecondary = 6;
+    const auto changedGrid = ResolveUniversalVisualTransition(
+        heatmapSameA, heatmapSameB);
+    Require(changedGrid.IsValid() &&
+            changedGrid.strategies == std::vector<VisualTransitionStrategy>{
+                VisualTransitionStrategy::Crossfade},
+        "different Heatmap grids fail safely to Crossfade");
+
+    auto boxA = DescribeVisualEndpoint(VisualEndpointKind::BoxPlot, 6);
+    auto boxB = boxA;
+    boxA.structurePrimary = boxB.structurePrimary = 1;
+    const auto sameBox = ResolveUniversalVisualTransition(boxA, boxB);
+    Require(sameBox.IsValid() &&
+            sameBox.Supports(VisualTransitionStrategy::RegionMorph),
+        "Box Plot v1 components retain structural one-to-one correspondence");
+    }
+    const auto distributionLine = ResolveUniversalVisualTransition(
+        distribution, line);
+    Require(distributionLine.IsValid() &&
+            distributionLine.Supports(VisualTransitionStrategy::CurveMorph),
+        "Normal Distribution remains semantic Distribution while sharing CurveMorph");
+}
+
+void TestSpatialInteractionPlanning()
+{
+    const auto function = DescribeVisualEndpoint(VisualEndpointKind::Function, 1);
+    const auto bars = DescribeVisualEndpoint(VisualEndpointKind::Bar, 6);
+    const auto extrude = ResolveUniversalVisualTransition(function, bars);
+    Require(extrude.spatialInteraction.kind ==
+            SpatialInteractionKind::CoherentExtrude &&
+            extrude.spatialInteraction.correspondenceCount ==
+                extrude.correspondence.edges.size() &&
+            extrude.spatialInteraction.sampleBudget == 32,
+        "Function to Bar resolves one bounded coherent extrusion intent");
+    const auto absorb = ResolveUniversalVisualTransition(bars, function);
+    Require(absorb.spatialInteraction.kind ==
+            SpatialInteractionKind::CoherentAbsorb,
+        "Bar to Function resolves the reverse coherent absorption intent");
+    const auto fuse = ResolveUniversalVisualTransition(
+        DescribeVisualEndpoint(VisualEndpointKind::Pie, 4), bars);
+    Require(fuse.spatialInteraction.kind == SpatialInteractionKind::SpatialFuse,
+        "region representation change resolves spatial ownership fusion");
+    const auto split = ResolveUniversalVisualTransition(
+        DescribeVisualEndpoint(VisualEndpointKind::Scatter, 1),
+        DescribeVisualEndpoint(VisualEndpointKind::Line, 4));
+    const auto merge = ResolveUniversalVisualTransition(
+        DescribeVisualEndpoint(VisualEndpointKind::Scatter, 4),
+        DescribeVisualEndpoint(VisualEndpointKind::Line, 1));
+    Require(split.spatialInteraction.kind == SpatialInteractionKind::PointSplit &&
+            merge.spatialInteraction.kind == SpatialInteractionKind::PointMerge,
+        "point cardinality resolves explicit split and merge intent");
+    const auto heatmap = ResolveUniversalVisualTransition(
+        DescribeVisualEndpoint(VisualEndpointKind::Heatmap, 12), bars);
+    Require(heatmap.spatialInteraction.kind == SpatialInteractionKind::None &&
+            heatmap.IsValid(),
+        "grid structural barriers remain safe Crossfade without spatial invention");
+}
 }
 
 int main()
@@ -189,5 +328,7 @@ int main()
     TestBalancedCorrespondence();
     TestExplicitManyToManyAndFailure();
     TestCapabilityDrivenStrategies();
+    TestSemanticIdentityAndRepresentationBridges();
+    TestSpatialInteractionPlanning();
     std::cout << "UniversalVisualTransitionTests PASS\n";
 }

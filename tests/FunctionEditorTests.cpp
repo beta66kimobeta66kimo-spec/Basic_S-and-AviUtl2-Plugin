@@ -1,5 +1,6 @@
 #include "FunctionEditorCore.h"
 #include "FunctionEditorLayout.h"
+#include "Workflow/WorkflowWorkspaceUI.h"
 #include "FunctionExpression.h"
 #include "PiecewiseFunction.h"
 
@@ -12,13 +13,28 @@ namespace
 void TestMathPad()
 {
     const auto buttons = FunctionMathPadButtons();
-    assert(buttons.size() == 39);
+    assert(buttons.size() == 43);
     assert(buttons[0].label == L"7" && buttons[0].token == L"7");
     assert(buttons[4].label == L"sin" &&
         buttons[4].kind == MathPadActionKind::InsertFunction);
-    assert(buttons[30].label == L"\u03c0" &&
-        buttons[30].token == L"\u03c0");
+    assert(buttons[20].token == L"x");
+    assert(buttons[21].token == L"y");
+    assert(buttons[22].token == L"z");
+    assert(buttons[23].token == L"t");
+    assert(buttons[24].token == L"=");
+    assert(buttons[34].label == L"\u03c0" &&
+        buttons[34].token == L"\u03c0");
     assert(buttons.back().kind == MathPadActionKind::SmartGroup);
+    assert(IsMathPadActionAllowed(
+        MathematicalExpressionTarget::FunctionExpression,buttons[20]));
+    assert(!IsMathPadActionAllowed(
+        MathematicalExpressionTarget::FunctionExpression,buttons[23]));
+    assert(IsMathPadActionAllowed(
+        MathematicalExpressionTarget::Matrix11,buttons[23]));
+    assert(!IsMathPadActionAllowed(
+        MathematicalExpressionTarget::Matrix12,buttons[20]));
+    assert(!IsMathPadActionAllowed(
+        MathematicalExpressionTarget::None,buttons[4]));
     auto result = ApplyMathPadAction(L"x+1", 0, 3,
         {MathPadActionKind::InsertFunction, L"sin"});
     assert(result.text == L"sin(x+1)"); assert(result.selectionStart == 8);
@@ -163,17 +179,64 @@ void TestDomainsAndValidation()
     FunctionDomain unbounded; unbounded.hasUpperBound = true;
     unbounded.upperBound = 0.0;
     assert(unbounded.Contains(-1.0) && !unbounded.Contains(0.0));
+
+    const auto parse = [](const wchar_t* source)
+    {
+        FunctionDomain result;
+        assert(ParseFunctionDomainCondition(source, result));
+        return result;
+    };
+    const auto xlt = parse(L"x < 0");
+    const auto xle = parse(L"x <= 0");
+    const auto xgt = parse(L"x > 0");
+    const auto xge = parse(L"x >= 0");
+    const auto bounded = parse(L"-2 < x <= 1");
+    assert(!xlt.Contains(0) && xle.Contains(0));
+    assert(!xgt.Contains(0) && xge.Contains(0));
+    assert(!bounded.Contains(-2) && bounded.Contains(1));
+    assert(FormatFunctionDomainCondition(bounded).find(L"\u2264") !=
+        std::wstring::npos);
+    FunctionDomain rejected;
+    assert(!ParseFunctionDomainCondition(L"x != 0", rejected));
+
+    PiecewiseFunctionDefinition committed = absolute;
+    const auto canonicalBefore = SerializePiecewiseDefinition(committed);
+    const std::array<std::wstring, 2> invalidDraft{L"x < 0", L"x ??? 0"};
+    assert(!BuildPiecewiseDefinitionFromConditionDrafts(absolute,
+        invalidDraft, {}, committed).valid);
+    assert(SerializePiecewiseDefinition(committed) == canonicalBefore);
+    const std::array<std::wstring, 2> overlappingDraft{L"x <= 0", L"x >= 0"};
+    assert(BuildPiecewiseDefinitionFromConditionDrafts(absolute,
+        overlappingDraft, {}, committed).error ==
+        PiecewiseValidationError::OverlappingDomain);
+    assert(SerializePiecewiseDefinition(committed) == canonicalBefore);
+    const std::array<std::wstring, 2> gapDraft{L"x < 0", L"x > 1"};
+    assert(BuildPiecewiseDefinitionFromConditionDrafts(absolute,
+        gapDraft, {}, committed).valid);
+    assert(!committed.branches[0].domain.Contains(0) &&
+        !committed.branches[1].domain.Contains(1));
 }
 
 void TestSerialization()
 {
     auto definition = AbsoluteValue();
+    NormalizePiecewiseBranchIds(definition);
+    const auto firstId = definition.branches[0].id;
+    const auto secondId = definition.branches[1].id;
     definition.branches[0].expression = L"-π*x+1e-3";
     const auto serialized = SerializePiecewiseDefinition(definition);
     PiecewiseFunctionDefinition restored;
     assert(DeserializePiecewiseDefinition(serialized, restored));
     assert(restored == definition);
+    std::swap(restored.branches[0], restored.branches[1]);
+    assert(restored.branches[0].id == secondId &&
+        restored.branches[1].id == firstId);
+    std::swap(restored.branches[0], restored.branches[1]);
     assert(!DeserializePiecewiseDefinition(L"PW1|2|broken", restored));
+    PiecewiseFunctionDefinition legacy;
+    assert(DeserializePiecewiseDefinition(
+        L"PW1|1|1|0|0|0|0|0|0|1#x|", legacy));
+    assert(legacy.branches.size() == 1 && legacy.branches[0].id != 0);
     definition.branches[0].expression = L"{[sin(x)]}";
     definition.branches[1].expression = L"[x^2+?]";
     assert(DeserializePiecewiseDefinition(SerializePiecewiseDefinition(definition),
@@ -253,12 +316,76 @@ void VerifyLayout(const FunctionEditorLayoutInput& input)
     assert(close.x + close.width < input.clientWidth);
 }
 
+void VerifyDefinitionOnlyLayout(int width, unsigned dpi,
+    FunctionEditorLayoutMode mode, int rows, int expectedColumns)
+{
+    FunctionEditorLayoutInput input;
+    input.clientWidth = width;
+    input.clientHeight = 2000;
+    input.dpi = dpi;
+    input.mode = mode;
+    input.mathematicalRowCount = rows;
+    input.definitionOnly = true;
+    const auto layout = CalculateFunctionEditorLayout(input);
+    input.clientHeight = layout.minimumClientHeight;
+    const auto fitted = CalculateFunctionEditorLayout(input);
+
+    for (const auto item : {FunctionEditorLayoutItem::OutputEnabled,
+        FunctionEditorLayoutItem::OutputHasMin,
+        FunctionEditorLayoutItem::OutputMin,
+        FunctionEditorLayoutItem::OutputMinInclusive,
+        FunctionEditorLayoutItem::OutputHasMax,
+        FunctionEditorLayoutItem::OutputMax,
+        FunctionEditorLayoutItem::OutputMaxInclusive,
+        FunctionEditorLayoutItem::ApplyEditing,
+        FunctionEditorLayoutItem::Close})
+        assert(!fitted.items[static_cast<std::size_t>(item)].visible);
+
+    const auto& first = fitted.items[static_cast<std::size_t>(
+        FunctionEditorLayoutItem::MathButtonFirst)];
+    int columns = 1;
+    for (int index = 1; index < 43; ++index)
+    {
+        const auto& button = fitted.items[static_cast<std::size_t>(
+            static_cast<int>(FunctionEditorLayoutItem::MathButtonFirst) +
+            index)];
+        if (button.y != first.y) break;
+        ++columns;
+    }
+    assert(columns == expectedColumns);
+
+    for (const auto& rect : fitted.items)
+    {
+        if (!rect.visible) continue;
+        assert(rect.width > 0 && rect.height > 0);
+        assert(rect.x >= 0 && rect.y >= 0);
+        assert(rect.x + rect.width <= input.clientWidth);
+        assert(rect.y + rect.height <= input.clientHeight);
+    }
+
+    const auto& presentation = fitted.items[static_cast<std::size_t>(
+        FunctionEditorLayoutItem::MathPresentation)];
+    const auto& branchList = fitted.items[static_cast<std::size_t>(
+        FunctionEditorLayoutItem::BranchList)];
+    if (mode == FunctionEditorLayoutMode::Expression)
+    {
+        assert(presentation.visible);
+        assert(!branchList.visible);
+    }
+    else
+    {
+        assert(!presentation.visible);
+        assert(branchList.visible);
+    }
+}
+
 void TestFunctionEditorLayout()
 {
     for (const unsigned dpi : {96U, 120U, 144U, 192U})
     {
         for (const auto mode : {FunctionEditorLayoutMode::Expression,
-            FunctionEditorLayoutMode::Piecewise})
+            FunctionEditorLayoutMode::Piecewise,
+            FunctionEditorLayoutMode::RelationSystem})
         {
             FunctionEditorLayoutInput probe{900, 700, dpi, mode, 2, 2};
             const auto minimum = CalculateFunctionEditorLayout(probe);
@@ -279,6 +406,84 @@ void TestFunctionEditorLayout()
     assert(disabledLayout.items == enabledLayout.items);
     VerifyLayout(disabled);
     VerifyLayout(enabled);
+    FunctionEditorLayoutInput dynamicRows{900, 900, 96,
+        FunctionEditorLayoutMode::RelationSystem, 2, 2, false, 8};
+    VerifyLayout(dynamicRows);
+    const auto twoRows = CalculateFunctionEditorLayout({900, 900, 96,
+        FunctionEditorLayoutMode::RelationSystem, 2, 2, false, 2});
+    const auto eightRows = CalculateFunctionEditorLayout(dynamicRows);
+    assert(eightRows.items[static_cast<std::size_t>(
+        FunctionEditorLayoutItem::BranchList)].height >
+        twoRows.items[static_cast<std::size_t>(
+        FunctionEditorLayoutItem::BranchList)].height);
+
+    // Standalone and Workflow-hosted definition editing use this same layout
+    // authority.  The hosted surface remains compact while preserving all
+    // three natural modes and their responsive Math Pad.
+    VerifyDefinitionOnlyLayout(760, 96,
+        FunctionEditorLayoutMode::Expression, 2, 10);
+    VerifyDefinitionOnlyLayout(520, 96,
+        FunctionEditorLayoutMode::Piecewise, 3, 8);
+    VerifyDefinitionOnlyLayout(380, 96,
+        FunctionEditorLayoutMode::RelationSystem, 8, 6);
+    VerifyDefinitionOnlyLayout(300, 96,
+        FunctionEditorLayoutMode::RelationSystem, 2, 4);
+    VerifyDefinitionOnlyLayout(760 * 2, 192,
+        FunctionEditorLayoutMode::Expression, 2, 10);
+}
+
+void TestNaturalEditorKeyboardContract()
+{
+    using Command = NaturalEditorKeyboardCommand;
+    using Field = NaturalEditorField;
+    using Key = NaturalEditorKey;
+    using Mode = NaturalEditorNavigationMode;
+
+    assert(ResolveNaturalEditorKeyboardCommand(Key::Enter, false, false) ==
+        Command::Commit);
+    assert(ResolveNaturalEditorKeyboardCommand(Key::Escape, false, false) ==
+        Command::Cancel);
+    assert(ResolveNaturalEditorKeyboardCommand(Key::Tab, false, false) ==
+        Command::CommitNext);
+    assert(ResolveNaturalEditorKeyboardCommand(Key::Tab, true, false) ==
+        Command::CommitPrevious);
+    assert(ResolveNaturalEditorKeyboardCommand(Key::Enter, false, true) ==
+        Command::None);
+    assert(ResolveNaturalEditorKeyboardCommand(Key::Other, false, false) ==
+        Command::None);
+
+    const NaturalEditorPosition expression0{0, Field::Expression};
+    const NaturalEditorPosition condition0{0, Field::Condition};
+    const NaturalEditorPosition expression1{1, Field::Expression};
+    assert(!NavigateNaturalEditorField(Mode::Explicit, 1, expression0, true));
+    assert(NavigateNaturalEditorField(Mode::Piecewise, 2, expression0, true) ==
+        condition0);
+    assert(NavigateNaturalEditorField(Mode::Piecewise, 2, condition0, true) ==
+        expression1);
+    assert(NavigateNaturalEditorField(Mode::Piecewise, 2, expression1, false) ==
+        condition0);
+    assert(NavigateNaturalEditorField(Mode::Piecewise, 2, condition0, false) ==
+        expression0);
+    assert(!NavigateNaturalEditorField(Mode::Piecewise, 2,
+        {1, Field::Condition}, true));
+    assert(NavigateNaturalEditorField(Mode::RelationSystem, 2, expression0,
+        true) == expression1);
+    assert(NavigateNaturalEditorField(Mode::RelationSystem, 2, expression1,
+        false) == expression0);
+    assert(!NavigateNaturalEditorField(Mode::RelationSystem, 2, expression0,
+        false));
+}
+
+void TestNaturalEditorThemeAuthority()
+{
+    using namespace Workflow::WorkspaceUI;
+    assert(Background != Rgb(255, 255, 255));
+    assert(Panel != Rgb(255, 255, 255));
+    assert(Input != Rgb(255, 255, 255));
+    assert(ResolveSemanticColor(SemanticColor::ControlBackground) == Input);
+    assert(ResolveSemanticColor(SemanticColor::ControlBorder) == Border);
+    assert(ResolveSemanticColor(SemanticColor::Selected) == Selected);
+    assert(ResolveSemanticColor(SemanticColor::ErrorText) == Error);
 }
 }
 
@@ -287,4 +492,6 @@ int main()
     TestMathPad(); TestMathPadPanelLayout(); TestDomainsAndValidation();
     TestSerialization(); TestSampling();
     TestFunctionEditorLayout();
+    TestNaturalEditorKeyboardContract();
+    TestNaturalEditorThemeAuthority();
 }

@@ -28,6 +28,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "DataViewPresentation.h"
+
 #include "plugin2.h"
 #include "ColorRule.h"
 #include "ObservationStyle.h"
@@ -36,9 +38,13 @@
 #include "WorkflowProjectionPageWindow.h"
 #include "CompositeEditorWindow.h"
 #include "Workflow/WorkflowEditorBinding.h"
+#include "Application/WorkflowEditorAdapter.h"
 #include "Workflow/WorkflowImportAdapter.h"
 #include "Workflow/VisualProjectionContextResolver.h"
 #include "Workflow/GeneratedVisualResolver.h"
+#include "MathematicalAnimationRenderer.h"
+#include "MathematicalAnimationFormalTransport.h"
+#include "MatrixCalculationFormalTransport.h"
 #include "Workflow/CrossVisualTransitionRuntime.h"
 #include "Workflow/LiquidTransitionAppearance.h"
 #include "Workflow/WorkflowLauncherUI.h"
@@ -47,6 +53,7 @@
 #include "OpenEditorProtocol.h"
 #include "BezierCurve.h"
 #include "BoxPlotStats.h"
+#include "BoxPlotPresentation.h"
 #include "Statistics.h"
 #include "AboveBelowMean.h"
 #include "BarPresentation.h"
@@ -67,6 +74,7 @@
 #include "Animation/AnimationUIPresentation.h"
 #include "Pr23RuntimeAudit.h"
 #include "XDataStorage.h"
+#include "ChartSegmentTopology.h"
 #include "XYDataModel.h"
 #include "DataTransform.h"
 #include "DataImportWorkflow.h"
@@ -74,6 +82,8 @@
 #include "AxisTextLayout.h"
 #include "CurveLayer.h"
 #include "FunctionRuntime.h"
+#include "MathematicalRelation.h"
+#include "MathematicalRelationAnalysis.h"
 #include "FunctionAnalysis.h"
 #include "FunctionTransition.h"
 #include "FunctionViewport.h"
@@ -82,6 +92,7 @@
 #include "FunctionEditorWindow.h"
 #include "MatrixEditorWindow.h"
 #include "FunctionAsymptoteGeometry.h"
+#include "FunctionAnimationGeometry.h"
 #include "DashedLineGeometry.h"
 #include "CurvePresentation.h"
 #include "InspectorControlIds.h"
@@ -100,8 +111,17 @@
 #include "ChartType.h"
 #include "CompositeSnapshot.h"
 #include "CompositeBoundedTransport.h"
+#include "PresentationOpacity.h"
+#include "Workflow/GeneratedVisualFormalTransport.h"
+#include "Workflow/TemporalVisualSequence.h"
+#include "Workflow/StableFunctionSampling.h"
+#include "Workflow/FunctionTransitionGeometry.h"
+#include "Workflow/EditorStateTransitionGeometry.h"
+#include "Workflow/ResolvedVisualPresentation.h"
+#include "Workflow/RelationSamplingWorkflowNode.h"
 #include "CompositeTransportStage.h"
 #include "Workflow/CompositeWorkflowNode.h"
+#include "EditorState.h"
 
 namespace
 {
@@ -969,117 +989,6 @@ void ConstrainNodeTangents(SerializedAnimationCurve& curve, uint32_t index);
 float ClampIntermediateNodeTime(const SerializedAnimationCurve& curve, uint32_t index, float requested);
 int SafeControlId(size_t index);
 
-struct EditorDataPoint { float value = 0.0f; uint32_t color = 0; int opacity = 100; };
-struct EditorState
-{
-    int chartType = 0;
-    int backgroundImageEnabled = 0;
-    std::wstring backgroundImagePath;
-    BackgroundImageFitMode backgroundImageFitMode = BackgroundImageFitMode::Fit;
-    double backgroundImageOpacity = 100.0, backgroundImageScale = 100.0;
-    DataTransform::ValueMode valueMode = DataTransform::ValueMode::RawValue;
-    int width = 600;
-    int height = 400;
-    std::vector<EditorDataPoint> data{
-        { 30.0f, 0x003769B9 }, { 70.0f, 0x00DB7342 }, { 45.0f, 0x00499A73 },
-        { 80.0f, 0x00AA63B5 }, { 15.0f, 0x00CAA63E }
-    };
-    XData::State xData{};
-    ColorRules::ColorRuleState colorRule{};
-    ColorRules::OpacityRuleState opacityRule{};
-    double borderThickness = 1.0, borderOpacity = 100.0, rows = 5.0, columns = 5.0, spacing = 10.0;
-    BarPresentation::BaselineMode barBaselineMode = BarPresentation::BaselineMode::Zero;
-    double customBarBaseline = 0.0;
-    BarPresentation::BarColorMode barColorMode = BarPresentation::BarColorMode::Series;
-    uint32_t positiveBarColor = 0x002E8B57, negativeBarColor = 0x00C0392B;
-    int lineStyle = 0, markerShape = 0, markerSize = 4;
-    int polarStyle = 0, sliceBorder = 1, direction = 0, innerRadius = 0;
-    double borderWidth = 1.0, startAngle = 0.0;
-    int boxOrientation = 0, boxWhiskerMode = 1;
-    double boxWidth = .45, boxFillOpacity = 70.0, boxBorderWidth = 1.0, boxMedianWidth = 2.0, boxWhiskerWidth = 1.0, boxWhiskerCapSize = .18;
-    uint32_t boxFillColor = 0x003769B9, boxBorderColor = 0x000000, boxMedianColor = 0x000000, boxWhiskerColor = 0x000000;
-    int heatmapRows = 1, heatmapColumns = 5;
-    double heatmapCellSpacing = 0.0, heatmapValueLabelSize = 18.0,
-        heatmapDefaultValue = 0.0;
-    uint32_t heatmapLowColor = 0x002166AC, heatmapHighColor = 0x00B2182B,
-        heatmapValueLabelColor = 0x00FFFFFF;
-    int heatmapValueLabelsEnabled = 0, heatmapCategoryLabelsEnabled = 0,
-        heatmapLegendEnabled = 0, heatmapLabelTiming = 0,
-        heatmapRevealPattern = 0, heatmapRevealTiming = 1;
-    std::vector<std::wstring> heatmapRowLabels{L"R1"};
-    std::vector<std::wstring> heatmapColumnLabels{L"C1", L"C2", L"C3", L"C4", L"C5"};
-    double distributionExtent = 4.0, distributionCurveWidth = 2.5,
-        distributionBaselineWidth = 1.5, distributionMeanWidth = 1.5,
-        distributionSigmaWidth = 1.0, distributionFillOpacity = 24.0,
-        kdeManualBandwidth = 1.0, kdeCurveWidth = 2.5,
-        kdeRegionOpacity = 20.0;
-    uint32_t distributionCurveColor = 0x002E73DB,
-        distributionBaselineColor = 0x009EA8B5,
-        distributionMeanColor = 0x00F28C32,
-        distributionSigmaColor = 0x008994A3,
-        distributionFillColor = 0x00478FE8,
-        kdeCurveColor = 0x00D1495B, kdeRegionColor = 0x00E07A8A;
-    int distributionBaselineEnabled = 1, distributionMeanEnabled = 1,
-        distributionSigmaEnabled = 1, distributionFillEnabled = 1,
-        distributionSigmaLabels = 1, distributionPercentageLabels = 0,
-        distributionPercentageMode = 0, distributionFitMode = 0,
-        kdeBandwidthMode = 0, kdeRegionsEnabled = 1,
-        kdeRegionSelection = 0, kdeBoundariesEnabled = 1,
-        kdeLabelsEnabled = 0;
-    int meanLineEnabled = 0, meanLineStyle = 0, aboveBelowMeanEnabled = 0, meanDifferenceAreaFillEnabled = 0;
-    double meanLineWidth = 1.5, meanLineOpacity = 100.0, meanAreaOpacity = 30.0;
-    uint32_t meanLineColor = 0x00D9534F, aboveMeanColor = 0x002E8B57, belowMeanColor = 0x00C0392B;
-    int sdBandEnabled = 0, sdMode = 0, sdBoundaryLinesEnabled = 0, sdBoundaryLineStyle = 1;
-    double sdMultiplier = 1.0, sdBandOpacity = 30.0, sdBoundaryLineWidth = 1.0;
-    uint32_t sdBandColor = 0x006C8EBF, sdBoundaryLineColor = 0x006C8EBF;
-    int regressionEnabled = 0, regressionStyle = 0, residualLinesEnabled = 0,
-        residualLineStyle = 1, outlierDetectionMode = 0,
-        regressionFormulaEnabled = 0, regressionRSquaredEnabled = 0,
-        regressionResidualBandEnabled = 0,
-        regressionResidualOutlierHighlightEnabled = 0;
-    double regressionWidth = 1.5, regressionOpacity = 100.0,
-        residualLineWidth = 1.0, residualLineOpacity = 70.0,
-        outlierIqrThreshold = 1.5, outlierZThreshold = 3.0,
-        outlierSize = 8.0, regressionResidualThresholdMultiplier = 2.0,
-        regressionResidualBandOpacity = 20.0;
-    uint32_t regressionColor = 0x008E44AD,
-        residualLineColor = 0x007F8C8D, outlierColor = 0x00E74C3C,
-        regressionResidualBandColor = 0x003498DB;
-    int curveEnabled = 0, curveModel = 0, curveFitMode = 0, polynomialDegree = 2,
-        movingAverageWindow = 3;
-    double manualCurveCoefficients[6]{0.0, 1.0, 0.0, 0.0, 0.0, 0.0};
-    uint32_t curveColor = 0x008E44AD;
-    double curveWidth = 2.0, curveOpacity = 100.0, curveInfoSize = 13.0;
-    int showCurveEquation = 0, showCurveRSquared = 0,
-        showAdjustedCurveRSquared = 0, curveInfoPosition = 1;
-    int functionEnabled = 0, showAsymptotes = 1;
-    FunctionInputMode functionInputMode = FunctionInputMode::Expression;
-    std::wstring functionExpression = L"sin(x)";
-    PiecewiseFunctionDefinition piecewiseFunction;
-    FunctionOutputRange functionOutputRange;
-    double functionXMin = -10.0, functionXMax = 10.0;
-    FunctionViewportMode functionViewportMode = FunctionViewportMode::AutoCombined;
-    double functionViewportYMin = -10.0, functionViewportYMax = 10.0;
-    uint32_t functionColor = 0x0000A6A6, asymptoteColor = 0x00A0A0A0;
-    double functionWidth = 2.0, functionOpacity = 100.0,
-        asymptoteWidth = 1.0, asymptoteOpacity = 70.0;
-    int xAxisTitleEnabled = 0, yAxisTitleEnabled = 0;
-    std::wstring xAxisTitleText, yAxisTitleText;
-    int showXAxis = 1, showYAxis = 1, showXAxisTicks = 1, showYAxisTicks = 1;
-    int showXAxisLabels = 1, showYAxisLabels = 1;
-    int axisLabelColorMode = 0, axisTitleColorMode = 0;
-    double axisWidth = 3.0, axisOpacity = 100.0, axisTickLength = 10.0;
-    double axisLabelSize = 13.0, axisTitleSize = 15.0;
-    uint32_t axisColor = 0x00FFFFFF, axisLabelColor = 0x00FFFFFF,
-        axisTitleColor = 0x00FFFFFF;
-    int animationEnabled = 0, animationMode = 0, animationProgress = 100, animationEasing = 0, animationRevealMode = 0, animationGrowMode = 0;
-    float animationStartValue = 0.0f, animationEndValue = 100.0f;
-    Workflow::TemporalSource animationTemporalSource =
-        Workflow::TemporalSource::InternalPlayback;
-    double animationPreviewDuration = 3.0;
-    double animationHostStart = 0.0, animationHostEnd = 100.0;
-    SerializedAnimationCurve animationCurve = DefaultAnimationCurve();
-};
 bool ReadEditorState(EditorState& outState, std::wstring& status);
 bool WriteEditorState(const EditorState& state, std::wstring& status,
     bool forceXDataRuntimeInvalidation = false,
@@ -1124,6 +1033,7 @@ int g_hostPreviewFrame = INT_MIN;
 bool g_pluginInitialized = false;
 bool g_hostPreviewPollingStarted = false;
 Workflow::WorkflowEditorBinding g_workflowBinding;
+Application::WorkflowEditorAdapter g_workflowEditorAdapter(g_workflowBinding);
 Workflow::WorkflowRuntime* g_workflowRuntime = nullptr;
 std::wstring g_workflowActiveName;
 std::wstring g_workflowFormalName;
@@ -1132,6 +1042,16 @@ std::optional<EditorState> g_lastWorkflowFormalProjection;
 std::optional<CompositeBoundedTransport::TransportSet>
     g_pendingCompositeTransport;
 std::uint64_t g_nextCompositeTransportGeneration = 1;
+std::optional<Workflow::GeneratedVisualFormalTransport::TransportSet>
+    g_pendingGeneratedVisualTransport;
+std::uint64_t g_nextGeneratedVisualTransportGeneration = 1;
+std::optional<Mathematics::FormalTransport::TransportSet>
+    g_pendingMathematicalAnimationTransport;
+std::optional<Mathematics::FormalTransport::SequenceTransportSet>
+    g_pendingMatrixSequenceTransport;
+std::optional<Mathematics::CalculationFormalTransport::TransportSet>
+    g_pendingMatrixCalculationTransport;
+std::uint64_t g_nextMathematicalAnimationTransportGeneration = 1;
 bool g_workflowSeedCaptureAttempted = false;
 Workflow::WorkflowLegacySeedPolicy g_workflowSeedPolicy;
 // Gate C handoff only. Import never mutates EditorState or Host state; Gate D
@@ -1161,6 +1081,7 @@ bool HasWorkflowContextMode() noexcept
 void ProjectDataSeries(EditorState& state,
     const Workflow::DataResourceState& resource)
 {
+    state.datasetSegmentStarts.clear();
     const auto previous = state.data;
     state.data.clear();
     state.data.reserve(resource.series.points.size());
@@ -1174,6 +1095,69 @@ void ProjectDataSeries(EditorState& state,
         state.data.push_back({static_cast<float>(point.y), color, opacity});
         if (index < state.xData.values.size()) state.xData.values[index] = point.x;
     }
+}
+
+const DataModel::TypedDataset* ResolveConnectedChartDataset(
+    const Workflow::NodeId& chartNodeId)
+{
+    if (!g_workflowRuntime) return nullptr;
+    for (const auto& [connectionId, connection] :
+        g_workflowRuntime->Graph().Connections())
+    {
+        (void)connectionId;
+        if (connection.targetNodeId != chartNodeId ||
+            connection.targetPortId != Workflow::kChartDatasetInputPortId)
+            continue;
+        (void)g_workflowRuntime->Execute(connection.sourceNodeId);
+        const auto* value = g_workflowRuntime->Output(
+            connection.sourceNodeId, connection.sourcePortId);
+        return value ? value->AsDataset() : nullptr;
+    }
+    return nullptr;
+}
+
+bool ProjectWorkflowDataset(EditorState& state,
+    const DataModel::TypedDataset& dataset,
+    const DataModel::DatasetChartMapping& mapping, std::wstring* error = nullptr)
+{
+    const auto adapted = DataModel::AdaptDatasetForChart(dataset, mapping);
+    if (!adapted.IsReady())
+    {
+        if (error) *error = std::wstring(adapted.diagnostic.begin(),
+            adapted.diagnostic.end());
+        return false;
+    }
+    if (adapted.data->finitePointCount == 0 ||
+        adapted.data->finitePointCount > XData::kCapacity)
+    {
+        if (error) *error = L"Dataset chart projection requires 1-100 finite points.";
+        return false;
+    }
+    const auto previous = state.data;
+    state.data.clear();
+    state.datasetSegmentStarts.clear();
+    state.data.reserve(adapted.data->finitePointCount);
+    state.datasetSegmentStarts.reserve(adapted.data->finitePointCount);
+    std::size_t outputIndex = 0;
+    for (const auto& segment : adapted.data->segments)
+    {
+        for (std::size_t index = 0; index < segment.data.points.size(); ++index)
+        {
+            const auto& point = segment.data.points[index];
+            const std::uint32_t color = outputIndex < previous.size()
+                ? previous[outputIndex].color
+                : ColorRules::PaletteColor(0, outputIndex);
+            const int opacity = outputIndex < previous.size()
+                ? previous[outputIndex].opacity : 100;
+            state.data.push_back({static_cast<float>(point.y), color, opacity});
+            state.datasetSegmentStarts.push_back(index == 0 ? 1u : 0u);
+            state.xData.values[outputIndex] = point.x;
+            ++outputIndex;
+        }
+    }
+    state.xData.mode = XData::Mode::Explicit;
+    state.valueMode = DataTransform::ValueMode::RawValue;
+    return true;
 }
 
 std::optional<DataModel::DataSeries> BuildEditableDataSeries(
@@ -1195,6 +1179,9 @@ void ProjectVisualCore(EditorState& state,
     state.chartType = static_cast<int>(visual.chart.chartType);
     state.width = visual.chart.width;
     state.height = visual.chart.height;
+    state.polarStyle = visual.chart.polarStyle;
+    state.colorRule.mode = visual.style.colorMode;
+    state.colorRule.palette = visual.style.palette;
     state.colorRule.unifiedColor = visual.style.primaryColor;
     state.borderWidth = visual.style.borderWidth;
     state.opacityRule.unifiedOpacity = static_cast<int>(std::lround(visual.style.opacity));
@@ -1218,7 +1205,9 @@ void CaptureVisualCore(const EditorState& state,
 {
     ChartType chartType = ChartType::Bar;
     (void)TryGetSupportedChartType(state.chartType, chartType);
-    chart = {chartType, state.width, state.height};
+    chart = {chartType, state.width, state.height, state.polarStyle};
+    style.colorMode = state.colorRule.mode;
+    style.palette = state.colorRule.palette;
     style.primaryColor = state.colorRule.unifiedColor;
     style.borderWidth = state.borderWidth;
     style.opacity = state.opacityRule.unifiedOpacity;
@@ -1275,6 +1264,57 @@ bool SeedWorkflowDataFromLegacy(Workflow::DataResourceState const& resource)
     return stored;
 }
 
+std::optional<std::wstring> SerializeWorkflowMathematicalRelation(
+    const EditorState& state)
+{
+    Mathematics::ParseRelationResult parsed;
+    if (state.functionInputMode == FunctionInputMode::Expression)
+        parsed = Mathematics::ParseMathematicalRelation(state.functionExpression);
+    else if (state.functionInputMode == FunctionInputMode::Piecewise)
+        parsed = Mathematics::BuildPiecewiseMathematicalRelation(
+            state.piecewiseFunction, state.functionOutputRange);
+    else
+    {
+        Mathematics::MathematicalRelation combined;
+        combined.kind = Mathematics::RelationKind::MultiBranch;
+        combined.branchSemantics = Mathematics::BranchSemantics::Concurrent;
+        combined.sourceRepresentation = Mathematics::SerializeRelationSystem(
+            state.relationSystem);
+        for (const auto& entry : state.relationSystem.relations)
+        {
+            auto copy = Mathematics::DeserializeMathematicalRelation(
+                Mathematics::SerializeMathematicalRelation(entry.relation));
+            if (!copy.valid) return std::nullopt;
+            if (!copy.relation.branches.empty())
+                for (auto& branch : copy.relation.branches)
+                    combined.branches.push_back(std::move(branch));
+            else
+                for (auto& clause : copy.relation.clauses)
+                {
+                    Mathematics::RelationBranch branch;
+                    branch.relation = std::move(clause);
+                    branch.domain = copy.relation.domain;
+                    branch.semantics = Mathematics::BranchSemantics::Concurrent;
+                    combined.branches.push_back(std::move(branch));
+                }
+        }
+        if (combined.branches.empty()) return std::nullopt;
+        parsed.valid = true;
+        parsed.relation = std::move(combined);
+    }
+    if (!parsed.valid) return std::nullopt;
+    return Mathematics::SerializeMathematicalRelation(parsed.relation);
+}
+
+bool StoreWorkflowMathematicalRelation(Workflow::WorkflowInstanceStore& store,
+    const Workflow::NodeId& nodeId, const EditorState& state)
+{
+    const auto serialized = SerializeWorkflowMathematicalRelation(state);
+    return !state.functionEnabled || (serialized &&
+        store.SetVisualMathematicalRelation(nodeId, *serialized) ==
+            Workflow::InstanceStateError::None);
+}
+
 bool SeedWorkflowVisualFromLegacy(const Workflow::VisualNodeState& visual)
 {
     if (!g_workflowLegacySeed ||
@@ -1296,6 +1336,8 @@ bool SeedWorkflowVisualFromLegacy(const Workflow::VisualNodeState& visual)
             visual.nodeId, style) == Workflow::InstanceStateError::None &&
         g_workflowBinding.Store()->SetAnimationState(
             visual.nodeId, animation) == Workflow::InstanceStateError::None &&
+        StoreWorkflowMathematicalRelation(*g_workflowBinding.Store(),
+            visual.nodeId, seeded) &&
         g_workflowBinding.Store()->SetVisualEditorSnapshot(
             visual.nodeId, seeded) == Workflow::InstanceStateError::None;
     return stored;
@@ -1330,6 +1372,7 @@ bool InitializeFunctionWorkflowState(const Workflow::VisualNodeState& visual)
             Workflow::InstanceStateError::None &&
         store->SetAnimationState(visual.nodeId, animation) ==
             Workflow::InstanceStateError::None &&
+        StoreWorkflowMathematicalRelation(*store, visual.nodeId, state) &&
         store->SetVisualEditorSnapshot(visual.nodeId, state) ==
             Workflow::InstanceStateError::None;
 }
@@ -1366,7 +1409,9 @@ struct ResolvedWorkflowVisualProjection
 {
     EditorState state;
     std::optional<MathematicalAnalysisState> analysis;
+    std::optional<MathematicalAnalysisResult> analysisResult;
     std::optional<Workflow::CrossVisualTransitionFrame> transitionFrame;
+    std::optional<Mathematics::EvaluatedMathematicalGeometry> mathematicalGeometry;
 };
 
 std::optional<Workflow::TransitionGeometryInput>
@@ -1416,8 +1461,78 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId);
 std::optional<ResolvedWorkflowVisualProjection>
 BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
     std::optional<Workflow::TemporalEvaluationContext> temporalContext,
-    std::wstring* failureReason)
+    std::wstring* failureReason,
+    const Workflow::NodeId* segmentLocalTransitionId = nullptr)
 {
+    auto* store = g_workflowBinding.Store();
+    if (!store || !g_workflowRuntime) return std::nullopt;
+    auto evaluationContext = temporalContext;
+    if (!evaluationContext)
+    {
+        if (const auto* transition = store->FindTransition(requestedNodeId))
+            evaluationContext = Workflow::TemporalEvaluationContext::FromUnit(
+                transition->previewProgress);
+        else
+            evaluationContext = Workflow::TemporalEvaluationContext::FromUnit(1.0);
+    }
+    if (!evaluationContext) return std::nullopt;
+    const Workflow::BaseVisualProjection projectBase =
+        [&](const Workflow::NodeId& nodeId) -> std::optional<EditorState>
+    {
+        const auto resolution = Workflow::ResolveVisualProjectionContext(
+            g_workflowRuntime->Graph(), nodeId);
+        if (!resolution.IsResolved()) return std::nullopt;
+        const auto& ownerNodeId = *resolution.ownerNodeId;
+        const auto* visual = store->FindVisual(ownerNodeId);
+        if (!visual) return std::nullopt;
+        EditorState projected;
+        if (const auto* saved = std::any_cast<EditorState>(
+                &visual->editorSnapshot))
+            projected = *saved;
+        else ProjectVisualCore(projected, *visual);
+        if (visual->matrixBinding)
+        {
+            for (const auto& [id, connection] :
+                g_workflowRuntime->Graph().Connections())
+            {
+                (void)id;
+                if (connection.targetNodeId != ownerNodeId ||
+                    connection.targetPortId.Value() != "matrix.in") continue;
+                const auto* value = g_workflowRuntime->Output(
+                    connection.sourceNodeId, connection.sourcePortId);
+                if (value && value->AsMatrix())
+                    ProjectWorkflowMatrix(projected, *value->AsMatrix());
+                break;
+            }
+        }
+        else if (const auto* dataset = ResolveConnectedChartDataset(ownerNodeId))
+        {
+            if (!ProjectWorkflowDataset(projected, *dataset,
+                    visual->datasetChartMapping, failureReason))
+                return std::nullopt;
+        }
+        else if (visual->dataBinding)
+        {
+            if (const auto* data = store->FindData(
+                    visual->dataBinding->resourceId))
+                ProjectWorkflowData(projected, *data);
+        }
+        return projected;
+    };
+    auto shared = Workflow::ResolveVisualPresentation(
+        g_workflowRuntime->Graph(), *store, requestedNodeId,
+        *evaluationContext, projectBase, segmentLocalTransitionId);
+    if (!shared.IsResolved())
+    {
+        if (failureReason && failureReason->empty())
+            *failureReason = shared.failureReason;
+        return std::nullopt;
+    }
+    return ResolvedWorkflowVisualProjection{std::move(shared.state),
+        std::move(shared.analysis), std::move(shared.analysisResult),
+        std::move(shared.transitionFrame),
+        std::move(shared.mathematicalGeometry)};
+#if 0 // Replaced by Workflow::ResolveVisualPresentation shared authority.
     auto* store = g_workflowBinding.Store();
     if (!store || !g_workflowRuntime) return std::nullopt;
     const auto& graph = g_workflowRuntime->Graph();
@@ -1476,6 +1591,62 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
                     *failureReason = L"Transition time is invalid.";
                 return std::nullopt;
             }
+            const auto sequenceResolution =
+                Workflow::ResolveTemporalVisualSequence(graph, *store, nodeId);
+            if (sequenceResolution.IsResolved() &&
+                sequenceResolution.sequence->segments.size() > 1)
+            {
+                const auto sequenceTime = segmentLocalTransitionId &&
+                        nodeId == *segmentLocalTransitionId
+                    ? Workflow::EvaluateTemporalVisualSegment(
+                        *sequenceResolution.sequence, nodeId, *evaluationContext)
+                    : Workflow::EvaluateTemporalVisualSequence(
+                        *sequenceResolution.sequence, *evaluationContext);
+                if (!sequenceTime) return std::nullopt;
+                const auto& segment = sequenceResolution.sequence->segments[
+                    sequenceTime->segmentIndex];
+                auto first = build(segment.sourceVisualNodeId);
+                auto second = build(segment.targetVisualNodeId);
+                if (!first || !second || first->transitionFrame ||
+                    second->transitionFrame) return std::nullopt;
+                const auto sourceGeometry =
+                    BuildTransitionGeometryInput(first->state);
+                const auto targetGeometry =
+                    BuildTransitionGeometryInput(second->state);
+                if (!sourceGeometry || !targetGeometry) return std::nullopt;
+                const auto capability =
+                    Workflow::ResolveTemporalSegmentCapabilities(segment,
+                        sourceGeometry->capabilities,
+                        targetGeometry->capabilities);
+                if (capability.status == Workflow::
+                        TemporalSegmentCapabilityStatus::
+                            UnsupportedSpecializedMode)
+                {
+                    if (failureReason && failureReason->empty())
+                        *failureReason = L"This specialized Function mode is not supported inside a multi-segment sequence.";
+                    return std::nullopt;
+                }
+                if (!capability.IsResolved()) return std::nullopt;
+                auto frame = Workflow::EvaluatePresentedTransition(
+                    capability.plan,
+                    *sourceGeometry, *targetGeometry,
+                    sequenceTime->easedProgress,
+                    capability.transition.strategySelection,
+                    capability.transition.appearance,
+                    capability.motionPlan);
+                if (!frame.valid) return std::nullopt;
+                EditorState representative = sequenceTime->linearProgress < .5
+                    ? first->state : second->state;
+                representative.width = (std::max)(first->state.width,
+                    second->state.width);
+                representative.height = (std::max)(first->state.height,
+                    second->state.height);
+                return ResolvedWorkflowVisualProjection{
+                    std::move(representative), std::nullopt, std::move(frame)};
+            }
+            if (!sequenceResolution.IsResolved() && failureReason &&
+                failureReason->empty())
+                *failureReason = L"Temporal transition chain is invalid or ambiguous.";
             const auto generated = Workflow::ResolveGeneratedVisual(
                 graph, *store, nodeId, *evaluationContext);
             if (!generated.IsResolved())
@@ -1488,6 +1659,15 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
                 LogPR61HotfixDiagnostic(L"TRANSITION_GENERATED", fields.str());
 #endif
                 return std::nullopt;
+            }
+            if (generated.result->mathematicalGeometry)
+            {
+                EditorState representative{};
+                representative.width = 600;
+                representative.height = 400;
+                return ResolvedWorkflowVisualProjection{std::move(representative),
+                    std::nullopt, std::nullopt,
+                    generated.result->mathematicalGeometry};
             }
             auto first = build(generated.result->inputA);
             auto second = generated.result->inputB
@@ -1508,7 +1688,8 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
             }
             const auto kind = generated.result->kind;
             const double t = generated.result->easedProgress;
-            if (kind == Workflow::GeneratedVisualKind::ChartTransition)
+            if (kind == Workflow::GeneratedVisualKind::ChartTransition ||
+                kind == Workflow::GeneratedVisualKind::FunctionChartTransition)
             {
                 if (second && generated.result->universalTransition)
                 {
@@ -1518,21 +1699,15 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
                         BuildTransitionGeometryInput(second->state);
                     if (sourceGeometry && targetGeometry)
                     {
-                        auto frame = Workflow::EvaluatePresentedTransition(
-                            *generated.result->universalTransition,
-                            *sourceGeometry, *targetGeometry, t,
-                            generated.result->strategySelection,
-                            generated.result->appearance);
-                        const bool requiresUniversalRuntime =
-                            first->state.functionEnabled ||
-                            second->state.functionEnabled ||
-                            first->state.chartType != second->state.chartType ||
-                            first->state.data.size() != second->state.data.size() ||
-                            generated.result->strategySelection !=
-                                Workflow::TransitionStrategySelection::Automatic ||
-                            generated.result->appearance.mode !=
-                                Workflow::TransitionAppearanceMode::Standard;
-                        if (requiresUniversalRuntime && frame.valid)
+                        auto frame = generated.result->motionPlan
+                            ? Workflow::EvaluatePresentedTransition(
+                                *generated.result->universalTransition,
+                                *sourceGeometry, *targetGeometry, t,
+                                generated.result->strategySelection,
+                                generated.result->appearance,
+                                *generated.result->motionPlan)
+                            : Workflow::CrossVisualTransitionFrame{};
+                        if (frame.valid)
                         {
                             ResolvedWorkflowVisualProjection result{
                                 t < 0.5 ? first->state : second->state,
@@ -1737,6 +1912,12 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
                 break;
             }
         }
+        else if (const auto* dataset = ResolveConnectedChartDataset(ownerNodeId))
+        {
+            if (!ProjectWorkflowDataset(projected, *dataset,
+                    visual->datasetChartMapping, failureReason))
+                return std::nullopt;
+        }
         else if (visual->dataBinding)
         {
             if (const auto* data = store->FindData(
@@ -1747,13 +1928,14 @@ BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId,
             std::nullopt, std::nullopt};
     };
     return build(requestedNodeId);
+#endif
 }
 
 std::optional<ResolvedWorkflowVisualProjection>
 BuildWorkflowResolvedVisualProjection(const Workflow::NodeId& requestedNodeId)
 {
     return BuildWorkflowResolvedVisualProjection(requestedNodeId,
-        std::nullopt, nullptr);
+        std::nullopt, nullptr, nullptr);
 }
 
 std::optional<EditorState> BuildWorkflowVisualProjection(
@@ -1792,9 +1974,14 @@ CompositeTransport::VisualSnapshot BuildCompositeVisualTransport(
     result.centerOpacity = state.opacityRule.centerOpacity;
     result.edgeOpacity = state.opacityRule.edgeOpacity;
     for (std::size_t index = 0; index < result.valueCount; ++index)
+    {
         result.values[index] = {state.data[index].value,
             ColorRules::PackColorOpacity(state.data[index].color,
                 state.data[index].opacity)};
+        result.segmentStarts[index] = state.datasetSegmentStarts.size() ==
+            state.data.size() && state.datasetSegmentStarts[index] != 0 ? 1u : 0u;
+    }
+    if (result.valueCount != 0) result.segmentStarts[0] = 1;
     result.xMode = static_cast<int>(state.xData.mode);
     result.xData.count = result.valueCount;
     for (std::size_t index = 0; index < XData::kCapacity; ++index)
@@ -1806,11 +1993,17 @@ CompositeTransport::VisualSnapshot BuildCompositeVisualTransport(
     result.markerShape = state.markerShape;
     result.markerSize = state.markerSize;
     result.markerColor = state.colorRule.unifiedColor;
-    result.backgroundOpacity = 100.0;
-    result.gridVisible = 1;
+    result.backgroundColor = state.backgroundColor;
+    result.backgroundOpacity = state.backgroundOpacity;
+    result.backgroundBorderColor = state.backgroundBorderColor;
+    result.backgroundBorderThickness = state.borderThickness;
+    result.backgroundBorderOpacity = state.borderOpacity;
+    result.gridVisible = state.gridVisible;
+    result.gridColor = state.gridColor;
+    result.gridOpacity = state.gridOpacity;
     result.gridRows = state.rows;
     result.gridColumns = state.columns;
-    result.gridThickness = state.borderThickness;
+    result.gridThickness = state.gridThickness;
     result.animationEnabled = state.animationEnabled;
     result.animationMode = state.animationMode;
     result.animationEasing = state.animationEasing;
@@ -1842,11 +2035,16 @@ CompositeTransport::VisualSnapshot BuildCompositeVisualTransport(
     result.axis.showYAxisLabels = state.showYAxisLabels;
     result.axis.labelColorMode = state.axisLabelColorMode;
     result.axis.titleColorMode = state.axisTitleColorMode;
+    result.axis.xPosition = state.xAxisPosition;
+    result.axis.yPosition = state.yAxisPosition;
+    result.axis.titlePosition = state.axisTitlePosition;
     result.axis.xTitleEnabled = state.xAxisTitleEnabled;
     result.axis.yTitleEnabled = state.yAxisTitleEnabled;
     result.axis.axisColor = state.axisColor;
     result.axis.labelColor = state.axisLabelColor;
     result.axis.titleColor = state.axisTitleColor;
+    result.axis.xCustomValue = state.xAxisCustomValue;
+    result.axis.yCustomValue = state.yAxisCustomValue;
     result.axis.width = state.axisWidth;
     result.axis.opacity = state.axisOpacity;
     result.axis.tickLength = state.axisTickLength;
@@ -2022,7 +2220,10 @@ CompositeTransport::VisualSnapshot BuildCompositeVisualTransport(
     result.function.asymptoteWidth = state.asymptoteWidth;
     result.function.asymptoteOpacity = state.asymptoteOpacity;
     const std::wstring functionDefinition = state.functionInputMode == FunctionInputMode::Piecewise
-        ? SerializePiecewiseDefinition(state.piecewiseFunction) : state.functionExpression;
+        ? SerializePiecewiseDefinition(state.piecewiseFunction) :
+        state.functionInputMode == FunctionInputMode::RelationSystem ?
+            Mathematics::SerializeRelationSystem(state.relationSystem) :
+            state.functionExpression;
     if (!StrictWideToUtf8(functionDefinition, firstUtf8))
         error = CompositeBoundedTransport::ValidationError::InvalidUtf8;
     else
@@ -2152,6 +2353,281 @@ std::uint64_t NextCompositeTransportGeneration() noexcept
     return result == 0 ? NextCompositeTransportGeneration() : result;
 }
 
+std::uint64_t NextGeneratedVisualTransportGeneration() noexcept
+{
+    const std::uint64_t result = g_nextGeneratedVisualTransportGeneration++;
+    if (g_nextGeneratedVisualTransportGeneration == 0)
+        g_nextGeneratedVisualTransportGeneration = 1;
+    return result == 0 ? NextGeneratedVisualTransportGeneration() : result;
+}
+
+std::uint64_t NextMathematicalAnimationTransportGeneration() noexcept
+{
+    const std::uint64_t result =
+        g_nextMathematicalAnimationTransportGeneration++;
+    if (g_nextMathematicalAnimationTransportGeneration == 0)
+        g_nextMathematicalAnimationTransportGeneration = 1;
+    return result == 0 ? NextMathematicalAnimationTransportGeneration() : result;
+}
+
+void SetPendingMathematicalAnimationUnavailable()
+{
+    const auto generation = NextMathematicalAnimationTransportGeneration();
+    g_pendingMathematicalAnimationTransport =
+        Mathematics::FormalTransport::Unavailable(generation);
+    g_pendingMatrixSequenceTransport =
+        Mathematics::FormalTransport::UnavailableSequence(generation);
+    g_pendingMatrixCalculationTransport =
+        Mathematics::CalculationFormalTransport::Unavailable(generation);
+}
+
+void ResetPendingMathematicalAnimationTransport()
+{
+    g_pendingMathematicalAnimationTransport.reset();
+    g_pendingMatrixSequenceTransport.reset();
+    g_pendingMatrixCalculationTransport.reset();
+}
+
+std::optional<Workflow::NodeId> FindGeneratedTransitionProducer(
+    const Workflow::NodeId& requestedNodeId)
+{
+    if (!g_workflowRuntime) return std::nullopt;
+    const auto& graph = g_workflowRuntime->Graph();
+    std::set<Workflow::NodeId> active;
+    std::function<std::optional<Workflow::NodeId>(const Workflow::NodeId&)>
+        find = [&](const Workflow::NodeId& nodeId)
+            -> std::optional<Workflow::NodeId>
+    {
+        if (!active.insert(nodeId).second) return std::nullopt;
+        const auto* node = graph.FindNode(nodeId);
+        if (!node) return std::nullopt;
+        if (node->TypeIdentity() == "transition") return nodeId;
+        if (node->TypeIdentity() != "style" &&
+            node->TypeIdentity() != "animation" &&
+            node->TypeIdentity() != "statistics") return std::nullopt;
+        const Workflow::WorkflowConnection* input = nullptr;
+        for (const auto& [id, connection] : graph.Connections())
+        {
+            (void)id;
+            if (connection.targetNodeId != nodeId ||
+                connection.targetPortId.Value() != "visual.in") continue;
+            if (input) return std::nullopt;
+            input = &connection;
+        }
+        return input ? find(input->sourceNodeId) : std::nullopt;
+    };
+    return find(requestedNodeId);
+}
+
+enum class GeneratedTransportBuildStatus
+{
+    NotGenerated,
+    Ready,
+    Invalid
+};
+
+GeneratedTransportBuildStatus BuildMathematicalAnimationFormalTransport(
+    const Workflow::NodeId& requestedNodeId,
+    Mathematics::FormalTransport::TransportSet& output,
+    Mathematics::FormalTransport::SequenceTransportSet& sequenceOutput,
+    Mathematics::CalculationFormalTransport::TransportSet& calculationOutput,
+    EditorState& representativeState, std::wstring& status)
+{
+    auto* store = g_workflowBinding.Store();
+    if (!store || !g_workflowRuntime)
+        return GeneratedTransportBuildStatus::Invalid;
+    const auto transitionId = FindGeneratedTransitionProducer(requestedNodeId);
+    if (!transitionId) return GeneratedTransportBuildStatus::NotGenerated;
+    const auto* state = store->FindTransition(*transitionId);
+    if (!state || state->mathematicalAnimation.mode ==
+            Mathematics::MathematicalAnimationMode::None)
+        return GeneratedTransportBuildStatus::NotGenerated;
+
+    std::optional<Workflow::NodeId> relationA;
+    std::optional<Workflow::NodeId> relationB;
+    std::optional<Workflow::NodeId> matrixInput;
+    for (const auto& [id, connection] :
+        g_workflowRuntime->Graph().Connections())
+    {
+        (void)id;
+        if (connection.targetNodeId != *transitionId) continue;
+        if (connection.targetPortId.Value() == "relation.a")
+            relationA = connection.sourceNodeId;
+        else if (connection.targetPortId.Value() == "relation.b")
+            relationB = connection.sourceNodeId;
+        else if (connection.targetPortId.Value() == "matrix.in")
+            matrixInput = connection.sourceNodeId;
+    }
+
+    std::wstring formulaA;
+    std::wstring formulaB;
+    const MatrixData* matrix = nullptr;
+    std::optional<MatrixData> resolvedMatrix;
+    if (relationA)
+    {
+        const auto* visual = store->FindVisual(*relationA);
+        if (visual) formulaA = visual->mathematicalRelation;
+    }
+    if (relationB)
+    {
+        const auto* visual = store->FindVisual(*relationB);
+        if (visual) formulaB = visual->mathematicalRelation;
+    }
+    if (matrixInput)
+    {
+        const auto* source = store->FindMatrixSource(*matrixInput);
+        if (source) matrix = &source->matrix;
+        else if (const auto* operation = store->FindMatrix(*matrixInput))
+        {
+            resolvedMatrix = operation->history.CurrentResult();
+            if (resolvedMatrix) matrix = &*resolvedMatrix;
+        }
+    }
+
+    const auto requiredInputs = Workflow::RequiredInputsForTransitionMode(*state);
+    const bool inputsValid = requiredInputs.valid &&
+        (!requiredInputs.relationA || !formulaA.empty()) &&
+        (!requiredInputs.relationB || !formulaB.empty()) &&
+        (!requiredInputs.matrix || matrix != nullptr);
+    if (!inputsValid)
+    {
+        status = L"Mathematical animation input is unresolved.";
+        return GeneratedTransportBuildStatus::Invalid;
+    }
+    auto configuration = state->mathematicalAnimation;
+    configuration.easing = static_cast<std::int32_t>(state->easing);
+    const auto generation = NextMathematicalAnimationTransportGeneration();
+    bool encoded = false;
+    if (configuration.mode ==
+        Mathematics::MathematicalAnimationMode::MatrixCalculationSequence)
+    {
+        encoded = Mathematics::CalculationFormalTransport::Encode(
+            configuration.matrixCalculationSequence, generation,
+            calculationOutput);
+        output = Mathematics::FormalTransport::Unavailable(generation);
+        sequenceOutput =
+            Mathematics::FormalTransport::UnavailableSequence(generation);
+    }
+    else if (configuration.mode ==
+        Mathematics::MathematicalAnimationMode::MatrixTransformationSequence)
+    {
+        encoded = Mathematics::FormalTransport::EncodeSequence(
+            configuration.matrixTransformationSequence, matrix, generation,
+            sequenceOutput);
+        output = Mathematics::FormalTransport::Unavailable(generation);
+        Mathematics::FormalTransport::MirrorSequenceSharedPayloadToSingle(
+            sequenceOutput, output);
+        calculationOutput =
+            Mathematics::CalculationFormalTransport::Unavailable(generation);
+    }
+    else
+    {
+        encoded = Mathematics::FormalTransport::Encode(configuration, formulaA,
+            formulaB, matrix, generation, output);
+        sequenceOutput =
+            Mathematics::FormalTransport::UnavailableSequence(generation);
+        Mathematics::FormalTransport::MirrorSingleSharedPayloadToSequence(
+            output, sequenceOutput);
+        calculationOutput =
+            Mathematics::CalculationFormalTransport::Unavailable(generation);
+    }
+    if (!encoded)
+    {
+        status = L"Mathematical animation exceeds its bounded Formal transport.";
+        return GeneratedTransportBuildStatus::Invalid;
+    }
+    representativeState = g_lastWorkflowFormalProjection.value_or(EditorState{});
+    representativeState.width = (std::max)(representativeState.width, 600);
+    representativeState.height = (std::max)(representativeState.height, 400);
+    return GeneratedTransportBuildStatus::Ready;
+}
+
+GeneratedTransportBuildStatus BuildGeneratedVisualFormalTransport(
+    const Workflow::NodeId& requestedNodeId,
+    Workflow::GeneratedVisualFormalTransport::TransportSet& output,
+    EditorState& representativeState, std::wstring& status)
+{
+    auto* store = g_workflowBinding.Store();
+    if (!store || !g_workflowRuntime) return GeneratedTransportBuildStatus::Invalid;
+    const auto transitionId = FindGeneratedTransitionProducer(requestedNodeId);
+    if (!transitionId) return GeneratedTransportBuildStatus::NotGenerated;
+    const auto sequenceResolution = Workflow::ResolveTemporalVisualSequence(
+        g_workflowRuntime->Graph(), *store, *transitionId);
+    if (!sequenceResolution.IsResolved())
+    {
+        status = L"Generated Formal temporal sequence is unresolved.";
+        return GeneratedTransportBuildStatus::Invalid;
+    }
+    const auto& sequence = *sequenceResolution.sequence;
+    std::vector<Workflow::TransitionGeometryInput> endpointGeometry;
+    std::vector<Workflow::TransitionNodeState> transitions;
+    std::vector<double> durations;
+    endpointGeometry.reserve(sequence.keyVisuals.size());
+    transitions.reserve(sequence.segments.size());
+    durations.reserve(sequence.segments.size());
+    representativeState = EditorState{};
+    for (const auto& keyVisual : sequence.keyVisuals)
+    {
+        auto projection = BuildWorkflowResolvedVisualProjection(keyVisual,
+            Workflow::TemporalEvaluationContext{0.0}, &status);
+        if (!projection || projection->transitionFrame)
+        {
+            status = L"Temporal sequence key visual is not canonical.";
+            return GeneratedTransportBuildStatus::Invalid;
+        }
+        auto geometry = BuildTransitionGeometryInput(projection->state);
+        if (!geometry)
+        {
+            status = L"Generated Formal transition geometry is invalid.";
+            return GeneratedTransportBuildStatus::Invalid;
+        }
+        endpointGeometry.push_back(std::move(*geometry));
+        representativeState.width = (std::max)(representativeState.width,
+            projection->state.width);
+        representativeState.height = (std::max)(representativeState.height,
+            projection->state.height);
+        if (endpointGeometry.size() == 1)
+            representativeState = projection->state;
+    }
+    for (std::size_t index = 0; index < sequence.segments.size(); ++index)
+    {
+        const auto capability = Workflow::ResolveTemporalSegmentCapabilities(
+            sequence.segments[index],
+            endpointGeometry[index].capabilities,
+            endpointGeometry[index + 1].capabilities);
+        if (capability.status == Workflow::
+                TemporalSegmentCapabilityStatus::UnsupportedSpecializedMode)
+        {
+            status = L"This specialized Function mode has no bounded multi-segment Formal projection.";
+            return GeneratedTransportBuildStatus::Invalid;
+        }
+        if (!capability.IsResolved())
+        {
+            status = L"Temporal sequence segment capabilities are incompatible.";
+            return GeneratedTransportBuildStatus::Invalid;
+        }
+        transitions.push_back(capability.transition);
+        durations.push_back(sequence.segments[index].duration);
+    }
+    // Stable Function endpoints are already exactly 192 u-ordered samples.
+    // Non-Function dense curves use the same bounded shared path policy.
+    for (auto& geometry : endpointGeometry)
+        if (geometry.curve.size() >
+            Workflow::kStableFunctionTransitionSampleCount)
+            geometry.curve = Workflow::ResampleTransitionPath(geometry.curve,
+                Workflow::kStableFunctionTransitionSampleCount, false);
+    const auto error = Workflow::GeneratedVisualFormalTransport::EncodeSequence(
+        endpointGeometry, transitions, durations,
+        representativeState.width, representativeState.height,
+        NextGeneratedVisualTransportGeneration(), output);
+    if (error != Workflow::GeneratedVisualFormalTransport::ValidationError::None)
+    {
+        status = L"Generated Formal transition exceeds its bounded transport.";
+        return GeneratedTransportBuildStatus::Invalid;
+    }
+    return GeneratedTransportBuildStatus::Ready;
+}
+
 bool BuildBoundedCompositeTransport(
     CompositeBoundedTransport::TransportSet& result, std::wstring& status,
     Workflow::FormalApplyFailureReason& failureReason)
@@ -2254,9 +2730,82 @@ bool ProjectWorkflowFormalState(std::wstring& status,
 #else
     if (g_workflowBinding.FormalComposite())
     {
+        const auto* composite = g_workflowBinding.FormalComposite();
+        const Workflow::CompositeElementState* generatedElement = nullptr;
+        std::size_t visibleCount = 0;
+        for (const auto& element : composite->elements)
+        {
+            if (!element.visible) continue;
+            ++visibleCount;
+            if (FindGeneratedTransitionProducer(element.sourceVisualNodeId))
+            {
+                if (generatedElement)
+                {
+                    failureReason = Workflow::FormalApplyFailureReason::UnsupportedVisual;
+                    status = L"Composite supports one generated Formal element.";
+                    return false;
+                }
+                generatedElement = &element;
+            }
+        }
+        if (generatedElement)
+        {
+            if (visibleCount != 1 || !std::isfinite(generatedElement->x) ||
+                !std::isfinite(generatedElement->y) ||
+                !std::isfinite(generatedElement->width) ||
+                !std::isfinite(generatedElement->height) ||
+                generatedElement->x < 0.0 || generatedElement->y < 0.0 ||
+                generatedElement->width <= 0.0 || generatedElement->height <= 0.0 ||
+                generatedElement->x + generatedElement->width > composite->canvasWidth ||
+                generatedElement->y + generatedElement->height > composite->canvasHeight)
+            {
+                failureReason = Workflow::FormalApplyFailureReason::UnsupportedVisual;
+                status = L"Generated Composite Formal placement is invalid.";
+                return false;
+            }
+            Workflow::GeneratedVisualFormalTransport::TransportSet generated;
+            EditorState representative;
+            const auto generatedStatus = BuildGeneratedVisualFormalTransport(
+                generatedElement->sourceVisualNodeId, generated,
+                representative, status);
+            if (generatedStatus != GeneratedTransportBuildStatus::Ready)
+            {
+                failureReason = Workflow::FormalApplyFailureReason::UnsupportedVisual;
+                return false;
+            }
+            generated.header.logicalWidth = composite->canvasWidth;
+            generated.header.logicalHeight = composite->canvasHeight;
+            generated.header.viewportX = static_cast<float>(generatedElement->x);
+            generated.header.viewportY = static_cast<float>(generatedElement->y);
+            generated.header.viewportWidth = static_cast<float>(generatedElement->width);
+            generated.header.viewportHeight = static_cast<float>(generatedElement->height);
+            representative.width = composite->canvasWidth;
+            representative.height = composite->canvasHeight;
+            g_pendingGeneratedVisualTransport = generated;
+            SetPendingMathematicalAnimationUnavailable();
+            g_pendingCompositeTransport = CompositeBoundedTransport::MakeUnavailable(
+                NextCompositeTransportGeneration());
+            const bool written = WriteEditorState(representative, status,
+                false, &failureReason);
+            g_pendingGeneratedVisualTransport.reset();
+            ResetPendingMathematicalAnimationTransport();
+            g_pendingCompositeTransport.reset();
+            if (!written) return false;
+            g_lastWorkflowFormalProjection = std::move(representative);
+            status = L"Generated Composite Formal output updated";
+            return true;
+        }
+        g_pendingGeneratedVisualTransport =
+            Workflow::GeneratedVisualFormalTransport::MakeUnavailable(
+                NextGeneratedVisualTransportGeneration());
+        SetPendingMathematicalAnimationUnavailable();
         CompositeBoundedTransport::TransportSet transport;
         if (!BuildBoundedCompositeTransport(transport, status, failureReason))
+        {
+            g_pendingGeneratedVisualTransport.reset();
+            ResetPendingMathematicalAnimationTransport();
             return false;
+        }
         g_pendingCompositeTransport = transport;
         EditorState transportState = g_lastWorkflowFormalProjection.value_or(
             EditorState{});
@@ -2265,6 +2814,8 @@ bool ProjectWorkflowFormalState(std::wstring& status,
         const bool written = WriteEditorState(transportState, status, false,
             &failureReason);
         g_pendingCompositeTransport.reset();
+        g_pendingGeneratedVisualTransport.reset();
+        ResetPendingMathematicalAnimationTransport();
         if (!written) return false;
         g_lastWorkflowFormalProjection = std::move(transportState);
         status = L"Composite Formal output updated";
@@ -2273,6 +2824,102 @@ bool ProjectWorkflowFormalState(std::wstring& status,
     g_pendingCompositeTransport = CompositeBoundedTransport::MakeUnavailable(
         NextCompositeTransportGeneration());
 #endif
+    if (formalAuthority && formalAuthority->producerNodeId)
+    {
+        Mathematics::FormalTransport::TransportSet mathematicalTransport;
+        Mathematics::FormalTransport::SequenceTransportSet sequenceTransport;
+        Mathematics::CalculationFormalTransport::TransportSet
+            calculationTransport;
+        EditorState mathematicalRepresentative;
+        const auto mathematicalStatus =
+            BuildMathematicalAnimationFormalTransport(
+                *formalAuthority->producerNodeId, mathematicalTransport,
+                sequenceTransport, calculationTransport,
+                mathematicalRepresentative, status);
+        if (mathematicalStatus == GeneratedTransportBuildStatus::Ready)
+        {
+            g_pendingMathematicalAnimationTransport = mathematicalTransport;
+            g_pendingMatrixSequenceTransport = sequenceTransport;
+            g_pendingMatrixCalculationTransport = calculationTransport;
+            g_pendingGeneratedVisualTransport =
+                Workflow::GeneratedVisualFormalTransport::MakeUnavailable(
+                    NextGeneratedVisualTransportGeneration());
+            const bool written = WriteEditorState(mathematicalRepresentative,
+                status, false, &failureReason);
+            ResetPendingMathematicalAnimationTransport();
+            g_pendingGeneratedVisualTransport.reset();
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+            g_pendingCompositeTransport.reset();
+#endif
+            if (!written) return false;
+            g_lastWorkflowFormalProjection =
+                std::move(mathematicalRepresentative);
+            status = L"Mathematical animation Formal output updated";
+            return true;
+        }
+        if (mathematicalStatus == GeneratedTransportBuildStatus::Invalid)
+        {
+            failureReason =
+                Workflow::FormalApplyFailureReason::UnsupportedVisual;
+            // A broken mathematical authority must not leave an older valid
+            // mathematical descriptor active. Commit the unavailable marker
+            // through the same Host transaction, then report the requested
+            // projection failure to the caller.
+            const std::wstring mathematicalFailure = status;
+            SetPendingMathematicalAnimationUnavailable();
+            g_pendingGeneratedVisualTransport =
+                Workflow::GeneratedVisualFormalTransport::MakeUnavailable(
+                    NextGeneratedVisualTransportGeneration());
+            EditorState failClosedState =
+                g_lastWorkflowFormalProjection.value_or(EditorState{});
+            std::wstring clearStatus;
+            Workflow::FormalApplyFailureReason clearFailure =
+                Workflow::FormalApplyFailureReason::None;
+            const bool cleared = WriteEditorState(failClosedState,
+                clearStatus, false, &clearFailure);
+            ResetPendingMathematicalAnimationTransport();
+            g_pendingGeneratedVisualTransport.reset();
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+            g_pendingCompositeTransport.reset();
+#endif
+            status = cleared ? mathematicalFailure :
+                mathematicalFailure + L"; stale Formal state could not be cleared";
+            return false;
+        }
+        Workflow::GeneratedVisualFormalTransport::TransportSet transport;
+        EditorState representative;
+        const auto generatedStatus = BuildGeneratedVisualFormalTransport(
+            *formalAuthority->producerNodeId, transport, representative,
+            status);
+        if (generatedStatus == GeneratedTransportBuildStatus::Ready)
+        {
+            g_pendingGeneratedVisualTransport = transport;
+            SetPendingMathematicalAnimationUnavailable();
+            const bool written = WriteEditorState(representative, status,
+                false, &failureReason);
+            g_pendingGeneratedVisualTransport.reset();
+            ResetPendingMathematicalAnimationTransport();
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+            g_pendingCompositeTransport.reset();
+#endif
+            if (!written) return false;
+            g_lastWorkflowFormalProjection = std::move(representative);
+            status = L"Generated Workflow Formal output updated";
+            return true;
+        }
+        if (generatedStatus == GeneratedTransportBuildStatus::Invalid)
+        {
+            failureReason = Workflow::FormalApplyFailureReason::UnsupportedVisual;
+#if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
+            g_pendingCompositeTransport.reset();
+#endif
+            return false;
+        }
+    }
+    g_pendingGeneratedVisualTransport =
+        Workflow::GeneratedVisualFormalTransport::MakeUnavailable(
+            NextGeneratedVisualTransportGeneration());
+    SetPendingMathematicalAnimationUnavailable();
     EditorState projected;
     const auto generatedProjection = formalAuthority &&
         formalAuthority->producerNodeId
@@ -2301,11 +2948,15 @@ bool ProjectWorkflowFormalState(std::wstring& status,
 #if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
         g_pendingCompositeTransport.reset();
 #endif
+        g_pendingGeneratedVisualTransport.reset();
+        ResetPendingMathematicalAnimationTransport();
         return false;
     }
 #if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
     g_pendingCompositeTransport.reset();
 #endif
+    g_pendingGeneratedVisualTransport.reset();
+    ResetPendingMathematicalAnimationTransport();
     g_lastWorkflowFormalProjection = std::move(projected);
     return true;
 }
@@ -2324,10 +2975,16 @@ bool ClearWorkflowFormalOutput(std::wstring& status)
         ? std::optional<CompositeBoundedTransport::TransportSet>(emptyTransport)
         : std::nullopt;
 #endif
+    g_pendingGeneratedVisualTransport =
+        Workflow::GeneratedVisualFormalTransport::MakeUnavailable(
+            NextGeneratedVisualTransportGeneration());
+    SetPendingMathematicalAnimationUnavailable();
     const bool written = WriteEditorState(empty, status);
 #if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
     g_pendingCompositeTransport.reset();
 #endif
+    g_pendingGeneratedVisualTransport.reset();
+    ResetPendingMathematicalAnimationTransport();
     if (!written) return false;
     g_lastWorkflowFormalProjection.reset();
     return true;
@@ -2345,16 +3002,8 @@ bool LoadWorkflowEditorState(EditorState& state)
             resource = g_workflowBinding.ActiveData();
             if (!resource) return false;
         }
-        if (const auto* saved = std::any_cast<EditorState>(
-            &resource->editorSnapshot)) state = *saved;
-        else
-        {
-            state = EditorState{};
-            ProjectDataSeries(state, *resource);
-            (void)g_workflowBinding.Store()->SetDataEditorSnapshot(
-                resource->resourceId, state);
-        }
-        return true;
+        std::wstring ignored;
+        return g_workflowEditorAdapter.Load(state, ignored);
     }
     if (HasWorkflowVisualBinding())
     {
@@ -2374,61 +3023,16 @@ bool LoadWorkflowEditorState(EditorState& state)
                     (void)SeedWorkflowDataFromLegacy(*resource);
             }
         }
-        if (const auto* saved = std::any_cast<EditorState>(
-            &visual->editorSnapshot)) state = *saved;
-        else
-        {
-            state = EditorState{};
-            ProjectVisualCore(state, *visual);
-            (void)g_workflowBinding.Store()->SetVisualEditorSnapshot(
-                visual->nodeId, state);
-        }
-        return true;
+        std::wstring ignored;
+        return g_workflowEditorAdapter.Load(state, ignored);
     }
     return false;
 }
 
 bool CommitWorkflowEditorState(const EditorState& state)
 {
-    if (HasWorkflowDataBinding())
-    {
-        const auto series = BuildEditableDataSeries(state);
-        if (!series) return false;
-        const Workflow::ResourceId resourceId =
-            *g_workflowBinding.Context().activeResourceId;
-        const bool committed = g_workflowBinding.Store()->SetData(resourceId, *series) ==
-                Workflow::InstanceStateError::None &&
-            g_workflowBinding.Store()->SetDataEditorSnapshot(resourceId, state) ==
-                Workflow::InstanceStateError::None;
-        if (committed && g_workflowRuntime)
-            (void)g_workflowRuntime->MarkResourceDirty(resourceId);
-        return committed;
-    }
-    if (HasWorkflowVisualBinding())
-    {
-        const Workflow::VisualNodeState* activeVisual =
-            g_workflowBinding.ActiveVisual();
-        if (!activeVisual) return false;
-        // A Style/Animation modifier owns graph identity only. Projection
-        // commits always target the resolver-selected canonical Visual owner.
-        const Workflow::NodeId nodeId = activeVisual->nodeId;
-        Workflow::ChartInstanceState chart;
-        Workflow::StyleInstanceState style;
-        Workflow::AnimationInstanceState animation;
-        CaptureVisualCore(state, chart, style, animation);
-        const bool committed = g_workflowBinding.Store()->SetChartState(nodeId, chart) ==
-                Workflow::InstanceStateError::None &&
-            g_workflowBinding.Store()->SetStyleState(nodeId, style) ==
-                Workflow::InstanceStateError::None &&
-            g_workflowBinding.Store()->SetAnimationState(nodeId, animation) ==
-                Workflow::InstanceStateError::None &&
-            g_workflowBinding.Store()->SetVisualEditorSnapshot(nodeId, state) ==
-                Workflow::InstanceStateError::None;
-        if (committed && g_workflowRuntime)
-            (void)g_workflowRuntime->MarkNodeDirty(nodeId);
-        return committed;
-    }
-    return false;
+    std::wstring ignored;
+    return g_workflowEditorAdapter.Apply(state, ignored);
 }
 
 EditorState BuildWorkflowPreviewState()
@@ -3706,6 +4310,12 @@ constexpr SelectAlias kDistributionFitModeAliases[] = { { 0, "Normal" },
 constexpr SelectAlias kKdeBandwidthModeAliases[] = { { 0, "Automatic" }, { 1, "Manual" } };
 constexpr SelectAlias kKdeRegionAliases[] = { { 0, "Central 50%" }, { 1, "Central 95%" } };
 constexpr SelectAlias kAxisColorModeAliases[] = { { 0, "Follow Axis Color" }, { 1, "Custom" } };
+constexpr SelectAlias kXAxisPositionAliases[] = { {0, "Bottom"}, {1, "Top"},
+    {2, "Zero"}, {3, "Custom"} };
+constexpr SelectAlias kYAxisPositionAliases[] = { {0, "Left"}, {1, "Right"},
+    {2, "Zero"}, {3, "Custom"} };
+constexpr SelectAlias kAxisTitlePositionAliases[] = { {0, "Plot Edge"},
+    {1, "Follow Axis"} };
 constexpr SelectAlias kOutlierDetectionAliases[] = { { 0, "Off" }, { 1, "IQR" }, { 2, "Z-Score" } };
 constexpr SelectAlias kAnimationAliases[] = { { 0, "None" }, { 3, "Radial Grow" }, { 4, "Directional Sweep" }, { 5, "Fade" }, { 7, "Center Expand" } };
 constexpr SelectAlias kEasingAliases[] = { { 0, "Linear" }, { 1, "Ease In" }, { 2, "Ease Out" }, { 3, "Ease In Out" } };
@@ -3715,7 +4325,7 @@ constexpr SelectAlias kCurveModelAliases[] = { { 0, "None" }, { 1, "Linear" },
     { 2, "Polynomial" }, { 3, "Moving Average" } };
 constexpr SelectAlias kCurveFitModeAliases[] = { { 0, "Automatic" }, { 1, "Manual" } };
 constexpr SelectAlias kFunctionInputModeAliases[] = {
-    { 0, "Expression" }, { 1, "Piecewise" } };
+    { 0, "Expression" }, { 1, "Piecewise" }, { 2, "Relation System" } };
 constexpr SelectAlias kFunctionViewportModeAliases[] = {
     { 0, "Auto Combined" }, { 1, "Data Only" },
     { 2, "Function Only" }, { 3, "Manual" } };
@@ -3801,199 +4411,6 @@ void UpdateHeatmapDerivedControls(const EditorState& state)
         std::to_wstring(displayedRows).c_str());
     SetWindowTextW(GetUIControl(kHeatmapExpectedCountId),
         BuildHeatmapMatrixStatus(state).c_str());
-}
-
-// PR #8R-1: object binding foundation. These functions intentionally do not
-// touch HWND controls, preview state, or the committed/editing globals.
-bool ValidateEditorState(const EditorState& state, std::wstring& error)
-{
-    if (!IsSupportedChartTypeValue(state.chartType)) { error = L"Invalid Type"; return false; }
-    if (static_cast<int>(state.valueMode) < 0 || static_cast<int>(state.valueMode) > 3)
-    { error = L"Invalid Value Mode"; return false; }
-    if (state.width < kMinimumWidth || state.width > kMaximumWidth) { error = L"Invalid Width"; return false; }
-    if (state.height < kMinimumHeight || state.height > kMaximumHeight) { error = L"Invalid Height"; return false; }
-    if (state.data.empty() || state.data.size() > 100) { error = L"Invalid Dynamic Data count"; return false; }
-    for (const EditorDataPoint& point : state.data) if (!std::isfinite(point.value) || point.color > 0x00FFFFFF || point.opacity < 0 || point.opacity > 100) { error = L"Invalid Dynamic Data point"; return false; }
-    if (!XData::ValidateActiveValues(state.xData, state.data.size())) { error = L"Invalid X Data"; return false; }
-    if (static_cast<uint32_t>(state.colorRule.mode) > static_cast<uint32_t>(ColorRules::ColorMode::GradientByValue) || state.colorRule.palette > 3 || state.colorRule.unifiedColor > 0x00FFFFFF || state.colorRule.gradientStartColor > 0x00FFFFFF || state.colorRule.gradientEndColor > 0x00FFFFFF) { error = L"Invalid color rule"; return false; }
-    const auto validOpacity = [](int value) { return value >= 0 && value <= 100; };
-    if (static_cast<uint32_t>(state.opacityRule.mode) > static_cast<uint32_t>(ColorRules::OpacityMode::EdgeEmphasis) ||
-        !validOpacity(state.opacityRule.unifiedOpacity) || !validOpacity(state.opacityRule.indexStartOpacity) || !validOpacity(state.opacityRule.indexEndOpacity) ||
-        !validOpacity(state.opacityRule.valueMinOpacity) || !validOpacity(state.opacityRule.valueMaxOpacity) || !validOpacity(state.opacityRule.centerOpacity) || !validOpacity(state.opacityRule.edgeOpacity)) { error = L"Invalid opacity rule"; return false; }
-    if (state.rows < 0 || state.rows > 20 || state.columns < 1 || state.columns > 20 || state.spacing < 0 || state.spacing > 50) { error = L"Invalid grid or spacing"; return false; }
-    if (BarPresentation::BaselineModeToHostValue(state.barBaselineMode) < 0 || BarPresentation::BaselineModeToHostValue(state.barBaselineMode) > 3 ||
-        !std::isfinite(state.customBarBaseline) || state.customBarBaseline < -1000000.0 || state.customBarBaseline > 1000000.0 ||
-        BarPresentation::BarColorModeToHostValue(state.barColorMode) < 0 || BarPresentation::BarColorModeToHostValue(state.barColorMode) > 2 ||
-        state.positiveBarColor > 0x00FFFFFF || state.negativeBarColor > 0x00FFFFFF)
-    { error = L"Invalid bar presentation"; return false; }
-    if (state.lineStyle < 0 || state.lineStyle > 3 || state.markerShape < 0 || state.markerShape > 4 || state.markerSize < 1 || state.markerSize > 20) { error = L"Invalid line or marker setting"; return false; }
-    if (state.polarStyle < 0 || state.polarStyle > 1 || state.sliceBorder < 0 || state.sliceBorder > 1 || state.borderWidth < 0.5 || state.borderWidth > 10.0 || state.startAngle < -360 || state.startAngle > 360 || state.direction < 0 || state.direction > 1 || state.innerRadius < 0 || state.innerRadius > 95) { error = L"Invalid polar setting"; return false; }
-    if (state.boxOrientation < 0 || state.boxOrientation > 1 || state.boxWhiskerMode < 0 || state.boxWhiskerMode > 1 || state.boxWidth < .1 || state.boxWidth > .9 || state.boxFillOpacity < 0 || state.boxFillOpacity > 100 || state.boxBorderWidth < .5 || state.boxBorderWidth > 10 || state.boxMedianWidth < .5 || state.boxMedianWidth > 10 || state.boxWhiskerWidth < .5 || state.boxWhiskerWidth > 10 || state.boxWhiskerCapSize < .05 || state.boxWhiskerCapSize > .5 || state.boxFillColor > 0x00FFFFFF || state.boxBorderColor > 0x00FFFFFF || state.boxMedianColor > 0x00FFFFFF || state.boxWhiskerColor > 0x00FFFFFF) { error = L"Invalid box plot setting"; return false; }
-    if (state.heatmapRows < 1 || state.heatmapRows > 100 ||
-        state.heatmapColumns < 1 || state.heatmapColumns > 100 ||
-        state.heatmapRows * state.heatmapColumns > 100 ||
-        !std::isfinite(state.heatmapCellSpacing) ||
-        state.heatmapCellSpacing < 0 || state.heatmapCellSpacing > 50 ||
-        !std::isfinite(state.heatmapValueLabelSize) ||
-        state.heatmapValueLabelSize < 6 || state.heatmapValueLabelSize > 72 ||
-        !std::isfinite(state.heatmapDefaultValue) ||
-        state.heatmapDefaultValue < -1000000 || state.heatmapDefaultValue > 1000000 ||
-        state.heatmapLowColor > 0x00FFFFFF || state.heatmapHighColor > 0x00FFFFFF ||
-        state.heatmapValueLabelColor > 0x00FFFFFF ||
-        state.heatmapValueLabelsEnabled < 0 || state.heatmapValueLabelsEnabled > 1 ||
-        state.heatmapCategoryLabelsEnabled < 0 || state.heatmapCategoryLabelsEnabled > 1 ||
-        state.heatmapLegendEnabled < 0 || state.heatmapLegendEnabled > 1 ||
-        state.heatmapLabelTiming < 0 || state.heatmapLabelTiming > 1 ||
-        state.heatmapRevealPattern < 0 || state.heatmapRevealPattern > 2 ||
-        state.heatmapRevealTiming < 0 || state.heatmapRevealTiming > 1)
-    { error = L"Invalid Heatmap setting"; return false; }
-    if (state.chartType == 5)
-    {
-        const auto matrix = MaterializeEditorHeatmap(state);
-        if (!matrix.valid)
-        { error = L"Heatmap matrix capacity exceeds 100 cells"; return false; }
-    }
-    if (state.meanLineEnabled < 0 || state.meanLineEnabled > 1 || state.meanLineStyle < 0 || state.meanLineStyle > 2 || state.meanLineWidth < .5 || state.meanLineWidth > 10 || state.meanLineOpacity < 0 || state.meanLineOpacity > 100 || state.aboveBelowMeanEnabled < 0 || state.aboveBelowMeanEnabled > 1 || state.meanDifferenceAreaFillEnabled < 0 || state.meanDifferenceAreaFillEnabled > 1 || state.meanAreaOpacity < 0 || state.meanAreaOpacity > 100 || state.meanLineColor > 0x00FFFFFF || state.aboveMeanColor > 0x00FFFFFF || state.belowMeanColor > 0x00FFFFFF || state.sdBandEnabled < 0 || state.sdBandEnabled > 1 || state.sdMode < 0 || state.sdMode > 1 || !std::isfinite(state.sdMultiplier) || state.sdMultiplier < 0 || state.sdMultiplier > 10 || state.sdBandColor > 0x00FFFFFF || state.sdBandOpacity < 0 || state.sdBandOpacity > 100 || state.sdBoundaryLinesEnabled < 0 || state.sdBoundaryLinesEnabled > 1 || state.sdBoundaryLineColor > 0x00FFFFFF || state.sdBoundaryLineWidth < .5 || state.sdBoundaryLineWidth > 10 || state.sdBoundaryLineStyle < 0 || state.sdBoundaryLineStyle > 2 || state.regressionEnabled < 0 || state.regressionEnabled > 1 || state.regressionStyle < 0 || state.regressionStyle > 2 || state.regressionWidth < .5 || state.regressionWidth > 10 || state.regressionOpacity < 0 || state.regressionOpacity > 100 || state.residualLinesEnabled < 0 || state.residualLinesEnabled > 1 || state.residualLineStyle < 0 || state.residualLineStyle > 2 || state.residualLineWidth < .5 || state.residualLineWidth > 10 || state.residualLineOpacity < 0 || state.residualLineOpacity > 100 || state.residualLineColor > 0x00FFFFFF || state.outlierDetectionMode < 0 || state.outlierDetectionMode > 2 || state.outlierIqrThreshold < .1 || state.outlierIqrThreshold > 10 || state.outlierZThreshold < .1 || state.outlierZThreshold > 10 || state.outlierSize < 1 || state.outlierSize > 30 || state.regressionColor > 0x00FFFFFF || state.outlierColor > 0x00FFFFFF) { error = L"Invalid statistical styling"; return false; }
-    if (state.regressionFormulaEnabled < 0 || state.regressionFormulaEnabled > 1 ||
-        state.regressionRSquaredEnabled < 0 || state.regressionRSquaredEnabled > 1 ||
-        state.regressionResidualBandEnabled < 0 || state.regressionResidualBandEnabled > 1 ||
-        state.regressionResidualOutlierHighlightEnabled < 0 ||
-        state.regressionResidualOutlierHighlightEnabled > 1 ||
-        !std::isfinite(state.regressionResidualThresholdMultiplier) ||
-        state.regressionResidualThresholdMultiplier < 0.0 ||
-        state.regressionResidualThresholdMultiplier > 10.0 ||
-        state.regressionResidualBandOpacity < 0.0 ||
-        state.regressionResidualBandOpacity > 100.0 ||
-        state.regressionResidualBandColor > 0x00FFFFFF)
-    { error = L"Invalid regression presentation"; return false; }
-    CurveStyle curveStyle{state.curveColor, state.curveWidth, state.curveOpacity};
-    CurveModelInfoOptions curveInfo;
-    curveInfo.showEquation = state.showCurveEquation != 0;
-    curveInfo.showRSquared = state.showCurveRSquared != 0;
-    curveInfo.showAdjustedRSquared = state.showAdjustedCurveRSquared != 0;
-    curveInfo.position = static_cast<CurveModelInfoPosition>(state.curveInfoPosition);
-    curveInfo.fontSize = static_cast<float>(state.curveInfoSize);
-    if ((state.curveEnabled != 0 && state.curveEnabled != 1) || state.curveModel < 0 ||
-        state.curveModel > 3 || state.curveFitMode < 0 || state.curveFitMode > 1 ||
-        state.polynomialDegree < 2 ||
-        state.polynomialDegree > 5 || state.movingAverageWindow < 2 ||
-        state.movingAverageWindow > 100 || !IsValidCurveStyle(curveStyle) ||
-        (state.showCurveEquation != 0 && state.showCurveEquation != 1) ||
-        (state.showCurveRSquared != 0 && state.showCurveRSquared != 1) ||
-        (state.showAdjustedCurveRSquared != 0 && state.showAdjustedCurveRSquared != 1) ||
-        !IsValidCurveModelInfoOptions(curveInfo) ||
-        !std::all_of(std::begin(state.manualCurveCoefficients),
-            std::end(state.manualCurveCoefficients), [](double value)
-            { return std::isfinite(value) && value >= -1.0e9 && value <= 1.0e9; }))
-    { error = L"Invalid curve fitting setting"; return false; }
-    FunctionLayerStyle functionStyle{state.functionColor, state.functionWidth,
-        state.functionOpacity};
-    FunctionAsymptoteStyle asymptoteStyle{state.showAsymptotes != 0,
-        state.asymptoteColor, state.asymptoteWidth, state.asymptoteOpacity};
-    if ((state.functionEnabled != 0 && state.functionEnabled != 1) ||
-        state.functionExpression.size() > 512 || !std::isfinite(state.functionXMin) ||
-        !std::isfinite(state.functionXMax) || !(state.functionXMin < state.functionXMax) ||
-        !IsValidFunctionLayerStyle(functionStyle) ||
-        (state.showAsymptotes != 0 && state.showAsymptotes != 1) ||
-        !IsValidFunctionAsymptoteStyle(asymptoteStyle) ||
-        !IsValidFunctionViewportSettings({state.functionViewportMode,
-            state.functionViewportYMin, state.functionViewportYMax}))
-    { error = L"Invalid function plotting setting"; return false; }
-    if (state.functionEnabled)
-    {
-        if (state.functionInputMode == FunctionInputMode::Expression)
-        {
-            const auto parsed = FunctionExpression::ParseExpression(state.functionExpression);
-            if (!parsed.valid) { error = L"Invalid Function Expression"; return false; }
-            PiecewiseFunctionDefinition single{{{true, state.functionExpression, {}}}};
-            const auto validation = ValidatePiecewiseDefinition(single,
-                state.functionOutputRange);
-            if (!validation.valid) { error = L"Invalid Function Output Range"; return false; }
-        }
-        else
-        {
-            const auto validation = ValidatePiecewiseDefinition(state.piecewiseFunction,
-                state.functionOutputRange);
-            if (!validation.valid) { error = L"Invalid Piecewise Function"; return false; }
-        }
-    }
-    if (state.borderThickness < 0 || state.borderThickness > 10 || state.borderOpacity < 0 || state.borderOpacity > 100) { error = L"Invalid background border setting"; return false; }
-    if ((state.xAxisTitleEnabled != 0 && state.xAxisTitleEnabled != 1) ||
-        (state.yAxisTitleEnabled != 0 && state.yAxisTitleEnabled != 1) ||
-        !IsValidAxisTitleText(state.xAxisTitleText) ||
-        !IsValidAxisTitleText(state.yAxisTitleText))
-    { error = L"Invalid axis title"; return false; }
-    const auto validFlag = [](int value) { return value == 0 || value == 1; };
-    AxisPresentationStyle axisStyle;
-    axisStyle.showXAxis = state.showXAxis != 0;
-    axisStyle.showYAxis = state.showYAxis != 0;
-    axisStyle.axisColor = state.axisColor;
-    axisStyle.axisWidth = static_cast<float>(state.axisWidth);
-    axisStyle.axisOpacity = static_cast<float>(state.axisOpacity);
-    axisStyle.showXTicks = state.showXAxisTicks != 0;
-    axisStyle.showYTicks = state.showYAxisTicks != 0;
-    axisStyle.tickLength = static_cast<float>(state.axisTickLength);
-    axisStyle.showXLabels = state.showXAxisLabels != 0;
-    axisStyle.showYLabels = state.showYAxisLabels != 0;
-    axisStyle.labelSize = static_cast<float>(state.axisLabelSize);
-    axisStyle.followAxisColorForLabels = state.axisLabelColorMode == 0;
-    axisStyle.labelColor = state.axisLabelColor;
-    axisStyle.titleSize = static_cast<float>(state.axisTitleSize);
-    axisStyle.followAxisColorForTitles = state.axisTitleColorMode == 0;
-    axisStyle.titleColor = state.axisTitleColor;
-    if (!validFlag(state.showXAxis) || !validFlag(state.showYAxis) ||
-        !validFlag(state.showXAxisTicks) || !validFlag(state.showYAxisTicks) ||
-        !validFlag(state.showXAxisLabels) || !validFlag(state.showYAxisLabels) ||
-        !validFlag(state.axisLabelColorMode) || !validFlag(state.axisTitleColorMode) ||
-        !IsValidAxisPresentationStyle(axisStyle))
-    { error = L"Invalid axis presentation"; return false; }
-    if (!validFlag(state.backgroundImageEnabled) ||
-        static_cast<int>(state.backgroundImageFitMode) < 0 ||
-        static_cast<int>(state.backgroundImageFitMode) > 3 ||
-        !std::isfinite(state.backgroundImageOpacity) ||
-        state.backgroundImageOpacity < 0 || state.backgroundImageOpacity > 100 ||
-        !std::isfinite(state.backgroundImageScale) ||
-        state.backgroundImageScale < 1 || state.backgroundImageScale > 400)
-    { error = L"Invalid background image setting"; return false; }
-    if (!IsValidDistributionExtent(state.distributionExtent) ||
-        !std::isfinite(state.distributionCurveWidth) || state.distributionCurveWidth < .5 || state.distributionCurveWidth > 20 ||
-        !std::isfinite(state.distributionBaselineWidth) || state.distributionBaselineWidth < .5 || state.distributionBaselineWidth > 10 ||
-        !std::isfinite(state.distributionMeanWidth) || state.distributionMeanWidth < .5 || state.distributionMeanWidth > 10 ||
-        !std::isfinite(state.distributionSigmaWidth) || state.distributionSigmaWidth < .5 || state.distributionSigmaWidth > 10 ||
-        !std::isfinite(state.distributionFillOpacity) || state.distributionFillOpacity < 0 || state.distributionFillOpacity > 100 ||
-        !validFlag(state.distributionBaselineEnabled) || !validFlag(state.distributionMeanEnabled) ||
-        !validFlag(state.distributionSigmaEnabled) || !validFlag(state.distributionFillEnabled) ||
-        !validFlag(state.distributionSigmaLabels) || !validFlag(state.distributionPercentageLabels) ||
-        state.distributionPercentageMode < 0 || state.distributionPercentageMode > 1 ||
-        state.distributionFitMode < 0 || state.distributionFitMode > 2 ||
-        state.kdeBandwidthMode < 0 || state.kdeBandwidthMode > 1 ||
-        !std::isfinite(state.kdeManualBandwidth) || state.kdeManualBandwidth <= 0 ||
-        state.kdeManualBandwidth > 100000 ||
-        !std::isfinite(state.kdeCurveWidth) || state.kdeCurveWidth < .5 ||
-        state.kdeCurveWidth > 20 || !std::isfinite(state.kdeRegionOpacity) ||
-        state.kdeRegionOpacity < 0 || state.kdeRegionOpacity > 100 ||
-        !validFlag(state.kdeRegionsEnabled) ||
-        state.kdeRegionSelection < 0 || state.kdeRegionSelection > 1 ||
-        !validFlag(state.kdeBoundariesEnabled) || !validFlag(state.kdeLabelsEnabled))
-    { error = L"Invalid normal distribution presentation"; return false; }
-    if (state.animationEnabled < 0 || state.animationEnabled > 1 || (state.animationMode != 0 && state.animationMode != 3 && state.animationMode != 4 && state.animationMode != 5 && state.animationMode != 7) || state.animationProgress < 0 || state.animationProgress > 100 || state.animationEasing < 0 || state.animationEasing > 3 || state.animationRevealMode < 0 || state.animationRevealMode > 1 || state.animationGrowMode < 0 || state.animationGrowMode > 1) { error = L"Invalid animation setting"; return false; }
-    if (state.animationStartValue < 0 || state.animationStartValue > 100 ||
-        state.animationEndValue < 0 || state.animationEndValue > 100 ||
-        !std::isfinite(state.animationHostStart) ||
-        !std::isfinite(state.animationHostEnd) ||
-        state.animationHostStart < -1000000.0 ||
-        state.animationHostStart > 1000000.0 ||
-        state.animationHostEnd < -1000000.0 ||
-        state.animationHostEnd > 1000000.0 ||
-        state.animationHostStart == state.animationHostEnd ||
-        !std::isfinite(state.animationPreviewDuration) ||
-        state.animationPreviewDuration < 0.1 ||
-        state.animationPreviewDuration > 3600.0 ||
-        (state.animationTemporalSource != Workflow::TemporalSource::InternalPlayback &&
-         state.animationTemporalSource != Workflow::TemporalSource::AviUtlHost) ||
-        !IsValidAnimationCurve(state.animationCurve))
-    { error = L"Invalid animation timing or curve"; return false; }
-    return true;
 }
 
 struct EditorStateReadContext { EditorState state{}; std::wstring status; bool succeeded = false; };
@@ -4131,6 +4548,20 @@ void ReadEditorStateCallback(void* parameter, EDIT_SECTION* edit)
         {
             context.status = L"Invalid X Data";
             return;
+        }
+    }
+    state.datasetSegmentStarts.assign(state.data.size(), 0);
+    if (!state.datasetSegmentStarts.empty()) state.datasetSegmentStarts[0] = 1;
+    if (const LPCSTR raw = edit->get_object_item_value(object,
+            kBasicSEffectName, ChartSegmentTopology::kHostItemName))
+    {
+        ChartSegmentTopology::Storage topology{};
+        if (DecodeHexData(raw, topology) &&
+            ChartSegmentTopology::IsValid(topology) &&
+            topology.count == state.data.size())
+        {
+            for (std::size_t index = 0; index < state.data.size(); ++index)
+                state.datasetSegmentStarts[index] = topology.segmentStarts[index];
         }
     }
     {
@@ -4294,6 +4725,12 @@ void ReadEditorStateCallback(void* parameter, EDIT_SECTION* edit)
         std::wstring ignored; if (!ReadStateSelect(edit, object, key,
             kAxisColorModeAliases, value, ignored)) value = 0;
     };
+    const auto readOptionalAxisSelect = [&](LPCWSTR key, const auto& aliases,
+        int fallback, int& value) {
+        std::wstring ignored;
+        if (!ReadStateSelect(edit, object, key, aliases, value, ignored))
+            value = fallback;
+    };
     readOptionalAxisInt(L"Show X Axis", 1, state.showXAxis);
     readOptionalAxisInt(L"Show Y Axis", 1, state.showYAxis);
     readOptionalAxisColor(L"Axis Color", 0x00FFFFFF, state.axisColor);
@@ -4310,6 +4747,16 @@ void ReadEditorStateCallback(void* parameter, EDIT_SECTION* edit)
     readOptionalAxisNumber(L"Axis Title Size", 6, 96, 15, state.axisTitleSize);
     readOptionalAxisMode(L"Axis Title Color Mode", state.axisTitleColorMode);
     readOptionalAxisColor(L"Axis Title Color", 0x00FFFFFF, state.axisTitleColor);
+    readOptionalAxisSelect(L"X Axis Position", kXAxisPositionAliases, 0,
+        state.xAxisPosition);
+    readOptionalAxisSelect(L"Y Axis Position", kYAxisPositionAliases, 0,
+        state.yAxisPosition);
+    readOptionalAxisNumber(L"X Axis Custom Value", -1000000, 1000000, 0,
+        state.xAxisCustomValue);
+    readOptionalAxisNumber(L"Y Axis Custom Value", -1000000, 1000000, 0,
+        state.yAxisCustomValue);
+    readOptionalAxisSelect(L"Axis Title Position",
+        kAxisTitlePositionAliases, 0, state.axisTitlePosition);
     const auto readOptionalStatisticInt = [&](LPCWSTR key, int lo, int hi, int fallback, int& value) { std::wstring ignored; if (!ReadStateInteger(edit, object, key, lo, hi, value, ignored)) value = fallback; };
     const auto readOptionalStatisticNumber = [&](LPCWSTR key, double lo, double hi, double fallback, double& value) { std::wstring ignored; if (!ReadStateNumber(edit, object, key, lo, hi, value, ignored)) value = fallback; };
     const auto readOptionalStatisticColor = [&](LPCWSTR key, uint32_t fallback, uint32_t& value) { std::wstring ignored; if (!ReadStateColor(edit, object, key, value, ignored)) value = fallback; };
@@ -4385,12 +4832,17 @@ void ReadEditorStateCallback(void* parameter, EDIT_SECTION* edit)
     readOptionalStatisticSelect(L"Function Input Mode", kFunctionInputModeAliases,
         0, functionInputMode);
     state.functionInputMode = functionInputMode == 1 ? FunctionInputMode::Piecewise :
+        functionInputMode == 2 ? FunctionInputMode::RelationSystem :
         FunctionInputMode::Expression;
+    std::wstring persistedFunctionExpression = L"sin(x)";
     if (const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
             L"Function Expression"))
-        state.functionExpression = Utf8ToWide(raw);
-    else state.functionExpression = L"sin(x)";
+        persistedFunctionExpression = Utf8ToWide(raw);
+    state.functionExpression = state.functionInputMode ==
+        FunctionInputMode::RelationSystem ? L"sin(x)" :
+        persistedFunctionExpression;
     state.piecewiseFunction = {};
+    state.relationSystem = {};
     bool piecewiseLoaded = false;
     if (const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
             L"Piecewise Definition"))
@@ -4398,6 +4850,14 @@ void ReadEditorStateCallback(void* parameter, EDIT_SECTION* edit)
             state.piecewiseFunction);
     if (state.functionInputMode == FunctionInputMode::Piecewise && !piecewiseLoaded)
         state.functionInputMode = FunctionInputMode::Expression;
+    if (state.functionInputMode == FunctionInputMode::RelationSystem)
+    {
+        Mathematics::RelationSystem loaded;
+        if (Mathematics::DeserializeRelationSystem(
+                persistedFunctionExpression, loaded))
+            state.relationSystem = std::move(loaded);
+        else state.functionInputMode = FunctionInputMode::Expression;
+    }
     readOptionalStatisticNumber(L"Function X Min", -1000000, 1000000, -10,
         state.functionXMin);
     readOptionalStatisticNumber(L"Function X Max", -1000000, 1000000, 10,
@@ -4492,6 +4952,18 @@ struct EditorStateWriteContext
     std::string overflowValue;
     std::optional<CompositeBoundedTransport::TransportSet> compositeTransport;
     std::array<std::string, 25> encodedCompositeTransport;
+    std::optional<Workflow::GeneratedVisualFormalTransport::TransportSet>
+        generatedVisualTransport;
+    std::array<std::string, 12> encodedGeneratedVisualTransport;
+    std::optional<Mathematics::FormalTransport::TransportSet>
+        mathematicalAnimationTransport;
+    std::array<std::string, 5> encodedMathematicalAnimationTransport;
+    std::optional<Mathematics::FormalTransport::SequenceTransportSet>
+        matrixSequenceTransport;
+    std::array<std::string, 8> encodedMatrixSequenceTransport;
+    std::optional<Mathematics::CalculationFormalTransport::TransportSet>
+        matrixCalculationTransport;
+    std::array<std::string, 9> encodedMatrixCalculationTransport;
     Workflow::FormalApplyFailureReason failureReason =
         Workflow::FormalApplyFailureReason::None;
 
@@ -4635,6 +5107,253 @@ bool WriteCompositeTransport(EDIT_SECTION* edit, OBJECT_HANDLE object,
     return true;
 }
 
+template<typename T>
+bool WriteGeneratedVisualDescriptor(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    LPCWSTR key, const T& value, EditorStateWriteContext& context,
+    std::size_t& encodedIndex)
+{
+    if (encodedIndex >= context.encodedGeneratedVisualTransport.size())
+    {
+        context.status = L"Generated visual descriptor count exceeded";
+        return false;
+    }
+    auto& encoded = context.encodedGeneratedVisualTransport[encodedIndex++];
+    encoded = Workflow::GeneratedVisualFormalTransport::EncodeHostDataHex(value);
+    if (!WriteStateItem(edit, object, key, encoded, context.status))
+    {
+        context.failureReason =
+            Workflow::FormalApplyFailureReason::DescriptorWriteFailed;
+        return false;
+    }
+    const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
+        key);
+    if (raw && Workflow::GeneratedVisualFormalTransport::HostDataReadbackMatches(
+            std::string_view(raw), value)) return true;
+    context.status = L"Failed to confirm " + std::wstring(key);
+    context.failureReason =
+        Workflow::FormalApplyFailureReason::DescriptorReadbackFailed;
+    return false;
+}
+
+bool WriteGeneratedVisualTransport(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    const Workflow::GeneratedVisualFormalTransport::TransportSet& transport,
+    EditorStateWriteContext& context)
+{
+    std::size_t encodedIndex = 0;
+    for (std::size_t index = 0; index < transport.endpoints.size(); ++index)
+        if (!WriteGeneratedVisualDescriptor(edit, object,
+                Workflow::GeneratedVisualFormalTransport::
+                    kEndpointItemNames[index],
+                transport.endpoints[index], context, encodedIndex)) return false;
+    for (std::size_t index = 0; index < transport.pointChunks.size(); ++index)
+        if (!WriteGeneratedVisualDescriptor(edit, object,
+                Workflow::GeneratedVisualFormalTransport::kPointItemNames[index],
+                transport.pointChunks[index], context, encodedIndex)) return false;
+    // Header is the only commit marker and is intentionally written last.
+    if (!WriteGeneratedVisualDescriptor(edit, object,
+            Workflow::GeneratedVisualFormalTransport::kHeaderItemName,
+            transport.header, context, encodedIndex)) return false;
+    if (encodedIndex != context.encodedGeneratedVisualTransport.size())
+    {
+        context.status = L"Generated visual descriptor count mismatch";
+        return false;
+    }
+    return true;
+}
+
+template<typename T>
+bool WriteMathematicalAnimationDescriptor(EDIT_SECTION* edit,
+    OBJECT_HANDLE object, LPCWSTR key, const T& value,
+    EditorStateWriteContext& context, std::size_t& encodedIndex)
+{
+    if (encodedIndex >=
+        context.encodedMathematicalAnimationTransport.size())
+    {
+        context.status = L"Mathematical animation descriptor count exceeded";
+        return false;
+    }
+    auto& encoded =
+        context.encodedMathematicalAnimationTransport[encodedIndex++];
+    encoded = EncodeHexData(value);
+    if (!WriteStateItem(edit, object, key, encoded, context.status))
+    {
+        context.failureReason =
+            Workflow::FormalApplyFailureReason::DescriptorWriteFailed;
+        return false;
+    }
+    const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
+        key);
+    T readback{};
+    if (raw && DecodeHexData(raw, readback) &&
+        std::memcmp(&readback, &value, sizeof(T)) == 0) return true;
+    context.status = L"Failed to confirm " + std::wstring(key);
+    context.failureReason =
+        Workflow::FormalApplyFailureReason::DescriptorReadbackFailed;
+    return false;
+}
+
+bool WriteMathematicalAnimationTransport(EDIT_SECTION* edit,
+    OBJECT_HANDLE object,
+    const Mathematics::FormalTransport::TransportSet& transport,
+    EditorStateWriteContext& context)
+{
+    std::size_t encodedIndex = 0;
+    // Header carries the commit marker, so shared operand and matrix payloads
+    // are committed and confirmed first.
+    if (!WriteMathematicalAnimationDescriptor(edit, object,
+            Mathematics::FormalTransport::kMatrixItemName,
+            transport.matrix, context, encodedIndex) ||
+        !WriteMathematicalAnimationDescriptor(edit, object,
+            Mathematics::FormalTransport::kObjectItemName,
+            transport.object, context, encodedIndex) ||
+        !WriteMathematicalAnimationDescriptor(edit, object,
+            Mathematics::FormalTransport::kExpressionItemName,
+            transport.expressions, context, encodedIndex) ||
+        !WriteMathematicalAnimationDescriptor(edit, object,
+            Mathematics::FormalTransport::kSemanticItemName,
+            transport.semantic, context, encodedIndex) ||
+        !WriteMathematicalAnimationDescriptor(edit, object,
+            Mathematics::FormalTransport::kHeaderItemName,
+            transport.header, context, encodedIndex)) return false;
+    if (encodedIndex !=
+        context.encodedMathematicalAnimationTransport.size())
+    {
+        context.status = L"Mathematical animation descriptor count mismatch";
+        return false;
+    }
+    return true;
+}
+
+template<typename T>
+bool WriteMatrixSequenceDescriptor(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    LPCWSTR key, const T& value, EditorStateWriteContext& context,
+    std::size_t& encodedIndex)
+{
+    if (encodedIndex >= context.encodedMatrixSequenceTransport.size())
+    {
+        context.status = L"Matrix sequence descriptor count exceeded";
+        return false;
+    }
+    auto& encoded = context.encodedMatrixSequenceTransport[encodedIndex++];
+    encoded = EncodeHexData(value);
+    if (!WriteStateItem(edit, object, key, encoded, context.status))
+    {
+        context.failureReason =
+            Workflow::FormalApplyFailureReason::DescriptorWriteFailed;
+        return false;
+    }
+    const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
+        key);
+    T readback{};
+    if (raw && DecodeHexData(raw, readback) &&
+        std::memcmp(&readback, &value, sizeof(T)) == 0) return true;
+    context.status = L"Failed to confirm " + std::wstring(key);
+    context.failureReason =
+        Workflow::FormalApplyFailureReason::DescriptorReadbackFailed;
+    return false;
+}
+
+bool WriteMatrixSequenceTransport(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    const Mathematics::FormalTransport::SequenceTransportSet& transport,
+    EditorStateWriteContext& context)
+{
+    std::size_t encodedIndex = 0;
+    // The shared matrix payload was committed by the v2 writer. Sequence
+    // chunks are confirmed before the v3 header commit marker is written.
+    for (std::size_t index = 0; index < transport.chunks.size(); ++index)
+        if (!WriteMatrixSequenceDescriptor(edit, object,
+                Mathematics::FormalTransport::kSequenceChunkItemNames[index],
+                transport.chunks[index], context, encodedIndex)) return false;
+    for (std::size_t index = 0; index < transport.expressionChunks.size(); ++index)
+        if (!WriteMatrixSequenceDescriptor(edit, object,
+                Mathematics::FormalTransport::
+                    kSequenceExpressionChunkItemNames[index],
+                transport.expressionChunks[index], context,
+                encodedIndex)) return false;
+    if (!WriteMatrixSequenceDescriptor(edit, object,
+            Mathematics::FormalTransport::kSemanticItemName,
+            transport.semantic, context, encodedIndex)) return false;
+    if (!WriteMatrixSequenceDescriptor(edit, object,
+            Mathematics::FormalTransport::kSequenceHeaderItemName,
+            transport.header, context, encodedIndex)) return false;
+    if (encodedIndex != context.encodedMatrixSequenceTransport.size())
+    {
+        context.status = L"Matrix sequence descriptor count mismatch";
+        return false;
+    }
+    return true;
+}
+
+template<typename T>
+bool WriteMatrixCalculationDescriptor(EDIT_SECTION* edit,
+    OBJECT_HANDLE object, LPCWSTR key, const T& value,
+    EditorStateWriteContext& context, std::size_t& encodedIndex)
+{
+    if (encodedIndex >= context.encodedMatrixCalculationTransport.size())
+    {
+        context.status = L"Matrix calculation descriptor count exceeded";
+        return false;
+    }
+    auto& encoded = context.encodedMatrixCalculationTransport[encodedIndex++];
+    encoded = EncodeHexData(value);
+    if (!WriteStateItem(edit, object, key, encoded, context.status))
+    {
+        context.failureReason =
+            Workflow::FormalApplyFailureReason::DescriptorWriteFailed;
+        return false;
+    }
+    const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
+        key);
+    T readback{};
+    if (raw && DecodeHexData(raw, readback) &&
+        std::memcmp(&readback, &value, sizeof(T)) == 0) return true;
+    context.status = L"Failed to confirm " + std::wstring(key);
+    context.failureReason =
+        Workflow::FormalApplyFailureReason::DescriptorReadbackFailed;
+    return false;
+}
+
+bool WriteMatrixCalculationTransport(EDIT_SECTION* edit,
+    OBJECT_HANDLE object,
+    const Mathematics::CalculationFormalTransport::TransportSet& transport,
+    EditorStateWriteContext& context)
+{
+    std::size_t encodedIndex = 0;
+    for (std::size_t index = 0;
+        index < transport.scalarOperandChunks.size(); ++index)
+        if (!WriteMatrixCalculationDescriptor(edit, object,
+                Mathematics::CalculationFormalTransport::
+                    kScalarOperandItemNames[index],
+                transport.scalarOperandChunks[index], context, encodedIndex))
+            return false;
+    for (std::size_t index = 0; index < transport.parameterChunks.size(); ++index)
+        if (!WriteMatrixCalculationDescriptor(edit, object,
+                Mathematics::CalculationFormalTransport::
+                    kParameterItemNames[index],
+                transport.parameterChunks[index], context, encodedIndex))
+            return false;
+    for (std::size_t index = 0;
+        index < transport.matrixOperandChunks.size(); ++index)
+        if (!WriteMatrixCalculationDescriptor(edit, object,
+                Mathematics::CalculationFormalTransport::
+                    kMatrixOperandItemNames[index],
+                transport.matrixOperandChunks[index], context, encodedIndex))
+            return false;
+    for (std::size_t index = 0; index < transport.chunks.size(); ++index)
+        if (!WriteMatrixCalculationDescriptor(edit, object,
+                Mathematics::CalculationFormalTransport::kChunkItemNames[index],
+                transport.chunks[index], context, encodedIndex)) return false;
+    if (!WriteMatrixCalculationDescriptor(edit, object,
+            Mathematics::CalculationFormalTransport::kHeaderItemName,
+            transport.header, context, encodedIndex)) return false;
+    if (encodedIndex != context.encodedMatrixCalculationTransport.size())
+    {
+        context.status = L"Matrix calculation descriptor count mismatch";
+        return false;
+    }
+    return true;
+}
+
 bool VerifyWrittenColorItem(EDIT_SECTION* edit, OBJECT_HANDLE object, LPCWSTR key, uint32_t expected, std::wstring& status)
 {
     const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName, key);
@@ -4686,6 +5405,19 @@ bool VerifyWrittenXData(EDIT_SECTION* edit, OBJECT_HANDLE object, const XData::S
     return false;
 }
 
+bool VerifyWrittenChartSegmentTopology(EDIT_SECTION* edit, OBJECT_HANDLE object,
+    const ChartSegmentTopology::Storage& expected, std::wstring& status)
+{
+    const LPCSTR raw = edit->get_object_item_value(object, kBasicSEffectName,
+        ChartSegmentTopology::kHostItemName);
+    ChartSegmentTopology::Storage actual{};
+    if (raw != nullptr && DecodeHexData(raw, actual) &&
+        ChartSegmentTopology::IsValid(actual) &&
+        std::memcmp(&actual, &expected, sizeof(expected)) == 0) return true;
+    status = L"Failed to confirm Chart Segment Topology";
+    return false;
+}
+
 void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
 {
     auto& context = *static_cast<EditorStateWriteContext*>(parameter);
@@ -4711,6 +5443,10 @@ void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
     xStorage.count = static_cast<uint32_t>(state.data.size());
     for (size_t index = 0; index < XData::kCapacity; ++index) xStorage.values[index] = state.xData.values[index];
     context.values[95] = EncodeHexData(xStorage);
+    const ChartSegmentTopology::Storage segmentTopology =
+        ChartSegmentTopology::Build(state.data.size(),
+            state.datasetSegmentStarts);
+    const std::string encodedSegmentTopology = EncodeHexData(segmentTopology);
     const auto assignValueSlot = [&](LPCWSTR kind,
         std::string value) -> const std::string&
     {
@@ -4763,6 +5499,10 @@ void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
     }
     if (!WriteStateItem(edit, object, kXDataItemName, context.values[95], context.status) ||
         !VerifyWrittenXData(edit, object, xStorage, context.status) ||
+        !WriteStateItem(edit, object, ChartSegmentTopology::kHostItemName,
+            encodedSegmentTopology, context.status) ||
+        !VerifyWrittenChartSegmentTopology(edit, object, segmentTopology,
+            context.status) ||
         !WriteStateItem(edit, object, kDataXModeItemName, xModeValue, context.status) ||
         !VerifyWrittenItem(edit, object, kDataXModeItemName, xModeValue, context.status) ||
         !WriteStateItem(edit, object, kValueModeItemName, valueModeValue, context.status) ||
@@ -4812,7 +5552,20 @@ void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
         !WriteColorItem(edit, object, L"Axis Label Color", state.axisLabelColor, context.status) ||
         !WriteStateItem(edit, object, L"Axis Title Size", number(state.axisTitleSize), context.status) ||
         !WriteStateItem(edit, object, L"Axis Title Color Mode", select(kAxisColorModeAliases, std::size(kAxisColorModeAliases), state.axisTitleColorMode), context.status) ||
-        !WriteColorItem(edit, object, L"Axis Title Color", state.axisTitleColor, context.status)) return;
+        !WriteColorItem(edit, object, L"Axis Title Color", state.axisTitleColor, context.status) ||
+        !WriteStateItem(edit, object, L"X Axis Position", select(
+            kXAxisPositionAliases, std::size(kXAxisPositionAliases),
+            state.xAxisPosition), context.status) ||
+        !WriteStateItem(edit, object, L"Y Axis Position", select(
+            kYAxisPositionAliases, std::size(kYAxisPositionAliases),
+            state.yAxisPosition), context.status) ||
+        !WriteStateItem(edit, object, L"X Axis Custom Value",
+            number(state.xAxisCustomValue), context.status) ||
+        !WriteStateItem(edit, object, L"Y Axis Custom Value",
+            number(state.yAxisCustomValue), context.status) ||
+        !WriteStateItem(edit, object, L"Axis Title Position", select(
+            kAxisTitlePositionAliases, std::size(kAxisTitlePositionAliases),
+            state.axisTitlePosition), context.status)) return;
     const int mask = ChartMaskFromType(state.chartType);
     if ((mask & kChartCartesian) && (!WriteStateItem(edit, object, L"Rows", number(state.rows), context.status) || !WriteStateItem(edit, object, L"Columns", number(state.columns), context.status))) return;
     if (mask == kChartBar)
@@ -4942,9 +5695,13 @@ void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
         !WriteStateItem(edit, object, L"Curve Info Position", select(kCurveInfoPositionAliases,
             std::size(kCurveInfoPositionAliases), state.curveInfoPosition), context.status) ||
         !WriteStateItem(edit, object, L"Curve Info Size", number(state.curveInfoSize), context.status)) return;
+    const std::wstring persistedFunctionExpression =
+        state.functionInputMode == FunctionInputMode::RelationSystem ?
+        Mathematics::SerializeRelationSystem(state.relationSystem) :
+        state.functionExpression;
     if (!WriteStateItem(edit, object, L"Function Plotting Enabled", integer(state.functionEnabled), context.status) ||
         !WriteStateItem(edit, object, L"Function Input Mode", select(kFunctionInputModeAliases, std::size(kFunctionInputModeAliases), static_cast<int>(state.functionInputMode)), context.status) ||
-        !WriteStateItem(edit, object, L"Function Expression", WideToUtf8(state.functionExpression), context.status) ||
+        !WriteStateItem(edit, object, L"Function Expression", WideToUtf8(persistedFunctionExpression), context.status) ||
         !WriteStateItem(edit, object, L"Piecewise Definition", WideToUtf8(SerializePiecewiseDefinition(state.piecewiseFunction)), context.status) ||
         !WriteStateItem(edit, object, L"Function X Min", number(state.functionXMin), context.status) ||
         !WriteStateItem(edit, object, L"Function X Max", number(state.functionXMax), context.status) ||
@@ -4973,6 +5730,17 @@ void WriteEditorStateCallback(void* parameter, EDIT_SECTION* edit)
     if (context.compositeTransport && !WriteCompositeTransport(edit, object,
             *context.compositeTransport, context)) return;
 #endif
+    if (context.generatedVisualTransport && !WriteGeneratedVisualTransport(
+            edit, object, *context.generatedVisualTransport, context)) return;
+    if (context.mathematicalAnimationTransport &&
+        !WriteMathematicalAnimationTransport(edit, object,
+            *context.mathematicalAnimationTransport, context)) return;
+    if (context.matrixSequenceTransport &&
+        !WriteMatrixSequenceTransport(edit, object,
+            *context.matrixSequenceTransport, context)) return;
+    if (context.matrixCalculationTransport &&
+        !WriteMatrixCalculationTransport(edit, object,
+            *context.matrixCalculationTransport, context)) return;
 
     context.succeeded = true; context.status = L"Applied";
 }
@@ -4999,6 +5767,11 @@ bool WriteEditorState(const EditorState& state, std::wstring& status,
 #if BASIC_S_COMPOSITE_TRANSPORT_STAGE >= 0
     context.compositeTransport = g_pendingCompositeTransport;
 #endif
+    context.generatedVisualTransport = g_pendingGeneratedVisualTransport;
+    context.mathematicalAnimationTransport =
+        g_pendingMathematicalAnimationTransport;
+    context.matrixSequenceTransport = g_pendingMatrixSequenceTransport;
+    context.matrixCalculationTransport = g_pendingMatrixCalculationTransport;
     context.forceXDataRuntimeInvalidation = forceXDataRuntimeInvalidation;
     const bool callResult = g_editHandle->call_edit_section_param(
         &context, WriteEditorStateCallback);
@@ -5342,6 +6115,7 @@ const FunctionRuntimeResult& ResolvePreviewFunction(const EditorState& state)
     request.inputMode = state.functionInputMode;
     request.expression = state.functionExpression;
     request.piecewise = state.piecewiseFunction;
+    request.relationSystem = state.relationSystem;
     request.outputRange = state.functionOutputRange;
     request.sampling.xMin = state.functionXMin;
     request.sampling.xMax = state.functionXMax;
@@ -5351,152 +6125,8 @@ const FunctionRuntimeResult& ResolvePreviewFunction(const EditorState& state)
 std::optional<Workflow::TransitionGeometryInput>
 BuildTransitionGeometryInput(const EditorState& state)
 {
-    using Workflow::TransitionElementGeometry;
-    using Workflow::TransitionGeometryInput;
-    using Workflow::TransitionPoint2D;
-    using Workflow::VisualEndpointKind;
-
-    TransitionGeometryInput result;
-    if (state.functionEnabled != 0)
-    {
-        const FunctionRuntimeResult& runtime = ResolvePreviewFunction(state);
-        if (runtime.status != FunctionRuntimeStatus::Ready) return std::nullopt;
-        const FunctionSampling::FunctionCurveSegment* longest = nullptr;
-        for (const auto& segment : runtime.sample.geometry.segments)
-            if (!longest || segment.points.size() > longest->points.size())
-                longest = &segment;
-        if (!longest || longest->points.size() < 2) return std::nullopt;
-        double minimumY = std::numeric_limits<double>::infinity();
-        double maximumY = -std::numeric_limits<double>::infinity();
-        for (const CurvePoint& point : longest->points)
-        {
-            if (!std::isfinite(point.x) || !std::isfinite(point.y))
-                return std::nullopt;
-            minimumY = (std::min)(minimumY, point.y);
-            maximumY = (std::max)(maximumY, point.y);
-        }
-        const double xSpan = state.functionXMax - state.functionXMin;
-        const double ySpan = maximumY - minimumY;
-        result.curve.reserve(longest->points.size());
-        for (const CurvePoint& point : longest->points)
-            result.curve.push_back({
-                xSpan > 1.0e-12 ? (point.x - state.functionXMin) / xSpan : .5,
-                ySpan > 1.0e-12 ? 1.0 - (point.y - minimumY) / ySpan : .5});
-        result.elements.push_back({{}, result.curve.front(),
-            state.functionColor});
-        result.capabilities = Workflow::DescribeVisualEndpoint(
-            VisualEndpointKind::Function, 1);
-        return result.IsValid() ? std::optional{std::move(result)} : std::nullopt;
-    }
-
-    if (state.data.empty()) return std::nullopt;
-    std::vector<double> xValues(state.data.size());
-    std::vector<double> yValues(state.data.size());
-    const bool explicitX = state.xData.mode == XData::Mode::Explicit &&
-        XData::ValidateActiveValues(state.xData, state.data.size());
-    for (std::size_t index = 0; index < state.data.size(); ++index)
-    {
-        xValues[index] = explicitX ? state.xData.values[index]
-                                   : static_cast<double>(index);
-        yValues[index] = state.data[index].value;
-        if (!std::isfinite(xValues[index]) || !std::isfinite(yValues[index]))
-            return std::nullopt;
-    }
-    const auto [minimumXIt, maximumXIt] = std::minmax_element(
-        xValues.begin(), xValues.end());
-    const auto [minimumYIt, maximumYIt] = std::minmax_element(
-        yValues.begin(), yValues.end());
-    double minimumY = (std::min)(*minimumYIt, 0.0);
-    double maximumY = (std::max)(*maximumYIt, 0.0);
-    if (maximumY - minimumY <= 1.0e-12)
-    {
-        minimumY -= .5;
-        maximumY += .5;
-    }
-    const double xSpan = *maximumXIt - *minimumXIt;
-    const double ySpan = maximumY - minimumY;
-    const auto normalizedX = [&](std::size_t index)
-    {
-        return xSpan > 1.0e-12
-            ? (xValues[index] - *minimumXIt) / xSpan : .5;
-    };
-    const auto normalizedY = [&](double value)
-    {
-        return 1.0 - (value - minimumY) / ySpan;
-    };
-    const auto colorAt = [&](std::size_t index)
-    {
-        return ResolveEditorColor(state, index);
-    };
-
-    if (state.chartType == static_cast<int>(ChartType::Polar) &&
-        state.polarStyle == 0)
-    {
-        double total = 0.0;
-        for (double value : yValues) total += (std::max)(value, 0.0);
-        if (total <= 1.0e-12) return std::nullopt;
-        constexpr double kTwoPi = 6.28318530717958647692;
-        double angle = -1.57079632679489661923;
-        for (std::size_t index = 0; index < yValues.size(); ++index)
-        {
-            const double sweep = kTwoPi * (std::max)(yValues[index], 0.0) / total;
-            const int arcSamples = (std::max)(2,
-                static_cast<int>(std::ceil(sweep / (kTwoPi / 48.0))));
-            TransitionElementGeometry element;
-            element.anchor = {.5 + .30 * std::cos(angle + sweep * .5),
-                .5 + .30 * std::sin(angle + sweep * .5)};
-            element.color = colorAt(index);
-            element.boundary.push_back({.5, .5});
-            for (int sample = 0; sample <= arcSamples; ++sample)
-            {
-                const double theta = angle + sweep * sample / arcSamples;
-                element.boundary.push_back({.5 + .45 * std::cos(theta),
-                    .5 + .45 * std::sin(theta)});
-            }
-            result.elements.push_back(std::move(element));
-            angle += sweep;
-        }
-        result.capabilities = Workflow::DescribeVisualEndpoint(
-            VisualEndpointKind::Pie, result.elements.size());
-    }
-    else if (state.chartType == static_cast<int>(ChartType::Bar))
-    {
-        const double step = state.data.size() > 1
-            ? 1.0 / static_cast<double>(state.data.size() - 1) : 1.0;
-        const double halfWidth = (std::min)(.40 * step, .20);
-        const double baseline = normalizedY(0.0);
-        for (std::size_t index = 0; index < state.data.size(); ++index)
-        {
-            const double x = normalizedX(index);
-            const double y = normalizedY(yValues[index]);
-            const double left = (std::clamp)(x - halfWidth, 0.0, 1.0);
-            const double right = (std::clamp)(x + halfWidth, 0.0, 1.0);
-            result.elements.push_back({{{left, baseline},
-                {left, y}, {right, y}, {right, baseline}},
-                {x, y}, colorAt(index)});
-        }
-        result.capabilities = Workflow::DescribeVisualEndpoint(
-            VisualEndpointKind::Bar, result.elements.size());
-    }
-    else if (state.chartType == static_cast<int>(ChartType::Line) ||
-        state.chartType == static_cast<int>(ChartType::Scatter))
-    {
-        const bool line = state.chartType == static_cast<int>(ChartType::Line);
-        for (std::size_t index = 0; index < state.data.size(); ++index)
-        {
-            const TransitionPoint2D anchor{normalizedX(index),
-                normalizedY(yValues[index])};
-            result.elements.push_back({{}, anchor, colorAt(index)});
-            if (line) result.curve.push_back(anchor);
-        }
-        result.capabilities = Workflow::DescribeVisualEndpoint(line
-            ? VisualEndpointKind::Line : VisualEndpointKind::Scatter,
-            result.elements.size());
-    }
-    else return std::nullopt;
-    return result.IsValid() ? std::optional{std::move(result)} : std::nullopt;
+    return Workflow::BuildEditorStateTransitionGeometry(state);
 }
-
 void UpdateFunctionStatus(const EditorState& state)
 {
     const HWND status = GetUIControl(kFunctionStatusId);
@@ -5513,6 +6143,21 @@ void UpdateFunctionStatus(const EditorState& state)
         text = GetString(UIStringKey::InvalidOutputRange);
     else if (runtime.status == FunctionRuntimeStatus::NoDrawableValues)
         text = GetString(UIStringKey::NoDrawableValues);
+    else if (state.functionInputMode == FunctionInputMode::RelationSystem)
+    {
+        const auto result = Mathematics::SolveRelationSystem(
+            state.relationSystem, state.functionXMin, state.functionXMax);
+        text = std::wstring(GetString(UIStringKey::SystemRelations)) + L": " +
+            std::to_wstring(state.relationSystem.relations.size()) + L"; ";
+        if (result.kind == Mathematics::RelationSystemResultKind::FinitePoints)
+            text += std::wstring(GetString(UIStringKey::IntersectionPoints)) +
+                L": " + std::to_wstring(result.points.size());
+        else if (result.kind == Mathematics::RelationSystemResultKind::None)
+            text += GetString(UIStringKey::NoIntersections);
+        else if (result.kind == Mathematics::RelationSystemResultKind::Overlap)
+            text += GetString(UIStringKey::OverlappingRelations);
+        else text += GetString(UIStringKey::RelationSystemUnsupported);
+    }
     SetWindowTextW(status, text.c_str());
 }
 
@@ -5879,6 +6524,7 @@ FunctionEditorDocument MakeFunctionEditorDocument(const EditorState& state)
     document.inputMode = state.functionInputMode;
     document.expression = state.functionExpression;
     document.piecewise = state.piecewiseFunction;
+    document.relationSystem = state.relationSystem;
     document.outputRange = state.functionOutputRange;
     return document;
 }
@@ -5890,6 +6536,7 @@ void ApplyFunctionEditorDocument(const FunctionEditorDocument& document, void* c
     g_editingState.functionInputMode = document.inputMode;
     g_editingState.functionExpression = document.expression;
     g_editingState.piecewiseFunction = document.piecewise;
+    g_editingState.relationSystem = document.relationSystem;
     g_editingState.functionOutputRange = document.outputRange;
     g_previewFunctionCache.Invalidate();
     g_editorDirty = true;
@@ -6090,7 +6737,8 @@ bool UpdateStateFromControls(HWND window, EditorState& state, std::wstring& erro
                     const int copied = GetWindowTextW(expressionEdit,
                         candidate.functionExpression.data(), length + 1);
                     candidate.functionExpression.resize(static_cast<std::size_t>((std::max)(copied, 0)));
-                    const auto parsed = FunctionExpression::ParseExpression(candidate.functionExpression);
+                    const auto parsed = Mathematics::ParseMathematicalRelation(
+                        candidate.functionExpression);
                     if (!parsed.valid)
                     { error = L"Invalid Function Expression"; return false; }
                 }
@@ -8171,12 +8819,154 @@ void SetCurrentPage(HWND window, EditorPage page)
         InvalidateRect(targetPage, nullptr, FALSE);
 }
 
+COLORREF PreviewStateColor(uint32_t color, double opacity);
+
+class PreviewMathematicalBackend final : public Mathematics::IMathematicalAnimationRenderBackend
+{
+public:
+    PreviewMathematicalBackend(HDC dc, RECT viewport,
+        Mathematics::MathRectD source) : dc_(dc), viewport_(viewport), transform_(
+            Mathematics::CalculateMathematicalViewportTransform(source,
+                {static_cast<double>(viewport.left),
+                 static_cast<double>(viewport.top),
+                 static_cast<double>(viewport.right),
+                 static_cast<double>(viewport.bottom)}))
+    {
+    }
+    void DrawMathematicalText(std::wstring_view text,
+        Mathematics::MathRectD bounds, double baseline, std::uint32_t color,
+        double opacity, double scale) override
+    {
+        if (text.empty()) return;
+        const int height = (std::max)(8, static_cast<int>(std::lround(
+            bounds.Height() / Mathematics::kMathematicalTextLineBoxEm *
+                transform_.scale * scale)));
+        HFONT font = CreateFontW(-height, 0, 0, 0, FW_NORMAL, FALSE, FALSE,
+            FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Cambria Math");
+        const HGDIOBJ old = SelectObject(dc_, font);
+        SetBkMode(dc_, TRANSPARENT);
+        SetTextColor(dc_, PreviewStateColor(color, opacity * 100.0));
+        TEXTMETRICW metrics{};
+        GetTextMetricsW(dc_, &metrics);
+        const int baselineY = Y(baseline);
+        RECT rect{X(bounds.left), baselineY - metrics.tmAscent,
+            X(bounds.right), baselineY + metrics.tmDescent};
+        DrawTextW(dc_, text.data(), static_cast<int>(text.size()), &rect,
+            DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+        SelectObject(dc_, old); DeleteObject(font);
+    }
+    void DrawMathematicalPath(std::span<const std::pair<double,double>> path,
+        std::uint32_t color, double opacity, double reveal) override
+    {
+        if (path.size() < 2 || reveal <= 0.0) return;
+        HPEN pen = CreatePen(PS_SOLID, (std::max)(1,
+            static_cast<int>(std::lround(transform_.scale * 0.06))),
+            PreviewStateColor(color, opacity * 100.0));
+        const HGDIOBJ old = SelectObject(dc_, pen);
+        const std::size_t segmentCount = path.size() - 1;
+        const double extent = reveal * segmentCount;
+        MoveToEx(dc_, X(path[0].first), Y(path[0].second), nullptr);
+        for (std::size_t i = 0; i < segmentCount; ++i)
+        {
+            if (extent <= static_cast<double>(i)) break;
+            const double part = (std::min)(extent - i, 1.0);
+            const double x = path[i].first + (path[i+1].first-path[i].first)*part;
+            const double y = path[i].second + (path[i+1].second-path[i].second)*part;
+            LineTo(dc_, X(x), Y(y));
+        }
+        SelectObject(dc_, old); DeleteObject(pen);
+    }
+    void DrawMathematicalImage(std::wstring_view resourcePath,
+        std::span<const std::pair<double,double>,4> quad,
+        double opacity) override
+    {
+        const auto resource = GetSharedImageResourceCache().Resolve(
+            std::wstring(resourcePath));
+        if (!resource || !resource->IsValid() || opacity <= 0.0) return;
+        struct PointD { double x=0.0,y=0.0; };
+        std::array<PointD,4> mapped{};
+        for (std::size_t i=0;i<mapped.size();++i)
+            mapped[i]={transform_.MapX(quad[i].first),
+                transform_.MapY(quad[i].second)};
+        const double ux=mapped[1].x-mapped[0].x;
+        const double uy=mapped[1].y-mapped[0].y;
+        const double vx=mapped[3].x-mapped[0].x;
+        const double vy=mapped[3].y-mapped[0].y;
+        const double determinant=ux*vy-uy*vx;
+        if (!std::isfinite(determinant) || std::abs(determinant)<1.0e-8) return;
+        int left=viewport_.right,top=viewport_.bottom,right=viewport_.left,
+            bottom=viewport_.top;
+        for (const auto& point:mapped)
+        {
+            left=(std::min)(left,static_cast<int>(std::floor(point.x)));
+            top=(std::min)(top,static_cast<int>(std::floor(point.y)));
+            right=(std::max)(right,static_cast<int>(std::ceil(point.x)));
+            bottom=(std::max)(bottom,static_cast<int>(std::ceil(point.y)));
+        }
+        left=(std::max)(left,static_cast<int>(viewport_.left));
+        top=(std::max)(top,static_cast<int>(viewport_.top));
+        right=(std::min)(right,static_cast<int>(viewport_.right));
+        bottom=(std::min)(bottom,static_cast<int>(viewport_.bottom));
+        const int width=right-left,height=bottom-top;
+        if (width<=0 || height<=0 || width>8192 || height>8192) return;
+        BITMAPINFO info{}; info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth=width; info.bmiHeader.biHeight=-height;
+        info.bmiHeader.biPlanes=1; info.bmiHeader.biBitCount=32;
+        info.bmiHeader.biCompression=BI_RGB;
+        void* bits=nullptr;
+        HBITMAP bitmap=CreateDIBSection(dc_,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        if (!bitmap || !bits) { if(bitmap) DeleteObject(bitmap); return; }
+        auto* destination=static_cast<std::uint8_t*>(bits);
+        const double global=(std::clamp)(opacity,0.0,1.0);
+        for(int y=0;y<height;++y) for(int x=0;x<width;++x)
+        {
+            const double dx=left+x+0.5-mapped[0].x;
+            const double dy=top+y+0.5-mapped[0].y;
+            const double u=(dx*vy-dy*vx)/determinant;
+            const double v=(ux*dy-uy*dx)/determinant;
+            if(u<0.0||u>1.0||v<0.0||v>1.0) continue;
+            const auto sx=(std::min)(resource->width-1,
+                static_cast<std::uint32_t>(u*resource->width));
+            const auto sy=(std::min)(resource->height-1,
+                static_cast<std::uint32_t>(v*resource->height));
+            const std::size_t sourceIndex=(static_cast<std::size_t>(sy)*
+                resource->width+sx)*4;
+            const std::size_t targetIndex=(static_cast<std::size_t>(y)*width+x)*4;
+            const double alpha=resource->pixels[sourceIndex+3]/255.0*global;
+            const auto premultiply=[&](std::uint8_t channel){return
+                static_cast<std::uint8_t>(std::lround(channel*alpha));};
+            destination[targetIndex+0]=premultiply(resource->pixels[sourceIndex+2]);
+            destination[targetIndex+1]=premultiply(resource->pixels[sourceIndex+1]);
+            destination[targetIndex+2]=premultiply(resource->pixels[sourceIndex+0]);
+            destination[targetIndex+3]=static_cast<std::uint8_t>(std::lround(alpha*255.0));
+        }
+        HDC memory=CreateCompatibleDC(dc_);
+        if(memory)
+        {
+            const auto old=SelectObject(memory,bitmap);
+            const BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+            AlphaBlend(dc_,left,top,width,height,memory,0,0,width,height,blend);
+            SelectObject(memory,old); DeleteDC(memory);
+        }
+        DeleteObject(bitmap);
+    }
+private:
+    int X(double value) const { return static_cast<int>(std::lround(transform_.MapX(value))); }
+    int Y(double value) const { return static_cast<int>(std::lround(transform_.MapY(value))); }
+    HDC dc_;
+    RECT viewport_{};
+    Mathematics::MathematicalViewportTransform transform_;
+};
+
 void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
     double backgroundFillOpacity = 100.0, bool useOuterPreviewMargin = true,
     const MathematicalAnalysisState* functionAnalysis = nullptr,
     WorkflowProjectionPageValues* projectionValues = nullptr,
     std::wstring_view diagnosticPath = L"Preview",
-    const Workflow::CrossVisualTransitionFrame* transitionFrame = nullptr);
+    const Workflow::CrossVisualTransitionFrame* transitionFrame = nullptr,
+    const Mathematics::EvaluatedMathematicalGeometry* mathematicalGeometry = nullptr,
+    const MathematicalAnalysisResult* resolvedAnalysisResult = nullptr);
 
 std::optional<std::vector<Workflow::NodeId>> ResolveProjectionTargets(
     const Workflow::WorkflowEditorContext& context)
@@ -8211,6 +9001,12 @@ std::optional<std::vector<Workflow::NodeId>> ResolveSelectedProjectionTargets(
 void PatchStyleProjection(EditorState& state,
     const WorkflowProjectionPageValues& values)
 {
+    if (values.styleDirtyMask & WorkflowPropertyBit(
+        WorkflowStyleProperty::ColorMode))
+        state.colorRule.mode = values.colorMode;
+    if (values.styleDirtyMask & WorkflowPropertyBit(
+        WorkflowStyleProperty::Palette))
+        state.colorRule.palette = values.palette;
     if (values.styleDirtyMask & WorkflowPropertyBit(
         WorkflowStyleProperty::PrimaryColor))
         state.colorRule.unifiedColor = values.primaryColor;
@@ -8339,6 +9135,12 @@ bool ApplyMultiTargetProjection(
         {
             Workflow::StyleInstanceState style = visual->style;
             if (values.styleDirtyMask & WorkflowPropertyBit(
+                WorkflowStyleProperty::ColorMode))
+                style.colorMode = values.colorMode;
+            if (values.styleDirtyMask & WorkflowPropertyBit(
+                WorkflowStyleProperty::Palette))
+                style.palette = values.palette;
+            if (values.styleDirtyMask & WorkflowPropertyBit(
                 WorkflowStyleProperty::PrimaryColor))
                 style.primaryColor = values.primaryColor;
             if (values.styleDirtyMask & WorkflowPropertyBit(
@@ -8380,7 +9182,8 @@ bool ApplyMultiTargetProjection(
             if (store->SetAnimationState(target, animation) !=
                 Workflow::InstanceStateError::None) return false;
         }
-        if (store->SetVisualEditorSnapshot(target, candidate) !=
+        if (!StoreWorkflowMathematicalRelation(*store, target, candidate) ||
+            store->SetVisualEditorSnapshot(target, candidate) !=
             Workflow::InstanceStateError::None) return false;
         if (g_workflowRuntime) (void)g_workflowRuntime->MarkNodeDirty(target);
     }
@@ -8392,11 +9195,54 @@ bool ApplyMultiTargetProjection(
     return true;
 }
 
+void UpdateMatrixCalculationSequenceSummary(
+    WorkflowProjectionPageValues& values, double progressPercent)
+{
+    const auto context = Workflow::TemporalEvaluationContext::FromPercent(
+        progressPercent);
+    const auto frame = context
+        ? Mathematics::EvaluateMatrixCalculationSequence(
+            values.matrixCalculationSequence, *context)
+        : Mathematics::EvaluatedMatrixCalculationFrame{};
+    values.matrixCalculationActiveOperationId =
+        frame.valid && frame.hasActiveOperation
+            ? frame.activeOperationId : 0;
+
+    std::wostringstream summary;
+    summary << L"Active operation: ";
+    if (frame.valid && frame.hasActiveOperation)
+    {
+        summary << (frame.activeResolvedIndex + 1) << L"    Step: "
+            << (frame.activePresentationStepIndex + 1) << L" / "
+            << frame.activePlan.presentationSteps.size()
+            << L"    Local: " << std::fixed << std::setprecision(3)
+            << frame.presentationProgress;
+    }
+    else summary << L"none";
+    summary << L"    Total: " << frame.totalDuration << L"s";
+    if (frame.valid && frame.finalResult &&
+        frame.finalResult->type == Mathematics::CalculationValueType::Vector)
+    {
+        summary << L"\r\nFinal: [";
+        for (std::size_t index = 0;
+             index < frame.finalResult->vector.size(); ++index)
+        {
+            if (index != 0) summary << L", ";
+            summary << Mathematics::FormatCalculationNumber(
+                frame.finalResult->vector[index]);
+        }
+        summary << L"]";
+    }
+    values.matrixCalculationSummary = summary.str();
+}
+
 bool BuildTransitionPreviewProjection(
     const Workflow::WorkflowEditorContext& context,
-    const WorkflowProjectionPageValues& values, EditorState& projected,
+    WorkflowProjectionPageValues& values, EditorState& projected,
     MathematicalAnalysisState& analysis,
+    std::optional<MathematicalAnalysisResult>& analysisResult,
     std::optional<Workflow::CrossVisualTransitionFrame>& transitionFrame,
+    std::optional<Mathematics::EvaluatedMathematicalGeometry>& mathematicalGeometry,
     std::wstring& status)
 {
     if (!g_workflowRuntime || !context.activeNodeId)
@@ -8419,6 +9265,70 @@ bool BuildTransitionPreviewProjection(
     draft.integralUpperStart = values.transitionIntegralUpperStart;
     draft.integralUpperEnd = values.transitionIntegralUpperEnd;
     draft.previewDurationSeconds = values.transitionPreviewDuration;
+    const auto mathematicalMode = Mathematics::
+        MathematicalAnimationModeFromValue(values.mathematicalAnimationMode);
+    if (!mathematicalMode)
+        return status = L"Mathematical Animation mode is invalid", false;
+    draft.mathematicalAnimation.mode = *mathematicalMode;
+    draft.mathematicalAnimation.constructionStyle = static_cast<
+        Mathematics::FormulaConstructionStyle>((std::clamp)(
+            values.mathematicalConstructionStyle, 0, 2));
+    draft.mathematicalAnimation.durationSeconds = values.transitionPreviewDuration;
+    draft.mathematicalAnimation.easing = values.transitionEasing;
+    draft.mathematicalAnimation.formulaStepDelay = values.mathematicalFormulaStepDelay;
+    draft.mathematicalAnimation.matrixCellStepDelay = values.mathematicalMatrixCellStepDelay;
+    draft.mathematicalAnimation.frameElementOffset = values.mathematicalFrameElementOffset;
+    draft.mathematicalAnimation.cellOrder = static_cast<Mathematics::MatrixCellOrder>(
+        (std::clamp)(values.mathematicalMatrixCellOrder, 0, 1));
+    if (draft.mathematicalAnimation.mode ==
+        Mathematics::MathematicalAnimationMode::LinearTransformation)
+    {
+        auto& linear = draft.mathematicalAnimation.linearTransformation;
+        linear.source = static_cast<Mathematics::MatrixTransformationSource>((std::clamp)(values.matrixTransformationSource,0,5));
+        linear.customTarget = {values.matrixA,values.matrixB,values.matrixC,values.matrixD};
+        linear.customExpressionsEnabled = values.matrixTransformationSource == 0;
+        linear.customExpressions = {values.matrixExpressionA,
+            values.matrixExpressionB,values.matrixExpressionC,
+            values.matrixExpressionD};
+        linear.rotationDegrees=values.matrixRotationDegrees; linear.scaleX=values.matrixScaleX; linear.scaleY=values.matrixScaleY;
+        linear.shearAxis=static_cast<Mathematics::MatrixShearAxis>((std::clamp)(values.matrixShearAxis,0,1));
+        linear.shearFactor=values.matrixShearFactor;
+        linear.reflectionAxis=static_cast<Mathematics::MatrixReflectionAxis>((std::clamp)(values.matrixReflectionAxis,0,2));
+        linear.view.showBasisGrid=values.matrixShowBasisGrid!=0;
+        linear.view.showReferenceGrid=values.matrixShowReferenceGrid!=0;
+        linear.view.showReferenceAxes=values.matrixShowReferenceAxes!=0;
+        linear.view.showBasisVectors=values.matrixShowBasisVectors!=0;
+        linear.view.showObject=values.matrixShowObject!=0;
+        linear.view.showSourceGhost=values.matrixShowSourceGhost!=0;
+        linear.shape=static_cast<Mathematics::LinearTransformShape>((std::clamp)(values.matrixShape,0,1));
+        linear.gridExtent=static_cast<std::uint8_t>((std::clamp)(values.matrixGridExtent,1,12));
+        auto& object=linear.object;
+        object.type=static_cast<Mathematics::MatrixTransformObjectType>(
+            (std::clamp)(values.matrixObjectType,0,4));
+        object.point={values.matrixPointX,values.matrixPointY};
+        object.vector={values.matrixVectorX,values.matrixVectorY};
+        object.vectorMode=static_cast<Mathematics::VectorTransformationMode>(
+            values.matrixVectorOperationMode);
+        object.vectorTransition.source=object.vector;
+        object.vectorTransition.target={values.matrixVectorTargetX,
+            values.matrixVectorTargetY};
+        object.functionExpression=values.matrixFunctionExpression;
+        object.functionXMin=values.matrixFunctionXMin;
+        object.functionXMax=values.matrixFunctionXMax;
+        object.imagePath=values.matrixImagePath;
+        object.imageCenter={values.matrixImageCenterX,values.matrixImageCenterY};
+        object.imageWidth=values.matrixImageWidth;
+        object.imageHeight=values.matrixImageHeight;
+        object.imageOpacity=values.matrixImageOpacity;
+    }
+    if (draft.mathematicalAnimation.mode == Mathematics::
+            MathematicalAnimationMode::MatrixTransformationSequence)
+        draft.mathematicalAnimation.matrixTransformationSequence =
+            values.matrixTransformationSequence;
+    else if (draft.mathematicalAnimation.mode == Mathematics::
+            MathematicalAnimationMode::MatrixCalculationSequence)
+        draft.mathematicalAnimation.matrixCalculationSequence =
+            values.matrixCalculationSequence;
     draft.strategySelection = static_cast<
         Workflow::TransitionStrategySelection>((std::clamp)(
             values.transitionStrategySelection, 0, 9));
@@ -8429,6 +9339,9 @@ bool BuildTransitionPreviewProjection(
         (std::clamp)(values.transitionLiquidQuality, 0, 3));
     draft.appearance.splitMergeEventProgress =
         values.transitionSplitMergeEvent / 100.0;
+    draft.motion.profile = static_cast<Workflow::MotionProfile>((std::clamp)(
+        values.transitionMotionProfile, 0, 2));
+    draft.motion.stagger = values.transitionMotionStagger / 100.0;
     if (!store->SetTransitionState(*context.activeNodeId, draft))
         return status = L"Transition draft is unavailable", false;
     const auto temporalContext = Workflow::TemporalEvaluationContext::FromPercent(
@@ -8437,14 +9350,53 @@ bool BuildTransitionPreviewProjection(
         return status = L"Transition time is invalid.", false;
     std::wstring failure;
     const auto resolved = BuildWorkflowResolvedVisualProjection(
-        *context.activeNodeId, *temporalContext, &failure);
+        *context.activeNodeId, *temporalContext, &failure,
+        &*context.activeNodeId);
     if (!resolved)
         return status = failure.empty()
             ? L"Transition inputs are incompatible or unavailable" : failure,
             false;
     projected = resolved->state;
     analysis = resolved->analysis.value_or(MathematicalAnalysisState{});
+    analysisResult = resolved->analysisResult;
     transitionFrame = resolved->transitionFrame;
+    mathematicalGeometry = resolved->mathematicalGeometry;
+    if (draft.mathematicalAnimation.mode ==
+        Mathematics::MathematicalAnimationMode::MatrixTransformationSequence)
+    {
+        const auto frame=Mathematics::EvaluateMatrixTransformationSequence(
+            values.matrixTransformationSequence,nullptr,*temporalContext);
+        values.matrixActiveStepId=frame.valid&&frame.hasActiveStep?
+            frame.activeStepId:0;
+        std::wostringstream summary;
+        summary<<L"Active step: ";
+        if(frame.valid && frame.hasActiveStep)
+            summary<<(frame.activeStepIndex+1)<<L" / "
+                <<values.matrixTransformationSequence.steps.size()
+                <<L"    Local: "<<std::fixed<<std::setprecision(3)
+                <<frame.localProgress;
+        else summary<<L"none";
+        summary<<L"    Total: "<<frame.totalDuration<<L"s";
+        if(frame.valid) summary<<L"\r\nFinal: ["<<frame.finalCumulative.a<<L" "
+            <<frame.finalCumulative.b<<L"; "<<frame.finalCumulative.c<<L" "
+            <<frame.finalCumulative.d<<L"]";
+        values.matrixSequenceSummary=summary.str();
+        if(frame.valid)
+        {
+            std::wostringstream matrix;
+            matrix<<std::fixed<<std::setprecision(3)<<L"C(t) = ["
+                <<frame.currentCumulative.a<<L"  "<<frame.currentCumulative.b
+                <<L"]  ["<<frame.currentCumulative.c<<L"  "
+                <<frame.currentCumulative.d<<L"]";
+            values.matrixCurrentReadout=matrix.str();
+        }
+    }
+    else if (draft.mathematicalAnimation.mode ==
+        Mathematics::MathematicalAnimationMode::MatrixCalculationSequence)
+    {
+        UpdateMatrixCalculationSequenceSummary(values,
+            values.transitionProgress);
+    }
     status = L"Editor-local generated Visual Preview";
     return true;
 }
@@ -8466,18 +9418,23 @@ void PopulateTransitionEditorMetadata(
     if (!g_workflowRuntime || !context.activeNodeId) return;
     auto* store = g_workflowBinding.Store();
     if (!store) return;
-    const auto temporal = Workflow::TemporalEvaluationContext::FromUnit(
-        transition.previewProgress);
-    if (!temporal) return;
-    const auto generated = Workflow::ResolveGeneratedVisual(
-        g_workflowRuntime->Graph(), *store, *context.activeNodeId, *temporal);
-    if (!generated.IsResolved()) return;
     const auto& graph = g_workflowRuntime->Graph();
-    if (const auto* source = graph.FindNode(generated.result->inputA))
+    const auto sequenceResolution = Workflow::ResolveTemporalVisualSequence(
+        graph, *store, *context.activeNodeId);
+    if (!sequenceResolution.IsResolved()) return;
+    const auto& sequence = *sequenceResolution.sequence;
+    const auto segmentIt = std::find_if(sequence.segments.begin(),
+        sequence.segments.end(), [&](const Workflow::TemporalVisualSegment& value)
+        {
+            return value.transitionNodeId == *context.activeNodeId;
+        });
+    if (segmentIt == sequence.segments.end()) return;
+    const Workflow::NodeId& sourceKey = segmentIt->sourceVisualNodeId;
+    const Workflow::NodeId& targetKey = segmentIt->targetVisualNodeId;
+    if (const auto* source = graph.FindNode(sourceKey))
         values.transitionSourceName = Utf8ToWide(source->Name().c_str());
-    if (generated.result->inputB)
-        if (const auto* target = graph.FindNode(*generated.result->inputB))
-            values.transitionTargetName = Utf8ToWide(target->Name().c_str());
+    if (const auto* target = graph.FindNode(targetKey))
+        values.transitionTargetName = Utf8ToWide(target->Name().c_str());
     const auto functionDetail = [](const Workflow::NodeId& nodeId)
     {
         const auto projection = BuildWorkflowVisualProjection(nodeId);
@@ -8488,24 +9445,26 @@ void PopulateTransitionEditorMetadata(
             << projection->functionXMax << L"]";
         return text.str();
     };
-    values.transitionSourceDetail = functionDetail(generated.result->inputA);
-    if (generated.result->inputB)
-        values.transitionTargetDetail = functionDetail(*generated.result->inputB);
-    if (generated.result->universalTransition)
-    {
-        values.transitionPlan = generated.result->universalTransition;
-        values.transitionModeOptions = Workflow::BuildCompatibleTransitionModes(
-            *generated.result->universalTransition);
-        values.transitionMode = static_cast<int>(
-            Workflow::ResolveContextualTransitionMode(
-                *generated.result->universalTransition, transition.mode));
-        values.transitionStrategyOptions =
-            Workflow::BuildCompatibleStrategySelections(
-                *generated.result->universalTransition);
-        values.transitionResolvedStrategy = Workflow::ResolveTransitionStrategy(
-            *generated.result->universalTransition,
-            transition.strategySelection);
-    }
+    values.transitionSourceDetail = functionDetail(sourceKey);
+    values.transitionTargetDetail = functionDetail(targetKey);
+    const auto sourceProjection = BuildWorkflowVisualProjection(sourceKey);
+    const auto targetProjection = BuildWorkflowVisualProjection(targetKey);
+    const auto sourceGeometry = sourceProjection
+        ? BuildTransitionGeometryInput(*sourceProjection) : std::nullopt;
+    const auto targetGeometry = targetProjection
+        ? BuildTransitionGeometryInput(*targetProjection) : std::nullopt;
+    if (!sourceGeometry || !targetGeometry) return;
+    const auto capability = Workflow::ResolveTemporalSegmentCapabilities(
+        *segmentIt, sourceGeometry->capabilities, targetGeometry->capabilities);
+    if (!capability.plan.IsValid()) return;
+    values.transitionPlan = capability.plan;
+    values.transitionModeOptions = Workflow::BuildCompatibleTransitionModes(
+        *values.transitionPlan);
+    values.transitionMode = static_cast<int>(capability.transition.mode);
+    values.transitionStrategyOptions =
+        Workflow::BuildCompatibleStrategySelections(*values.transitionPlan);
+    values.transitionResolvedStrategy = Workflow::ResolveTransitionStrategy(
+        *values.transitionPlan, transition.strategySelection);
 }
 
 bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
@@ -8528,9 +9487,12 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         {
             EditorState projected;
             MathematicalAnalysisState analysis;
+            std::optional<MathematicalAnalysisResult> analysisResult;
             std::optional<Workflow::CrossVisualTransitionFrame> transitionFrame;
+            std::optional<Mathematics::EvaluatedMathematicalGeometry> mathematicalGeometry;
             if (!BuildTransitionPreviewProjection(context, values, projected,
-                    analysis, transitionFrame, status))
+                    analysis, analysisResult, transitionFrame,
+                    mathematicalGeometry, status))
             {
 #if defined(_DEBUG)
                 std::wostringstream fields;
@@ -8555,7 +9517,9 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
 #endif
             RenderPreview(values.previewHdc, values.previewRect, projected,
                 100.0, true, &analysis, nullptr, L"Transition",
-                transitionFrame ? &*transitionFrame : nullptr);
+                transitionFrame ? &*transitionFrame : nullptr,
+                mathematicalGeometry ? &*mathematicalGeometry : nullptr,
+                analysisResult ? &*analysisResult : nullptr);
             return true;
         }
         if ((context.editorTarget == Workflow::EditorTarget::Style ||
@@ -8574,6 +9538,124 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         return true;
     }
 
+    if (context.editorTarget == Workflow::EditorTarget::RelationSampling)
+    {
+        auto* store = g_workflowBinding.Store();
+        auto* runtime = g_workflowRuntime;
+        auto sampling = store && context.activeNodeId
+            ? store->FindRelationSampling(*context.activeNodeId) : nullptr;
+        if (!sampling || !runtime)
+            return status = L"Relation Sampling state is unavailable", false;
+
+        const auto refreshPreview = [&]()
+        {
+            values.relationSamplingPreview.clear();
+            values.relationSamplingRowCount = 0;
+            values.relationSamplingPreviewTruncated = false;
+            const Mathematics::MathematicalRelation* relation = nullptr;
+            for (const auto& [connectionId, connection] :
+                runtime->Graph().Connections())
+            {
+                (void)connectionId;
+                if (connection.targetNodeId != *context.activeNodeId ||
+                    connection.targetPortId !=
+                        Workflow::kRelationSamplingInputPortId) continue;
+                (void)runtime->Execute(connection.sourceNodeId);
+                if (const auto* output = runtime->Output(connection.sourceNodeId,
+                        connection.sourcePortId))
+                    relation = output->AsRelation();
+                break;
+            }
+            if (!relation)
+            {
+                values.relationSamplingPreview =
+                    L"Connect a Function / Mathematical Relation input.";
+                return;
+            }
+            const auto sampled = Mathematics::SampleRelationToDataset(
+                *relation, values.relationSampling);
+            if (!sampled.dataset)
+            {
+                values.relationSamplingPreview = sampled.status ==
+                    Mathematics::RelationDatasetStatus::UnsupportedRelation
+                    ? L"This relation mode is explicitly unsupported."
+                    : L"The sampling specification is invalid.";
+                return;
+            }
+            const auto& dataset = *sampled.dataset;
+            values.relationSamplingRowCount = dataset.rows.size();
+            constexpr std::size_t kPreviewRows = 12;
+            values.relationSamplingPreviewTruncated =
+                dataset.rows.size() > kPreviewRows;
+            std::wostringstream text;
+            for (std::size_t column = 0; column < dataset.columns.size(); ++column)
+            {
+                if (column) text << L'\t';
+                const auto& name = dataset.columns[column].displayName;
+                text << std::wstring(name.begin(), name.end());
+            }
+            text << L"\r\n";
+            const auto cellText = [](const DataModel::DatasetCell& cell)
+            {
+                if (cell.status == DataModel::DatasetCellStatus::Finite)
+                {
+                    std::wostringstream value;
+                    value << std::setprecision(8) << cell.value;
+                    return value.str();
+                }
+                switch (cell.status)
+                {
+                case DataModel::DatasetCellStatus::Missing: return std::wstring(L"Missing");
+                case DataModel::DatasetCellStatus::Undefined: return std::wstring(L"Undefined");
+                case DataModel::DatasetCellStatus::PositiveInfinity: return std::wstring(L"+Infinity");
+                case DataModel::DatasetCellStatus::NegativeInfinity: return std::wstring(L"-Infinity");
+                case DataModel::DatasetCellStatus::DoesNotExist: return std::wstring(L"DoesNotExist");
+                case DataModel::DatasetCellStatus::Unsupported: return std::wstring(L"Unsupported");
+                case DataModel::DatasetCellStatus::Indeterminate: return std::wstring(L"Indeterminate");
+                default: return std::wstring(L"?");
+                }
+            };
+            const std::size_t shown = (std::min)(dataset.rows.size(), kPreviewRows);
+            for (std::size_t row = 0; row < shown; ++row)
+            {
+                for (std::size_t column = 0;
+                    column < dataset.rows[row].cells.size(); ++column)
+                {
+                    if (column) text << L'\t';
+                    text << cellText(dataset.rows[row].cells[column]);
+                }
+                text << L"\r\n";
+            }
+            if (values.relationSamplingPreviewTruncated) text << L"…";
+            values.relationSamplingPreview = text.str();
+        };
+
+        if (event == WorkflowProjectionPageEvent::Load)
+        {
+            values.relationSampling = sampling->specification;
+            refreshPreview();
+            status = L"Ready";
+            return true;
+        }
+        if (event == WorkflowProjectionPageEvent::PreviewStateChanged)
+        {
+            refreshPreview();
+            status = L"Editor-local Dataset Preview";
+            return true;
+        }
+        if (event == WorkflowProjectionPageEvent::Apply)
+        {
+            Workflow::RelationSamplingNodeController controller(
+                *context.activeNodeId, sampling, *runtime);
+            if (!controller.Apply(values.relationSampling))
+                return status = L"Failed to apply Relation Sampling settings", false;
+            refreshPreview();
+            status = L"Applied to Workflow Draft";
+            return true;
+        }
+        return false;
+    }
+
     if (context.editorTarget == Workflow::EditorTarget::Transition)
     {
         auto* store = g_workflowBinding.Store();
@@ -8581,6 +9663,27 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
             ? store->FindTransition(*context.activeNodeId) : nullptr;
         if (!transition)
             return status = L"Transition state is unavailable", false;
+        if (event == WorkflowProjectionPageEvent::
+                MathematicalAnimationModeChanged)
+        {
+            const auto mode = Mathematics::
+                MathematicalAnimationModeFromValue(
+                    values.mathematicalAnimationMode);
+            if (!mode)
+                return status = L"Mathematical Animation mode is invalid",
+                    false;
+            Workflow::TransitionNodeState next = *transition;
+            next.mathematicalAnimation.mode = *mode;
+            if (!store->SetTransitionState(*context.activeNodeId,
+                    std::move(next)))
+                return status = L"Failed to change Mathematical Animation mode",
+                    false;
+            if (g_workflowRuntime)
+                (void)g_workflowRuntime->MarkNodeDirty(
+                    *context.activeNodeId);
+            status = L"Mathematical Animation mode changed";
+            return true;
+        }
         if (event == WorkflowProjectionPageEvent::Load)
         {
             values.transitionMode = static_cast<int>(transition->mode);
@@ -8603,6 +9706,149 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
                 transition->appearance.quality);
             values.transitionSplitMergeEvent =
                 transition->appearance.splitMergeEventProgress * 100.0;
+            values.transitionMotionProfile = static_cast<int>(
+                transition->motion.profile);
+            values.transitionMotionStagger = transition->motion.stagger * 100.0;
+            values.mathematicalAnimationMode = static_cast<int>(
+                transition->mathematicalAnimation.mode);
+            values.mathematicalConstructionStyle = static_cast<int>(
+                transition->mathematicalAnimation.constructionStyle);
+            values.mathematicalFormulaStepDelay =
+                transition->mathematicalAnimation.formulaStepDelay;
+            values.mathematicalMatrixCellOrder = static_cast<int>(
+                transition->mathematicalAnimation.cellOrder);
+            values.mathematicalMatrixCellStepDelay =
+                transition->mathematicalAnimation.matrixCellStepDelay;
+            values.mathematicalFrameElementOffset =
+                transition->mathematicalAnimation.frameElementOffset;
+            values.matrixTransformationSequence =
+                transition->mathematicalAnimation.matrixTransformationSequence;
+            values.matrixCalculationSequence =
+                transition->mathematicalAnimation.matrixCalculationSequence;
+            if (!values.matrixCalculationSequence.operations.empty() &&
+                std::none_of(values.matrixCalculationSequence.operations.begin(),
+                    values.matrixCalculationSequence.operations.end(),
+                    [&](const auto& operation) {
+                        return operation.id ==
+                            values.matrixCalculationSelectedOperationId;
+                    }))
+                values.matrixCalculationSelectedOperationId =
+                    values.matrixCalculationSequence.operations.front().id;
+            if (!values.matrixTransformationSequence.steps.empty() &&
+                std::none_of(values.matrixTransformationSequence.steps.begin(),
+                    values.matrixTransformationSequence.steps.end(),
+                    [&](const auto& step) {
+                        return step.id == values.matrixSelectedStepId;
+                    }))
+                values.matrixSelectedStepId =
+                    values.matrixTransformationSequence.steps.front().id;
+            {
+                const bool sequenceMode=transition->mathematicalAnimation.mode==
+                    Mathematics::MathematicalAnimationMode::MatrixTransformationSequence;
+                const auto selected=sequenceMode?std::find_if(
+                    values.matrixTransformationSequence.steps.begin(),
+                    values.matrixTransformationSequence.steps.end(),
+                    [&](const auto& step){return step.id==values.matrixSelectedStepId;}):
+                    values.matrixTransformationSequence.steps.end();
+                auto linear=transition->mathematicalAnimation.linearTransformation;
+                if(sequenceMode && selected!=
+                    values.matrixTransformationSequence.steps.end())
+                {
+                    linear.source=selected->operation.source;
+                    linear.customTarget=selected->operation.customTarget;
+                    linear.rotationDegrees=selected->operation.rotationDegrees;
+                    linear.scaleX=selected->operation.scaleX;
+                    linear.scaleY=selected->operation.scaleY;
+                    linear.shearAxis=selected->operation.shearAxis;
+                    linear.shearFactor=selected->operation.shearFactor;
+                    linear.reflectionAxis=selected->operation.reflectionAxis;
+                    linear.customExpressionsEnabled=
+                        selected->operation.customExpressionsEnabled;
+                    linear.customExpressions=selected->operation.customExpressions;
+                }
+                values.matrixTransformationSource=static_cast<int>(linear.source);
+                values.matrixA=linear.customTarget.a; values.matrixB=linear.customTarget.b;
+                values.matrixC=linear.customTarget.c; values.matrixD=linear.customTarget.d;
+                const auto expressions=linear.customExpressionsEnabled?
+                    linear.customExpressions:Mathematics::MatrixExpression2x2{
+                        FormatCurveParameter(values.matrixA),
+                        FormatCurveParameter(values.matrixB),
+                        FormatCurveParameter(values.matrixC),
+                        FormatCurveParameter(values.matrixD)};
+                values.matrixExpressionA=expressions.a;
+                values.matrixExpressionB=expressions.b;
+                values.matrixExpressionC=expressions.c;
+                values.matrixExpressionD=expressions.d;
+                values.matrixRotationDegrees=linear.rotationDegrees; values.matrixScaleX=linear.scaleX; values.matrixScaleY=linear.scaleY;
+                values.matrixShearAxis=static_cast<int>(linear.shearAxis); values.matrixShearFactor=linear.shearFactor;
+                values.matrixReflectionAxis=static_cast<int>(linear.reflectionAxis);
+                const auto presentation=sequenceMode?
+                    values.matrixTransformationSequence.presentation:
+                    Mathematics::MakeLinearTransformationPresentation(
+                        transition->mathematicalAnimation.linearTransformation);
+                values.matrixShowBasisGrid=presentation.view.showBasisGrid;
+                values.matrixShowReferenceGrid=presentation.view.showReferenceGrid;
+                values.matrixShowReferenceAxes=presentation.view.showReferenceAxes;
+                values.matrixShowBasisVectors=presentation.view.showBasisVectors;
+                values.matrixShowObject=presentation.view.showObject;
+                values.matrixShowSourceGhost=presentation.view.showSourceGhost;
+                values.matrixShape=static_cast<int>(presentation.shape); values.matrixGridExtent=presentation.gridExtent;
+                const auto& object=sequenceMode?
+                    values.matrixTransformationSequence.object:
+                    transition->mathematicalAnimation.linearTransformation.object;
+                values.matrixObjectType=static_cast<int>(object.type);
+                values.matrixPointX=object.point.x; values.matrixPointY=object.point.y;
+                values.matrixVectorOperationMode=static_cast<int>(object.vectorMode);
+                const auto vectorSource=object.vectorMode==
+                        Mathematics::VectorTransformationMode::DirectTransition
+                    ? object.vectorTransition.source : object.vector;
+                values.matrixVectorX=vectorSource.x;
+                values.matrixVectorY=vectorSource.y;
+                values.matrixVectorTargetX=object.vectorTransition.target.x;
+                values.matrixVectorTargetY=object.vectorTransition.target.y;
+                values.matrixFunctionExpression=object.functionExpression;
+                values.matrixFunctionXMin=object.functionXMin;
+                values.matrixFunctionXMax=object.functionXMax;
+                values.matrixImagePath=object.imagePath;
+                values.matrixImageCenterX=object.imageCenter.x;
+                values.matrixImageCenterY=object.imageCenter.y;
+                values.matrixImageWidth=object.imageWidth;
+                values.matrixImageHeight=object.imageHeight;
+                values.matrixImageOpacity=object.imageOpacity;
+                const auto evaluated=sequenceMode?
+                    Mathematics::EvaluateMatrixTransformationSequence(
+                        values.matrixTransformationSequence,nullptr,
+                        Workflow::TemporalEvaluationContext{transition->previewProgress}):
+                    Mathematics::EvaluatedMatrixSequenceFrame{};
+                values.matrixActiveStepId=sequenceMode&&evaluated.valid&&
+                    evaluated.hasActiveStep?evaluated.activeStepId:0;
+                const auto single=sequenceMode?Mathematics::EvaluatedLinearTransformFrame{}:
+                    Mathematics::EvaluateTemporalMatrixTransformation(linear,nullptr,
+                        Workflow::TemporalEvaluationContext{transition->previewProgress});
+                const auto matrix=sequenceMode?evaluated.currentCumulative:single.matrix;
+                if((sequenceMode&&evaluated.valid)||(!sequenceMode&&single.valid)){ std::wostringstream text; text<<std::fixed<<std::setprecision(3)
+                    <<L"A(t) = ["<<matrix.a<<L"  "<<matrix.b<<L"]  ["
+                    <<matrix.c<<L"  "<<matrix.d<<L"]"; values.matrixCurrentReadout=text.str();
+                    if(sequenceMode){std::wostringstream summary; summary<<L"Active step: ";
+                        if(evaluated.hasActiveStep) summary<<(evaluated.activeStepIndex+1)<<L" / "<<values.matrixTransformationSequence.steps.size()
+                            <<L"    Local: "<<std::fixed<<std::setprecision(3)
+                            <<evaluated.localProgress;
+                        else summary<<L"none"; summary<<L"    Total: "<<evaluated.totalDuration<<L"s"
+                            <<L"\r\nFinal: ["<<evaluated.finalCumulative.a<<L" "
+                            <<evaluated.finalCumulative.b<<L"; "
+                            <<evaluated.finalCumulative.c<<L" "
+                            <<evaluated.finalCumulative.d<<L"]";
+                        values.matrixSequenceSummary=summary.str();}}
+                else values.matrixCurrentReadout=L"A(t): connected 2x2 matrix required";
+            }
+            if (transition->mathematicalAnimation.mode == Mathematics::
+                MathematicalAnimationMode::MatrixCalculationSequence)
+                UpdateMatrixCalculationSequenceSummary(values,
+                    values.transitionProgress);
+            values.animationHostStart = g_editingState.animationHostStart;
+            values.animationHostEnd = g_editingState.animationHostEnd;
+            values.observedHostProgress = g_hostPreviewProgress;
+            values.hostProgressAvailable = g_hasHostPreviewProgress;
             PopulateTransitionEditorMetadata(context, *transition, values);
             status = L"Transition uses shared normalized time for Preview and Formal projection";
             return true;
@@ -8633,6 +9879,115 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
                 (std::clamp)(values.transitionLiquidQuality, 0, 3));
             next.appearance.splitMergeEventProgress =
                 values.transitionSplitMergeEvent / 100.0;
+            next.motion.profile = static_cast<Workflow::MotionProfile>(
+                (std::clamp)(values.transitionMotionProfile, 0, 2));
+            next.motion.stagger = values.transitionMotionStagger / 100.0;
+            const auto mathematicalMode = Mathematics::
+                MathematicalAnimationModeFromValue(
+                    values.mathematicalAnimationMode);
+            if (!mathematicalMode)
+                return status = L"Mathematical Animation mode is invalid",
+                    false;
+            next.mathematicalAnimation.mode = *mathematicalMode;
+            next.mathematicalAnimation.constructionStyle = static_cast<
+                Mathematics::FormulaConstructionStyle>((std::clamp)(
+                    values.mathematicalConstructionStyle, 0, 2));
+            next.mathematicalAnimation.durationSeconds = values.transitionPreviewDuration;
+            next.mathematicalAnimation.easing = values.transitionEasing;
+            next.mathematicalAnimation.formulaStepDelay = values.mathematicalFormulaStepDelay;
+            next.mathematicalAnimation.matrixCellStepDelay = values.mathematicalMatrixCellStepDelay;
+            next.mathematicalAnimation.frameElementOffset = values.mathematicalFrameElementOffset;
+            next.mathematicalAnimation.cellOrder = static_cast<
+                Mathematics::MatrixCellOrder>((std::clamp)(
+                    values.mathematicalMatrixCellOrder, 0, 1));
+            if (next.mathematicalAnimation.mode == Mathematics::
+                MathematicalAnimationMode::LinearTransformation)
+            {
+                auto& linear=next.mathematicalAnimation.linearTransformation;
+                linear.source=static_cast<Mathematics::MatrixTransformationSource>((std::clamp)(values.matrixTransformationSource,0,5));
+                linear.customTarget={values.matrixA,values.matrixB,values.matrixC,values.matrixD};
+                linear.customExpressionsEnabled=values.matrixTransformationSource==0;
+                linear.customExpressions={values.matrixExpressionA,
+                    values.matrixExpressionB,values.matrixExpressionC,
+                    values.matrixExpressionD};
+                linear.rotationDegrees=values.matrixRotationDegrees; linear.scaleX=values.matrixScaleX; linear.scaleY=values.matrixScaleY;
+                linear.shearAxis=static_cast<Mathematics::MatrixShearAxis>((std::clamp)(values.matrixShearAxis,0,1)); linear.shearFactor=values.matrixShearFactor;
+                linear.reflectionAxis=static_cast<Mathematics::MatrixReflectionAxis>((std::clamp)(values.matrixReflectionAxis,0,2));
+                linear.view.showBasisGrid=values.matrixShowBasisGrid!=0;
+                linear.view.showReferenceGrid=values.matrixShowReferenceGrid!=0;
+                linear.view.showReferenceAxes=values.matrixShowReferenceAxes!=0;
+                linear.view.showBasisVectors=values.matrixShowBasisVectors!=0;
+                linear.view.showObject=values.matrixShowObject!=0;
+                linear.view.showSourceGhost=values.matrixShowSourceGhost!=0;
+                linear.shape=static_cast<Mathematics::LinearTransformShape>((std::clamp)(values.matrixShape,0,1)); linear.gridExtent=static_cast<std::uint8_t>((std::clamp)(values.matrixGridExtent,1,12));
+                auto& object=linear.object;
+                object.type=static_cast<Mathematics::MatrixTransformObjectType>(
+                    (std::clamp)(values.matrixObjectType,0,4));
+                object.point={values.matrixPointX,values.matrixPointY};
+                object.vector={values.matrixVectorX,values.matrixVectorY};
+                object.vectorMode=static_cast<Mathematics::VectorTransformationMode>(
+                    values.matrixVectorOperationMode);
+                object.vectorTransition.source=object.vector;
+                object.vectorTransition.target={values.matrixVectorTargetX,
+                    values.matrixVectorTargetY};
+                object.functionExpression=values.matrixFunctionExpression;
+                object.functionXMin=values.matrixFunctionXMin;
+                object.functionXMax=values.matrixFunctionXMax;
+                object.imagePath=values.matrixImagePath;
+                object.imageCenter={values.matrixImageCenterX,values.matrixImageCenterY};
+                object.imageWidth=values.matrixImageWidth;
+                object.imageHeight=values.matrixImageHeight;
+                object.imageOpacity=values.matrixImageOpacity;
+            }
+            if (next.mathematicalAnimation.mode == Mathematics::
+                    MathematicalAnimationMode::MatrixTransformationSequence)
+                next.mathematicalAnimation.matrixTransformationSequence =
+                    values.matrixTransformationSequence;
+            else if (next.mathematicalAnimation.mode == Mathematics::
+                    MathematicalAnimationMode::MatrixCalculationSequence)
+                next.mathematicalAnimation.matrixCalculationSequence =
+                    values.matrixCalculationSequence;
+            if(next.mathematicalAnimation.mode==Mathematics::
+                MathematicalAnimationMode::MatrixTransformationSequence)
+            {
+                const auto context=Workflow::TemporalEvaluationContext::FromPercent(
+                    values.transitionProgress);
+                const auto frame=context?Mathematics::EvaluateMatrixTransformationSequence(
+                    values.matrixTransformationSequence,nullptr,*context):
+                    Mathematics::EvaluatedMatrixSequenceFrame{};
+                values.matrixActiveStepId=frame.valid&&frame.hasActiveStep?
+                    frame.activeStepId:0;
+                std::wostringstream summary;
+                summary<<L"Active step: ";
+                if(frame.valid&&frame.hasActiveStep)
+                    summary<<(frame.activeStepIndex+1)<<L" / "
+                        <<values.matrixTransformationSequence.steps.size()
+                        <<L"    Local: "<<std::fixed<<std::setprecision(3)
+                        <<frame.localProgress;
+                else summary<<L"none";
+                summary<<L"    Total: "<<frame.totalDuration<<L"s";
+                if(frame.valid) summary<<L"\r\nFinal: ["
+                    <<frame.finalCumulative.a<<L" "<<frame.finalCumulative.b
+                    <<L"; "<<frame.finalCumulative.c<<L" "
+                    <<frame.finalCumulative.d<<L"]";
+                values.matrixSequenceSummary=summary.str();
+                if(frame.valid)
+                {
+                    std::wostringstream matrix;
+                    matrix<<std::fixed<<std::setprecision(3)<<L"C(t) = ["
+                        <<frame.currentCumulative.a<<L"  "
+                        <<frame.currentCumulative.b<<L"]  ["
+                        <<frame.currentCumulative.c<<L"  "
+                        <<frame.currentCumulative.d<<L"]";
+                    values.matrixCurrentReadout=matrix.str();
+                }
+            }
+            else if (next.mathematicalAnimation.mode == Mathematics::
+                MathematicalAnimationMode::MatrixCalculationSequence)
+            {
+                UpdateMatrixCalculationSequenceSummary(values,
+                    values.transitionProgress);
+            }
             if (!store->SetTransitionState(*context.activeNodeId,
                     std::move(next)))
                 return status = L"Failed to update Transition state", false;
@@ -8712,10 +10067,110 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         values.distributionExtent = state.distributionExtent;
         values.kdeManualBandwidth = state.kdeManualBandwidth;
         values.primaryColor = state.colorRule.unifiedColor;
+        values.colorMode = state.colorRule.mode;
+        values.palette = state.colorRule.palette;
         const Workflow::VisualNodeState* firstVisual = projectionTargets &&
             !projectionTargets->empty() && g_workflowBinding.Store()
             ? g_workflowBinding.Store()->FindVisual(projectionTargets->front())
             : g_workflowBinding.ActiveVisual();
+        if (context.editorTarget == Workflow::EditorTarget::Chart &&
+            firstVisual && context.activeNodeId)
+        {
+            if (const auto* dataset = ResolveConnectedChartDataset(
+                    *context.activeNodeId))
+            {
+                values.datasetConnected = true;
+                values.datasetColumns = dataset->columns;
+                values.datasetChartMapping = firstVisual->datasetChartMapping;
+                values.datasetPresentationView.mode =
+                    values.datasetChartMapping.parallelPresentationMode;
+                values.datasetPresentationView.activeSeriesIdentity =
+                    values.datasetChartMapping.activeSeriesIdentity;
+                if (values.datasetChartMapping.mode ==
+                    DataModel::DatasetChartMappingMode::Auto)
+                {
+                    const auto previousMapping = values.datasetChartMapping;
+                    const auto analysisSource =
+                        values.datasetChartMapping.source;
+                    const auto legendMode = values.datasetChartMapping.legendMode;
+                    const auto labels = values.datasetChartMapping.seriesLabelOverrides;
+                    const auto parallel = values.datasetChartMapping.
+                        parallelPresentationMode;
+                    const auto activeSeries = values.datasetChartMapping.
+                        activeSeriesIdentity;
+                    const auto barLayout = values.datasetChartMapping.barLayoutMode;
+                    const auto histogramMode = values.datasetChartMapping.histogramMode;
+                    const auto histogramBinCount =
+                        values.datasetChartMapping.histogramBinCount;
+                    const auto histogramEdges =
+                        values.datasetChartMapping.histogramEdges;
+                    if (const auto automatic =
+                        DataModel::ResolveAutomaticChartMapping(*dataset))
+                    {
+                        values.datasetChartMapping = *automatic;
+                        values.datasetChartMapping.source = analysisSource;
+                        values.datasetChartMapping.legendMode = legendMode;
+                        values.datasetChartMapping.seriesLabelOverrides = labels;
+                        values.datasetChartMapping.parallelPresentationMode = parallel;
+                        values.datasetChartMapping.activeSeriesIdentity = activeSeries;
+                        values.datasetChartMapping.barLayoutMode = barLayout;
+                        values.datasetChartMapping.histogramMode = histogramMode;
+                        values.datasetChartMapping.histogramBinCount =
+                            histogramBinCount;
+                        values.datasetChartMapping.histogramEdges = histogramEdges;
+                        values.datasetChartMapping.tabType = previousMapping.tabType;
+                        values.datasetChartMapping.dataViewDimensionColumnId =
+                            previousMapping.dataViewDimensionColumnId;
+                        values.datasetChartMapping.activeDataViewIdentity =
+                            previousMapping.activeDataViewIdentity;
+                        values.datasetChartMapping.dataViewOrdering =
+                            previousMapping.dataViewOrdering;
+                        values.datasetChartMapping.dataViewMissingKeyPolicy =
+                            previousMapping.dataViewMissingKeyPolicy;
+                        values.datasetChartMapping.dataViewTransitionEffect =
+                            previousMapping.dataViewTransitionEffect;
+                        values.datasetChartMapping.
+                            dataViewTransitionDurationMilliseconds =
+                            previousMapping.dataViewTransitionDurationMilliseconds;
+                        values.datasetChartMapping.dataViewTransitionEasing =
+                            previousMapping.dataViewTransitionEasing;
+                    }
+                }
+                values.datasetPresentationViews.clear();
+                std::string mappingDiagnostic;
+                if (values.datasetChartMapping.tabType ==
+                    DataModel::DatasetTabType::DataView)
+                {
+                    const auto partitions = DataModel::ResolveDataViewPartitions(
+                        *dataset, values.datasetChartMapping);
+                    if (partitions.IsReady())
+                    {
+                        if (values.datasetChartMapping.activeDataViewIdentity.empty())
+                            values.datasetChartMapping.activeDataViewIdentity =
+                                partitions.selectedPartitionIdentity;
+                        for (const auto& partition : partitions.partitions)
+                            values.datasetPresentationViews.push_back({
+                                partition.stableIdentity,
+                                Utf8ToWide(partition.displayLabel.c_str())});
+                    }
+                    else mappingDiagnostic = partitions.diagnostic;
+                }
+                else
+                {
+                    const auto presentation = DataModel::ResolveChartPresentation(
+                        *dataset, values.datasetChartMapping);
+                    if (presentation.IsReady())
+                        for (const auto& series : presentation.series)
+                            values.datasetPresentationViews.push_back({
+                                series.stableSeriesIdentity,
+                                Utf8ToWide(series.displayName.c_str())});
+                    else mappingDiagnostic = presentation.diagnostic;
+                }
+                values.datasetMappingStatus = mappingDiagnostic.empty()
+                    ? L"Dataset mapping is valid"
+                    : Utf8ToWide(mappingDiagnostic.c_str());
+            }
+        }
         values.borderColor = firstVisual
             ? firstVisual->style.borderColor : state.colorRule.unifiedColor;
         values.borderWidth = state.borderWidth;
@@ -8743,6 +10198,11 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         values.axisTitleSize = state.axisTitleSize;
         values.axisTitleColorMode = state.axisTitleColorMode;
         values.axisTitleColor = state.axisTitleColor;
+        values.xAxisPosition = state.xAxisPosition;
+        values.yAxisPosition = state.yAxisPosition;
+        values.xAxisCustomValue = state.xAxisCustomValue;
+        values.yAxisCustomValue = state.yAxisCustomValue;
+        values.axisTitlePosition = state.axisTitlePosition;
         values.backgroundImageEnabled = state.backgroundImageEnabled;
         values.backgroundImagePath = state.backgroundImagePath;
         values.backgroundImageFitMode = static_cast<int>(state.backgroundImageFitMode);
@@ -8786,6 +10246,17 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         values.outlierIqrThreshold = state.outlierIqrThreshold;
         values.outlierZThreshold = state.outlierZThreshold;
         values.outlierSize = state.outlierSize;
+        values.curveEnabled = state.curveEnabled;
+        values.curveModel = state.curveModel;
+        values.curveFitMode = state.curveFitMode;
+        values.polynomialDegree = state.polynomialDegree;
+        values.movingAverageWindow = state.movingAverageWindow;
+        std::copy(std::begin(state.manualCurveCoefficients),
+            std::end(state.manualCurveCoefficients),
+            std::begin(values.manualCurveCoefficients));
+        values.curveColor = state.curveColor;
+        values.curveWidth = state.curveWidth;
+        values.curveOpacity = state.curveOpacity;
         values.animationEnabled = state.animationEnabled;
         values.animationMode = state.animationMode;
         values.animationEasing = state.animationEasing;
@@ -8803,7 +10274,8 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         values.observedHostProgress = g_hostPreviewProgress;
         values.hostProgressAvailable = g_hasHostPreviewProgress;
         values.animationCurve = state.animationCurve;
-        values.functionExpression = state.functionExpression;
+        values.functionDocument = MakeFunctionEditorDocument(state);
+        values.functionExpression = values.functionDocument.expression;
         values.functionXMin = state.functionXMin;
         values.functionXMax = state.functionXMax;
         values.functionViewportMode = static_cast<int>(state.functionViewportMode);
@@ -8823,11 +10295,15 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
             {
                 const auto draft = Workflow::BuildStyleModifierDraft(visuals);
                 if (!draft) return false;
+                values.colorMode = draft->colorMode.value;
+                values.palette = draft->palette.value;
                 values.primaryColor = draft->primaryColor.value;
                 values.borderColor = draft->borderColor.value;
                 values.borderWidth = draft->borderWidth.value;
                 values.opacity = draft->opacity.value;
                 if (draft->primaryColor.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::PrimaryColor);
+                if (draft->colorMode.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::ColorMode);
+                if (draft->palette.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::Palette);
                 if (draft->borderColor.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::BorderColor);
                 if (draft->borderWidth.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::BorderWidth);
                 if (draft->opacity.mixed) values.styleMixedMask |= WorkflowPropertyBit(WorkflowStyleProperty::Opacity);
@@ -8913,6 +10389,14 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
             state.kdeBandwidthMode = values.kdeBandwidthMode;
             state.distributionExtent = values.distributionExtent;
             state.kdeManualBandwidth = values.kdeManualBandwidth;
+            if (values.datasetConnected && context.activeNodeId)
+            {
+                const auto* dataset = ResolveConnectedChartDataset(
+                    *context.activeNodeId);
+                if (!dataset || !ProjectWorkflowDataset(state, *dataset,
+                        values.datasetChartMapping, &status))
+                    return false;
+            }
             g_editingState = state;
 #if defined(_DEBUG)
             if (state.chartType == static_cast<int>(ChartType::Bar))
@@ -8933,6 +10417,8 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         }
         if (context.editorTarget == Workflow::EditorTarget::Style)
         {
+            state.colorRule.mode = values.colorMode;
+            state.colorRule.palette = values.palette;
             state.colorRule.unifiedColor = values.primaryColor;
             state.borderWidth = values.borderWidth;
             state.opacityRule.unifiedOpacity = static_cast<int>(
@@ -8960,6 +10446,11 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
             state.axisTitleSize = values.axisTitleSize;
             state.axisTitleColorMode = values.axisTitleColorMode;
             state.axisTitleColor = values.axisTitleColor;
+            state.xAxisPosition = values.xAxisPosition;
+            state.yAxisPosition = values.yAxisPosition;
+            state.xAxisCustomValue = values.xAxisCustomValue;
+            state.yAxisCustomValue = values.yAxisCustomValue;
+            state.axisTitlePosition = values.axisTitlePosition;
             state.backgroundImageEnabled = values.backgroundImageEnabled;
             state.backgroundImagePath = values.backgroundImagePath;
             state.backgroundImageFitMode = static_cast<BackgroundImageFitMode>(values.backgroundImageFitMode);
@@ -9020,8 +10511,11 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         if (context.editorTarget == Workflow::EditorTarget::Function)
         {
             state.functionEnabled = 1;
-            state.functionInputMode = FunctionInputMode::Expression;
-            state.functionExpression = values.functionExpression;
+            state.functionInputMode = values.functionDocument.inputMode;
+            state.functionExpression = values.functionDocument.expression;
+            state.piecewiseFunction = values.functionDocument.piecewise;
+            state.relationSystem = values.functionDocument.relationSystem;
+            state.functionOutputRange = values.functionDocument.outputRange;
             state.functionXMin = values.functionXMin;
             state.functionXMax = values.functionXMax;
             state.functionViewportMode = static_cast<FunctionViewportMode>(
@@ -9058,6 +10552,17 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
             state.outlierIqrThreshold = values.outlierIqrThreshold;
             state.outlierZThreshold = values.outlierZThreshold;
             state.outlierSize = values.outlierSize;
+            state.curveEnabled = values.curveEnabled;
+            state.curveModel = values.curveModel;
+            state.curveFitMode = values.curveFitMode;
+            state.polynomialDegree = values.polynomialDegree;
+            state.movingAverageWindow = values.movingAverageWindow;
+            std::copy(std::begin(values.manualCurveCoefficients),
+                std::end(values.manualCurveCoefficients),
+                std::begin(state.manualCurveCoefficients));
+            state.curveColor = values.curveColor;
+            state.curveWidth = values.curveWidth;
+            state.curveOpacity = values.curveOpacity;
             g_editorDirty = true;
             g_editingState = state;
             UpdatePreview(window);
@@ -9121,8 +10626,18 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         state.kdeBandwidthMode = values.kdeBandwidthMode;
         state.distributionExtent = values.distributionExtent;
         state.kdeManualBandwidth = values.kdeManualBandwidth;
+        if (values.datasetConnected && context.activeNodeId)
+        {
+            const auto* dataset = ResolveConnectedChartDataset(
+                *context.activeNodeId);
+            if (!dataset || !ProjectWorkflowDataset(state, *dataset,
+                    values.datasetChartMapping, &status))
+                return false;
+        }
         break;
     case Workflow::EditorTarget::Style:
+        state.colorRule.mode = values.colorMode;
+        state.colorRule.palette = values.palette;
         state.colorRule.unifiedColor = values.primaryColor;
         state.borderWidth = values.borderWidth;
         state.opacityRule.unifiedOpacity = static_cast<int>(std::lround(values.opacity));
@@ -9149,6 +10664,11 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         state.axisTitleSize = values.axisTitleSize;
         state.axisTitleColorMode = values.axisTitleColorMode;
         state.axisTitleColor = values.axisTitleColor;
+        state.xAxisPosition = values.xAxisPosition;
+        state.yAxisPosition = values.yAxisPosition;
+        state.xAxisCustomValue = values.xAxisCustomValue;
+        state.yAxisCustomValue = values.yAxisCustomValue;
+        state.axisTitlePosition = values.axisTitlePosition;
         state.backgroundImageEnabled = values.backgroundImageEnabled;
         state.backgroundImagePath = values.backgroundImagePath;
         state.backgroundImageFitMode = static_cast<BackgroundImageFitMode>(values.backgroundImageFitMode);
@@ -9204,8 +10724,11 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         break;
     case Workflow::EditorTarget::Function:
         state.functionEnabled = 1;
-        state.functionInputMode = FunctionInputMode::Expression;
-        state.functionExpression = values.functionExpression;
+        state.functionInputMode = values.functionDocument.inputMode;
+        state.functionExpression = values.functionDocument.expression;
+        state.piecewiseFunction = values.functionDocument.piecewise;
+        state.relationSystem = values.functionDocument.relationSystem;
+        state.functionOutputRange = values.functionDocument.outputRange;
         state.functionXMin = values.functionXMin;
         state.functionXMax = values.functionXMax;
         state.functionViewportMode = static_cast<FunctionViewportMode>(
@@ -9231,6 +10754,17 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
         state.outlierIqrThreshold = values.outlierIqrThreshold;
         state.outlierZThreshold = values.outlierZThreshold;
         state.outlierSize = values.outlierSize;
+        state.curveEnabled = values.curveEnabled;
+        state.curveModel = values.curveModel;
+        state.curveFitMode = values.curveFitMode;
+        state.polynomialDegree = values.polynomialDegree;
+        state.movingAverageWindow = values.movingAverageWindow;
+        std::copy(std::begin(values.manualCurveCoefficients),
+            std::end(values.manualCurveCoefficients),
+            std::begin(state.manualCurveCoefficients));
+        state.curveColor = values.curveColor;
+        state.curveWidth = values.curveWidth;
+        state.curveOpacity = values.curveOpacity;
         break;
     default:
         status = L"Unsupported Workflow projection page";
@@ -9239,6 +10773,15 @@ bool HandleWorkflowProjectionPage(WorkflowProjectionPageEvent event,
     if (!ValidateEditorState(state, status) || !CommitWorkflowEditorState(state))
     {
         if (status.empty()) status = L"Failed to update Workflow instance";
+        return false;
+    }
+    if (context.editorTarget == Workflow::EditorTarget::Chart &&
+        values.datasetConnected && context.activeNodeId &&
+        g_workflowBinding.Store()->SetDatasetChartMapping(
+            *context.activeNodeId, values.datasetChartMapping) !=
+                Workflow::InstanceStateError::None)
+    {
+        status = L"Failed to update Dataset chart mapping";
         return false;
     }
     if (context.editorTarget == Workflow::EditorTarget::Style)
@@ -9280,7 +10823,8 @@ void NavigateFromWorkflow(WorkflowWindowEvent event,
     if (event != WorkflowWindowEvent::Navigate)
     {
         if (g_workflowBinding.Store() != &store)
-            g_workflowBinding.Activate(g_workflowBinding.Context(), store, &runtime);
+            g_workflowEditorAdapter.Activate(g_workflowBinding.Context(),
+                store, runtime);
         if (event == WorkflowWindowEvent::ApplyFormalOutput)
         {
             std::wstring status;
@@ -9371,7 +10915,7 @@ void NavigateFromWorkflow(WorkflowWindowEvent event,
                 std::optional<Workflow::NodeId>{*affectedNode};
             if (deletedEditor)
             {
-                g_workflowBinding.Activate(workflowContext, store, &runtime);
+                g_workflowEditorAdapter.Activate(workflowContext, store, runtime);
                 g_workflowActiveName.clear();
                 CloseMatrixEditor();
                 CloseCompositeEditor();
@@ -9408,7 +10952,7 @@ void NavigateFromWorkflow(WorkflowWindowEvent event,
         }
         return;
     }
-    g_workflowBinding.Activate(workflowContext, store, &runtime);
+    g_workflowEditorAdapter.Activate(workflowContext, store, runtime);
     g_workflowActiveName = Utf8ToWide(nodeName);
     if (workflowContext.editorTarget == Workflow::EditorTarget::Matrix)
     {
@@ -9453,7 +10997,12 @@ void NavigateFromWorkflow(WorkflowWindowEvent event,
                     if (g_workflowRuntime)
                         (void)g_workflowRuntime->MarkNodeDirty(nodeId);
                     UpdatePreview(editor);
-                    SynchronizeCompositeEditor();
+                    // The Composite editor already committed this mutation,
+                    // updated its property controls, and invalidated its own
+                    // canvas. Re-entering its full Layout/Synchronize path for
+                    // every drag sample caused duplicate layout and repaint
+                    // work. External graph/state changes still synchronize via
+                    // GraphBindingChanged.
                     return;
                 }
                 auto* activeStore = g_workflowBinding.Store();
@@ -9491,7 +11040,8 @@ void NavigateFromWorkflow(WorkflowWindowEvent event,
                     backgroundOpacity, false,
                     visual->analysis ? &*visual->analysis : nullptr, nullptr,
                     L"Composite",
-                    visual->transitionFrame ? &*visual->transitionFrame : nullptr);
+                    visual->transitionFrame ? &*visual->transitionFrame : nullptr,
+                    visual->mathematicalGeometry ? &*visual->mathematicalGeometry : nullptr);
                 return true;
             });
         return;
@@ -10282,13 +11832,46 @@ AxisPresentationStyle BuildEditorAxisPresentationStyle(const EditorState& state)
     style.showXLabels = state.showXAxisLabels != 0; style.showYLabels = state.showYAxisLabels != 0; style.labelSize = static_cast<float>(state.axisLabelSize);
     style.followAxisColorForLabels = state.axisLabelColorMode == 0; style.labelColor = state.axisLabelColor;
     style.titleSize = static_cast<float>(state.axisTitleSize); style.followAxisColorForTitles = state.axisTitleColorMode == 0; style.titleColor = state.axisTitleColor;
+    style.xPosition = static_cast<XAxisPosition>(state.xAxisPosition);
+    style.yPosition = static_cast<YAxisPosition>(state.yAxisPosition);
+    style.xCustomValue = state.xAxisCustomValue;
+    style.yCustomValue = state.yAxisCustomValue;
+    style.titlePosition = static_cast<AxisTitlePosition>(state.axisTitlePosition);
     return SanitizeAxisPresentationStyle(style);
 }
 
+std::pair<AxisLinePlacement, AxisLinePlacement> ResolvePreviewAxisPlacement(
+    const RECT& plot, const EditorState& state, const PreviewAxisTextData& data)
+{
+    const AxisPresentationStyle style = BuildEditorAxisPresentationStyle(state);
+    const double yMinimum = data.y.scaleDomain.valid
+        ? data.y.scaleDomain.minimum : 0.0;
+    const double yMaximum = data.y.scaleDomain.valid
+        ? data.y.scaleDomain.maximum : 100.0;
+    const double xMinimum = data.explicitX && data.x.dataDomain.valid
+        ? data.x.dataDomain.minimum : 0.0;
+    const double xMaximum = data.explicitX && data.x.dataDomain.valid
+        ? data.x.dataDomain.maximum
+        : (state.data.empty() ? 0.0 : static_cast<double>(state.data.size() - 1));
+    return {ResolveXAxisPlacement(style.xPosition, style.xCustomValue,
+                yMinimum, yMaximum, static_cast<float>(plot.top),
+                static_cast<float>(plot.bottom)),
+        ResolveYAxisPlacement(style.yPosition, style.yCustomValue,
+                xMinimum, xMaximum, static_cast<float>(plot.left),
+                static_cast<float>(plot.right))};
+}
+
 void DrawCartesianGrid(HDC hdc, const RECT& plot, const EditorState& state,
+    double scale, double renderAlpha,
     const PreviewAxisTextData* axisText = nullptr)
 {
-    const HPEN pen = CreatePen(PS_DOT, 1, RGB(220, 225, 232));
+    if (!state.gridVisible || state.gridOpacity <= 0.0 ||
+        renderAlpha <= 0.0) return;
+    const int width = (std::max)(1, static_cast<int>(std::lround(
+        state.gridThickness * scale)));
+    const COLORREF color = PreviewStateColor(state.gridColor,
+        ComposePresentationOpacity(state.gridOpacity, renderAlpha));
+    const HPEN pen = CreatePen(PS_SOLID, width, color);
     const HGDIOBJ oldPen = SelectObject(hdc, pen);
     const int rows = (std::clamp)(static_cast<int>(std::lround(state.rows)), 0, 20);
     const int columns = (std::clamp)(static_cast<int>(std::lround(state.columns)), 1, 20);
@@ -10315,22 +11898,30 @@ void DrawPreviewAxes(HDC hdc, const RECT& plot, const EditorState& state,
     const int tick = (std::max)(static_cast<int>(std::lround(style.tickLength * scale)), 0);
     const HPEN pen = CreatePen(PS_SOLID, width, axisColor);
     const HGDIOBJ oldPen = SelectObject(hdc, pen);
+    const auto [xPlacement, yPlacement] = ResolvePreviewAxisPlacement(
+        plot, state, data);
+    const int xAxisY = static_cast<int>(std::lround(xPlacement.coordinate));
+    const int yAxisX = static_cast<int>(std::lround(yPlacement.coordinate));
+    const int xTick = static_cast<int>(std::lround(
+        tick * xPlacement.annotationDirection));
+    const int yTick = static_cast<int>(std::lround(
+        tick * yPlacement.annotationDirection));
     if (style.showXAxis)
     {
-        MoveToEx(hdc, plot.left, plot.bottom, nullptr); LineTo(hdc, plot.right, plot.bottom);
+        MoveToEx(hdc, plot.left, xAxisY, nullptr); LineTo(hdc, plot.right, xAxisY);
         if (style.showXTicks)
         {
             if (data.explicitX && data.x.valid)
-                for (const auto& item : data.x.visibleTicks) { const int x = plot.left + static_cast<int>(std::lround((plot.right - plot.left) * item.normalizedPosition)); MoveToEx(hdc, x, plot.bottom, nullptr); LineTo(hdc, x, plot.bottom + tick); }
+                for (const auto& item : data.x.visibleTicks) { const int x = plot.left + static_cast<int>(std::lround((plot.right - plot.left) * item.normalizedPosition)); MoveToEx(hdc, x, xAxisY, nullptr); LineTo(hdc, x, xAxisY + xTick); }
             else
-                for (int i = 0; i <= 5; ++i) { const int x = plot.left + (plot.right - plot.left) * i / 5; MoveToEx(hdc, x, plot.bottom, nullptr); LineTo(hdc, x, plot.bottom + tick); }
+                for (int i = 0; i <= 5; ++i) { const int x = plot.left + (plot.right - plot.left) * i / 5; MoveToEx(hdc, x, xAxisY, nullptr); LineTo(hdc, x, xAxisY + xTick); }
         }
     }
     if (style.showYAxis)
     {
-        MoveToEx(hdc, plot.left, plot.top, nullptr); LineTo(hdc, plot.left, plot.bottom);
+        MoveToEx(hdc, yAxisX, plot.top, nullptr); LineTo(hdc, yAxisX, plot.bottom);
         if (style.showYTicks && data.y.valid)
-            for (const auto& item : data.y.visibleTicks) { const int y = static_cast<int>(std::lround(item.pixelY)); MoveToEx(hdc, plot.left, y, nullptr); LineTo(hdc, plot.left - tick, y); }
+            for (const auto& item : data.y.visibleTicks) { const int y = static_cast<int>(std::lround(item.pixelY)); MoveToEx(hdc, yAxisX, y, nullptr); LineTo(hdc, yAxisX + yTick, y); }
     }
     SelectObject(hdc, oldPen); DeleteObject(pen);
 }
@@ -10341,6 +11932,8 @@ void DrawPreviewAxisText(HDC hdc, const RECT& canvas, const RECT& plot,
 {
     const int saved = SaveDC(hdc);
     const AxisPresentationStyle style = BuildEditorAxisPresentationStyle(state);
+    const auto [xPlacement, yPlacement] = ResolvePreviewAxisPlacement(
+        plot, state, data);
     const auto xVisibility = ResolveAxisPresentationVisibility(style.showXAxis, style.showXTicks, style.showXLabels, state.xAxisTitleEnabled != 0, IsDrawableText(state.xAxisTitleText));
     const auto yVisibility = ResolveAxisPresentationVisibility(style.showYAxis, style.showYTicks, style.showYLabels, state.yAxisTitleEnabled != 0, IsDrawableText(state.yAxisTitleText));
     IntersectClipRect(hdc, canvas.left, canvas.top, canvas.right, canvas.bottom);
@@ -10355,9 +11948,17 @@ void DrawPreviewAxisText(HDC hdc, const RECT& canvas, const RECT& plot,
     if (yVisibility.labels) for (const auto& tick : data.y.visibleTicks)
     {
         const std::wstring label = Utf8ToWide(tick.label.c_str());
-        RECT rect{canvas.left + 2, static_cast<LONG>(std::lround(tick.pixelY)) - labelPixels,
-            plot.left - (std::max)(static_cast<int>(std::lround(style.tickLength * scale)), 0) - 4, static_cast<LONG>(std::lround(tick.pixelY)) + labelPixels};
-        DrawTextW(hdc, label.c_str(), -1, &rect, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        const int axisX = static_cast<int>(std::lround(yPlacement.coordinate));
+        const int gap = (std::max)(static_cast<int>(std::lround(
+            style.tickLength * scale)), 0) + 4;
+        RECT rect = yPlacement.annotationDirection < 0.0f
+            ? RECT{canvas.left + 2, static_cast<LONG>(std::lround(tick.pixelY)) - labelPixels,
+                axisX - gap, static_cast<LONG>(std::lround(tick.pixelY)) + labelPixels}
+            : RECT{axisX + gap, static_cast<LONG>(std::lround(tick.pixelY)) - labelPixels,
+                canvas.right - 2, static_cast<LONG>(std::lround(tick.pixelY)) + labelPixels};
+        DrawTextW(hdc, label.c_str(), -1, &rect,
+            (yPlacement.annotationDirection < 0.0f ? DT_RIGHT : DT_LEFT) |
+            DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     if (xVisibility.labels && data.explicitX && data.x.valid)
     {
@@ -10371,8 +11972,16 @@ void DrawPreviewAxisText(HDC hdc, const RECT& canvas, const RECT& plot,
             const auto& tick = data.x.visibleTicks[index];
             const int x = plot.left + static_cast<int>(std::lround((plot.right - plot.left) * tick.normalizedPosition));
             const std::wstring label = Utf8ToWide(tick.label.c_str());
-            RECT rect{x - maximumWidth / 2 - 2, plot.bottom + (std::max)(static_cast<int>(std::lround(style.tickLength * scale)), 0) + 4, x + maximumWidth / 2 + 2, canvas.bottom};
-            DrawTextW(hdc, label.c_str(), -1, &rect, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+            const int axisY = static_cast<int>(std::lround(xPlacement.coordinate));
+            const int gap = (std::max)(static_cast<int>(std::lround(
+                style.tickLength * scale)), 0) + 4;
+            RECT rect{x - maximumWidth / 2 - 2,
+                xPlacement.annotationDirection < 0.0f ? canvas.top : axisY + gap,
+                x + maximumWidth / 2 + 2,
+                xPlacement.annotationDirection < 0.0f ? axisY - gap : canvas.bottom};
+            DrawTextW(hdc, label.c_str(), -1, &rect, DT_CENTER |
+                (xPlacement.annotationDirection < 0.0f ? DT_BOTTOM : DT_TOP) |
+                DT_SINGLELINE | DT_NOPREFIX);
         }
     }
     SelectObject(hdc, oldFont);
@@ -10387,9 +11996,15 @@ void DrawPreviewAxisText(HDC hdc, const RECT& canvas, const RECT& plot,
     const HGDIOBJ oldTitleFont = SelectObject(hdc, titleFont);
     if (xVisibility.title)
     {
-        RECT rect{plot.left, plot.bottom + labelPixels + 10, plot.right, canvas.bottom};
+        const int followY = static_cast<int>(std::lround(xPlacement.coordinate));
+        const bool above = xPlacement.annotationDirection < 0.0f;
+        const int anchor = style.titlePosition == AxisTitlePosition::FollowAxis
+            ? followY : (above ? plot.top : plot.bottom);
+        RECT rect{plot.left, above ? canvas.top : anchor + labelPixels + 10,
+            plot.right, above ? anchor - labelPixels - 10 : canvas.bottom};
         DrawTextW(hdc, state.xAxisTitleText.c_str(), -1, &rect,
-            DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DT_CENTER | (above ? DT_BOTTOM : DT_TOP) | DT_SINGLELINE |
+            DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     SelectObject(hdc, oldTitleFont);
     DeleteObject(titleFont);
@@ -10402,7 +12017,14 @@ void DrawPreviewAxisText(HDC hdc, const RECT& canvas, const RECT& plot,
         const HGDIOBJ oldVertical = SelectObject(hdc, verticalFont);
         SIZE extent{}; GetTextExtentPoint32W(hdc, state.yAxisTitleText.c_str(),
             static_cast<int>(state.yAxisTitleText.size()), &extent);
-        TextOutW(hdc, canvas.left + titlePixels + 3,
+        const int followX = static_cast<int>(std::lround(yPlacement.coordinate));
+        const bool left = yPlacement.annotationDirection < 0.0f;
+        const int titleX = style.titlePosition == AxisTitlePosition::FollowAxis
+            ? followX + static_cast<int>(yPlacement.annotationDirection *
+                (titlePixels + labelPixels + 10))
+            : (left ? canvas.left + titlePixels + 3
+                    : canvas.right - titlePixels - 3);
+        TextOutW(hdc, titleX,
             (plot.top + plot.bottom + extent.cx) / 2,
             state.yAxisTitleText.c_str(), static_cast<int>(state.yAxisTitleText.size()));
         SelectObject(hdc, oldVertical); DeleteObject(verticalFont);
@@ -10438,10 +12060,13 @@ void DrawPreviewBoxPlot(HDC hdc, const RECT& plot, const EditorState& state, dou
     const int half = (std::max)(static_cast<int>(std::lround(crossSize * (std::clamp)(state.boxWidth, .1, .9) * .5)), 1);
     const int cap = (std::max)(static_cast<int>(std::lround(half * state.boxWhiskerCapSize / .45)), 1);
     const double fade = state.animationEnabled && state.animationMode == 5 ? (std::clamp)(animationProgress, 0.0, 1.0) : 1.0;
-    const HPEN borderPen = CreatePen(PS_SOLID, (std::max)(static_cast<int>(std::lround(state.boxBorderWidth * scale)), 1), PreviewBoxColor(state.boxBorderColor, fade * 100.0));
-    const HPEN medianPen = CreatePen(PS_SOLID, (std::max)(static_cast<int>(std::lround(state.boxMedianWidth * scale)), 1), PreviewBoxColor(state.boxMedianColor, fade * 100.0));
-    const HPEN whiskerPen = CreatePen(PS_SOLID, (std::max)(static_cast<int>(std::lround(state.boxWhiskerWidth * scale)), 1), PreviewBoxColor(state.boxWhiskerColor, fade * 100.0));
-    const HBRUSH fillBrush = CreateSolidBrush(PreviewBoxColor(state.boxFillColor, state.boxFillOpacity * fade));
+    const BoxPlotRevealState reveal = BuildBoxPlotRevealState(
+        static_cast<float>(animationProgress),
+        state.animationEnabled && state.animationMode == 3);
+    const HPEN borderPen = CreatePen(PS_SOLID, (std::max)(static_cast<int>(std::lround(state.boxBorderWidth * scale)), 1), PreviewBoxColor(state.boxBorderColor, fade * reveal.box * 100.0));
+    const HPEN medianPen = CreatePen(PS_SOLID, (std::max)(static_cast<int>(std::lround(state.boxMedianWidth * scale)), 1), PreviewBoxColor(state.boxMedianColor, fade * reveal.median * 100.0));
+    const HPEN whiskerPen = CreatePen(PS_SOLID, (std::max)(static_cast<int>(std::lround(state.boxWhiskerWidth * scale)), 1), PreviewBoxColor(state.boxWhiskerColor, fade * reveal.whiskers * 100.0));
+    const HBRUSH fillBrush = CreateSolidBrush(PreviewBoxColor(state.boxFillColor, state.boxFillOpacity * fade * reveal.box));
     const int q1 = map(stats.q1), q3 = map(stats.q3), median = map(stats.median), lower = map(stats.lowerWhisker), upper = map(stats.upperWhisker);
     const HGDIOBJ oldPen = SelectObject(hdc, borderPen), oldBrush = SelectObject(hdc, fillBrush);
     if (horizontal) Rectangle(hdc, (std::min)(q1, q3), center - half, (std::max)(q1, q3) + 1, center + half + 1);
@@ -10844,7 +12469,7 @@ void DrawPreviewRegressionInfo(HDC hdc, const RECT& plot,
 void DrawPreviewFunction(HDC hdc, const RECT& plot, const EditorState& state,
     const CartesianNumericMapper& mapper,
     const FunctionRuntimeResult& runtime, double scale,
-    double overlayAlpha)
+    double overlayAlpha, const Animation::RenderState& renderState)
 {
     if (runtime.status != FunctionRuntimeStatus::Ready) return;
     if (!mapper.IsValid())
@@ -10928,14 +12553,42 @@ void DrawPreviewFunction(HDC hdc, const RECT& plot, const EditorState& state,
         ReportFunctionAsymptoteRenderFailure(L"Preview",
             state.functionInputMode == FunctionInputMode::Expression ?
                 std::wstring_view(state.functionExpression) :
-                std::wstring_view(L"<piecewise>"),
+                state.functionInputMode == FunctionInputMode::Piecewise ?
+                    std::wstring_view(L"<piecewise>") :
+                    std::wstring_view(L"<relation-system>"),
             state.functionXMin, state.functionXMax, viewport, renderGeometry);
     }
-    for (const auto& segment : runtime.sample.geometry.segments)
+    const auto visibleGeometry = BuildAnimatedFunctionCurveGeometry(
+        runtime.sample.geometry, renderState);
+    for (const auto& segment : visibleGeometry.segments)
         for (std::size_t index = 1; index < segment.points.size(); ++index)
             drawClipped(segment.points[index - 1].x, segment.points[index - 1].y,
                 segment.points[index].x, segment.points[index].y,
                 functionWidth, functionColor);
+    for (const auto& special : runtime.specialPoints)
+    {
+        const auto x = mapper.MapX(special.point.x);
+        const auto y = mapper.MapY(special.point.y);
+        if (!x || !y || *x < plot.left || *x > plot.right ||
+            *y < plot.top || *y > plot.bottom) continue;
+        const int radius = (std::max)(static_cast<int>(std::lround(4.0 * scale)), 3);
+        const HPEN pen = CreatePen(PS_SOLID, (std::max)(functionWidth, 1),
+            functionColor);
+        const HBRUSH brush = special.presentation ==
+            Mathematics::SpecialPointPresentation::Closed ?
+            CreateSolidBrush(functionColor) : CreateSolidBrush(
+                g_theme.backgroundColor);
+        const HGDIOBJ oldPen = SelectObject(hdc, pen);
+        const HGDIOBJ oldBrush = SelectObject(hdc, brush);
+        Ellipse(hdc, static_cast<int>(std::lround(*x)) - radius,
+            static_cast<int>(std::lround(*y)) - radius,
+            static_cast<int>(std::lround(*x)) + radius + 1,
+            static_cast<int>(std::lround(*y)) + radius + 1);
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(brush);
+        DeleteObject(pen);
+    }
 }
 
 void DrawPreviewFunctionIntegral(HDC hdc, const RECT& plot,
@@ -10979,22 +12632,34 @@ void DrawPreviewFunctionIntegral(HDC hdc, const RECT& plot,
 void DrawPreviewFunctionAnalysisAnnotations(HDC hdc, const RECT& plot,
     const CartesianNumericMapper& mapper,
     const MathematicalAnalysisState& analysis,
-    const MathematicalAnalysisResult& result, double scale,
+    const Mathematics::RelationPointAnalysis& result, double scale,
     double overlayAlpha)
 {
-    if (!mapper.IsValid() || !result.pointValid) return;
+    if (!mapper.IsValid() || !result.pointDefined) return;
     const int saved = SaveDC(hdc);
     IntersectClipRect(hdc, plot.left, plot.top, plot.right, plot.bottom);
-    if (analysis.tangentEnabled && result.tangent.valid)
+    if (analysis.tangentEnabled && result.tangent.kind !=
+        Mathematics::TangentKind::None)
     {
-        const double x0Value = mapper.x.minimum;
-        const double x1Value = mapper.x.maximum;
-        const auto y0Value = result.tangent.Evaluate(x0Value);
-        const auto y1Value = result.tangent.Evaluate(x1Value);
+        const double xSpan = mapper.x.maximum - mapper.x.minimum;
+        const double ySpan = mapper.y.maximum - mapper.y.minimum;
+        const double directionMagnitude = (std::max)(
+            std::abs(result.tangent.directionX) / (std::max)(xSpan, 1.0e-12),
+            std::abs(result.tangent.directionY) / (std::max)(ySpan, 1.0e-12));
+        const double extent = directionMagnitude > 0.0 ?
+            2.0 / directionMagnitude : 0.0;
+        const double x0Value = result.tangent.pointX -
+            result.tangent.directionX * extent;
+        const double x1Value = result.tangent.pointX +
+            result.tangent.directionX * extent;
+        const double y0Value = result.tangent.pointY -
+            result.tangent.directionY * extent;
+        const double y1Value = result.tangent.pointY +
+            result.tangent.directionY * extent;
         const auto x0 = mapper.MapX(x0Value);
         const auto x1 = mapper.MapX(x1Value);
-        const auto y0 = y0Value ? mapper.MapY(*y0Value) : std::nullopt;
-        const auto y1 = y1Value ? mapper.MapY(*y1Value) : std::nullopt;
+        const auto y0 = mapper.MapY(y0Value);
+        const auto y1 = mapper.MapY(y1Value);
         if (x0 && x1 && y0 && y1)
         {
             float left = static_cast<float>(*x0);
@@ -11023,7 +12688,7 @@ void DrawPreviewFunctionAnalysisAnnotations(HDC hdc, const RECT& plot,
     if (analysis.pointEnabled)
     {
         const auto x = mapper.MapX(result.pointX);
-        const auto y = mapper.MapY(result.value);
+        const auto y = mapper.MapY(result.pointY);
         if (x && y)
         {
             const int radius = (std::max)(static_cast<int>(
@@ -11469,7 +13134,9 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
     const MathematicalAnalysisState* functionAnalysis,
     WorkflowProjectionPageValues* projectionValues,
     std::wstring_view diagnosticPath,
-    const Workflow::CrossVisualTransitionFrame* transitionFrame)
+    const Workflow::CrossVisualTransitionFrame* transitionFrame,
+    const Mathematics::EvaluatedMathematicalGeometry* mathematicalGeometry,
+    const MathematicalAnalysisResult* resolvedAnalysisResult)
 {
     constexpr COLORREF primary = RGB(55, 105, 185);
     Animation::RuntimeSettings animationSettings;
@@ -11498,12 +13165,11 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
     RECT canvas{ previewRect.left + (previewRect.right - previewRect.left - canvasWidth) / 2, previewRect.top + (previewRect.bottom - previewRect.top - canvasHeight) / 2, 0, 0 };
     canvas.right = canvas.left + canvasWidth;
     canvas.bottom = canvas.top + canvasHeight;
-    const BYTE fillAlpha = static_cast<BYTE>(std::lround((std::clamp)(
-        backgroundFillOpacity, 0.0, 100.0) * 2.55));
-    if (fillAlpha == 255)
-        FillRect(hdc, &canvas,
-            reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
-    else if (fillAlpha != 0)
+    const double effectiveBackgroundOpacity = ComposePresentationOpacity(
+        state.backgroundOpacity, backgroundFillOpacity, renderState.alpha);
+    const BYTE fillAlpha = static_cast<BYTE>(std::lround(
+        effectiveBackgroundOpacity * 2.55));
+    if (fillAlpha != 0)
     {
         const int width = canvas.right - canvas.left;
         const int height = canvas.bottom - canvas.top;
@@ -11511,8 +13177,10 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
         const HBITMAP fillBitmap = CreateCompatibleBitmap(hdc, width, height);
         const HGDIOBJ oldBitmap = SelectObject(fillDc, fillBitmap);
         RECT fillRect{0, 0, width, height};
-        FillRect(fillDc, &fillRect,
-            reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        const HBRUSH fillBrush = CreateSolidBrush(static_cast<COLORREF>(
+            ColorCodec::InternalRgbToColorRef(state.backgroundColor)));
+        FillRect(fillDc, &fillRect, fillBrush);
+        DeleteObject(fillBrush);
         BLENDFUNCTION blend{AC_SRC_OVER, 0, fillAlpha, 0};
         AlphaBlend(hdc, canvas.left, canvas.top, width, height,
             fillDc, 0, 0, width, height, blend);
@@ -11522,7 +13190,10 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
     }
     DrawPreviewBackgroundImage(hdc, canvas, state, renderState.alpha);
     const int frameWidth = (std::max)(static_cast<int>(std::lround(state.borderThickness * scale)), 1);
-    const HPEN framePen = CreatePen(PS_SOLID, frameWidth, BlendWithWhite(RGB(110, 110, 110), state.borderOpacity));
+    const HPEN framePen = CreatePen(PS_SOLID, frameWidth,
+        PreviewStateColor(state.backgroundBorderColor,
+            ComposePresentationOpacity(state.borderOpacity,
+                renderState.alpha)));
     const HGDIOBJ oldFramePen = SelectObject(hdc, framePen);
     const HGDIOBJ oldFrameBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Rectangle(hdc, canvas.left, canvas.top, canvas.right, canvas.bottom);
@@ -11537,20 +13208,65 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
         state.yAxisTitleEnabled != 0, state.yAxisTitleText};
     const PlotArea provisionalPlot{96.0f, 20.0f, (std::max)(static_cast<float>(state.width) - 116.0f, 1.0f),
         (std::max)(static_cast<float>(state.height) - 60.0f, 1.0f)};
-    const auto previewTextLayout = BuildCartesianAxisTextLayout(
+    const float previewXDirection = previewAxisStyle.xPosition ==
+        XAxisPosition::Top ? -1.0f : 1.0f;
+    const float previewYDirection = previewAxisStyle.yPosition ==
+        YAxisPosition::Right ? -1.0f : 1.0f;
+    auto previewTextLayout = BuildCartesianAxisTextLayout(
         {0, 0, static_cast<float>(state.width), static_cast<float>(state.height)}, provisionalPlot,
         previewAxisStyle.tickLength, previewAxisStyle.labelSize * 4.0f, previewAxisStyle.labelSize,
         {previewAxisStyle.titleSize * 4.0f, previewAxisStyle.titleSize, previewAxisStyle.titleSize},
         {previewAxisStyle.titleSize * 4.0f, previewAxisStyle.titleSize, previewAxisStyle.titleSize},
-        previewTitles, previewAxisStyle);
+        previewTitles, previewAxisStyle, previewXDirection,
+        previewYDirection);
+    // Zero/Custom can resolve to either half after the data domain is known.
+    // Reserve the measured annotation extent on both candidate sides so a
+    // later domain-dependent placement cannot clip the preview.
+    if (previewAxisStyle.xPosition == XAxisPosition::Zero ||
+        previewAxisStyle.xPosition == XAxisPosition::Custom)
+        previewTextLayout.topMargin = previewTextLayout.bottomMargin =
+            (std::max)(previewTextLayout.topMargin,
+                previewTextLayout.bottomMargin);
+    if (previewAxisStyle.yPosition == YAxisPosition::Zero ||
+        previewAxisStyle.yPosition == YAxisPosition::Custom)
+        previewTextLayout.leftMargin = previewTextLayout.rightMargin =
+            (std::max)(previewTextLayout.leftMargin,
+                previewTextLayout.rightMargin);
     const int leftInset = cartesianPreview
         ? (std::max)(static_cast<int>(std::lround(previewTextLayout.leftMargin * scale)), inset)
         : inset;
     const int bottomInset = cartesianPreview
         ? (std::max)(static_cast<int>(std::lround(previewTextLayout.bottomMargin * scale)), inset)
         : inset;
-    RECT plot{ canvas.left + leftInset, canvas.top + inset,
-        canvas.right - inset, canvas.bottom - bottomInset };
+    const int topInset = cartesianPreview
+        ? (std::max)(static_cast<int>(std::lround(
+            previewTextLayout.topMargin * scale)), inset) : inset;
+    const int rightInset = cartesianPreview
+        ? (std::max)(static_cast<int>(std::lround(
+            previewTextLayout.rightMargin * scale)), inset) : inset;
+    RECT plot{ canvas.left + leftInset, canvas.top + topInset,
+        canvas.right - rightInset, canvas.bottom - bottomInset };
+    if (mathematicalGeometry && mathematicalGeometry->valid)
+    {
+        const int savedDc = SaveDC(hdc);
+        // Mathematical output owns no Cartesian axes.  Use the same complete
+        // object viewport as Formal output; the shared viewport transform is
+        // the single authority for its group-level padding and fit.
+        IntersectClipRect(hdc, canvas.left, canvas.top, canvas.right, canvas.bottom);
+        PreviewMathematicalBackend backend(hdc, canvas,
+            mathematicalGeometry->bounds);
+        Mathematics::MathematicalRenderStyle style;
+        // The Preview canvas has one established white background authority.
+        // Reuse the existing Function/primary style colors instead of the
+        // renderer's Formal-oriented white default.
+        style.color = state.functionColor;
+        style.highlightColor = state.colorRule.unifiedColor;
+        style.globalOpacity = renderState.alpha;
+        (void)Mathematics::RenderEvaluatedMathematicalGeometry(
+            *mathematicalGeometry, backend, style);
+        RestoreDC(hdc, savedDc);
+        return;
+    }
     if (plot.right <= plot.left || plot.bottom <= plot.top) return;
     if (transitionFrame && transitionFrame->valid)
     {
@@ -11612,6 +13328,20 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
     }
     std::vector<float> values = previewDataSeries
         ? DataModel::ProjectYValuesToFloat(*previewDataSeries) : std::vector<float>{};
+    std::vector<std::uint8_t> displaySegmentStarts(values.size(), 0);
+    if (!displaySegmentStarts.empty()) displaySegmentStarts[0] = 1;
+    if (state.datasetSegmentStarts.size() == state.data.size() &&
+        transformed.sourceIndices.size() == values.size())
+    {
+        for (std::size_t index = 0; index < values.size(); ++index)
+        {
+            const std::size_t sourceIndex = transformed.sourceIndices[index];
+            if (sourceIndex < state.datasetSegmentStarts.size())
+                displaySegmentStarts[index] =
+                    state.datasetSegmentStarts[sourceIndex] != 0 ? 1u : 0u;
+        }
+        if (!displaySegmentStarts.empty()) displaySegmentStarts[0] = 1;
+    }
     const int count = static_cast<int>(values.size());
 #ifdef _DEBUG
     if (previewDataSeries && (displayStyles.size() != values.size() ||
@@ -11746,7 +13476,8 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
 
     if (state.chartType == 0)
     {
-        DrawCartesianGrid(hdc, plot, state, &previewAxisText);
+        DrawCartesianGrid(hdc, plot, state, scale, renderState.alpha,
+            &previewAxisText);
         DrawPreviewAxes(hdc, plot, state, previewAxisText, scale, overlayAlpha);
         if (count < 1 || !barBaselines.valid || barBaselines.baselineValues.size() != values.size()) { DrawPreviewAxisText(hdc, canvas, plot, state, previewAxisText, scale, overlayAlpha); return; }
         const int plotWidth = static_cast<int>(plot.right - plot.left);
@@ -11794,7 +13525,8 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
 
     if (state.chartType == 1 || state.chartType == 2)
     {
-        DrawCartesianGrid(hdc, plot, state, &previewAxisText);
+        DrawCartesianGrid(hdc, plot, state, scale, renderState.alpha,
+            &previewAxisText);
         DrawPreviewAxes(hdc, plot, state, previewAxisText, scale, overlayAlpha);
         DataModel::XPlotLayout previewXLayout = previewDataSeries
             ? DataModel::BuildXPlotLayout(*previewDataSeries, previewXMode, plot.left, plot.right - plot.left)
@@ -11848,7 +13580,19 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
                 : L"FUNCTION_SOURCE_GEOMETRY", fields.str());
         }
 #endif
-        std::optional<MathematicalAnalysisResult> functionAnalysisResult;
+        std::optional<MathematicalAnalysisResult> functionAnalysisResult =
+            resolvedAnalysisResult
+                ? std::optional<MathematicalAnalysisResult>{
+                    *resolvedAnalysisResult}
+                : std::nullopt;
+        std::optional<Mathematics::RelationPointAnalysis>
+            relationAnalysisResult;
+        Mathematics::RelationProjectionContext relationProjection;
+        const auto parsedPreviewRelation =
+            Mathematics::ParseMathematicalRelation(state.functionExpression);
+        if (parsedPreviewRelation.valid)
+            relationProjection = Mathematics::ResolveRelationProjectionContext(
+                parsedPreviewRelation.relation);
         if (projectionValues)
         {
             projectionValues->functionPreviewPlot = {plot.left, plot.top,
@@ -11857,18 +13601,41 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
                 previewFunctionMapper.x.minimum;
             projectionValues->functionPreviewXMaximum =
                 previewFunctionMapper.x.maximum;
+            projectionValues->functionPreviewYMinimum =
+                previewFunctionMapper.y.minimum;
+            projectionValues->functionPreviewYMaximum =
+                previewFunctionMapper.y.maximum;
+            projectionValues->functionPreviewIndependentMinimum =
+                state.functionXMin;
+            projectionValues->functionPreviewIndependentMaximum =
+                state.functionXMax;
+            projectionValues->functionPreviewProjection =
+                relationProjection.kind;
             projectionValues->functionPreviewInteractionValid =
-                previewFunctionMapper.IsValid() && functionAnalysis != nullptr;
+                previewFunctionMapper.IsValid() && functionAnalysis != nullptr &&
+                relationProjection.scalarAnalysisSupported;
         }
         if (functionAnalysis && previewFunction.status ==
             FunctionRuntimeStatus::Ready)
         {
-            const auto evaluable = EvaluableFunction::Create(
-                state.functionExpression, state.functionXMin,
-                state.functionXMax);
-            if (evaluable)
-                functionAnalysisResult = EvaluateAnalysis(*evaluable,
-                    *functionAnalysis);
+            if (parsedPreviewRelation.valid)
+            {
+                relationAnalysisResult = Mathematics::AnalyzeRelationPoint(
+                    parsedPreviewRelation.relation, functionAnalysis->pointX,
+                    state.functionXMin, state.functionXMax);
+                if (relationProjection.kind == Mathematics::
+                        RelationProjectionKind::ExplicitYFromX ||
+                    relationProjection.kind == Mathematics::
+                        RelationProjectionKind::PiecewiseYFromX)
+                {
+                    const auto evaluable = EvaluableFunction::Create(
+                        state.functionExpression, state.functionXMin,
+                        state.functionXMax);
+                    if (evaluable && !functionAnalysisResult)
+                        functionAnalysisResult = EvaluateAnalysis(*evaluable,
+                            *functionAnalysis);
+                }
+            }
         }
         if (previewFunction.status == FunctionRuntimeStatus::Ready &&
             !previewFunction.sample.geometry.segments.empty() &&
@@ -11918,9 +13685,24 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
             {
                 lineSource.push_back({ static_cast<float>(areaPoints[index].x), static_cast<float>(areaPoints[index].y), values[static_cast<size_t>(index)] });
             }
-            lineAnimatedGeometry = Animation::BuildAnimatedLineGeometry(
-                lineSource, renderState, static_cast<float>(plot.left), static_cast<float>(plot.right),
-                static_cast<float>(plot.bottom), minimumValue);
+            std::vector<std::vector<Animation::AnimatedLinePoint>> animatedSegments;
+            std::size_t segmentBegin = 0;
+            for (std::size_t index = 1; index <= lineSource.size(); ++index)
+            {
+                if (index != lineSource.size() &&
+                    displaySegmentStarts[index] == 0) continue;
+                std::vector<Animation::AnimatedLinePoint> sourceSegment(
+                    lineSource.begin() + segmentBegin,
+                    lineSource.begin() + index);
+                auto animated = Animation::BuildAnimatedLineGeometry(
+                    sourceSegment, renderState, static_cast<float>(plot.left),
+                    static_cast<float>(plot.right),
+                    static_cast<float>(plot.bottom), minimumValue);
+                lineAnimatedGeometry.insert(lineAnimatedGeometry.end(),
+                    animated.begin(), animated.end());
+                animatedSegments.push_back(std::move(animated));
+                segmentBegin = index;
+            }
             const Animation::AnimatedLineDomain sdDomain =
                 Animation::ResolveAnimatedLineDomain(lineAnimatedGeometry);
             if (state.sdBandEnabled && standardDeviationInterval.valid && sdDomain.valid)
@@ -11936,21 +13718,24 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
             }
             DrawPreviewStandardDeviationBandFill(hdc, plot, state,
                 previewStandardDeviationGeometry, regionAlpha);
-            DrawPreviewMeanDifferenceArea(hdc, plot, lineAnimatedGeometry, state,
-                static_cast<float>(statistics.mean), meanY(), regionAlpha);
-            for (size_t index = 1; index < lineAnimatedGeometry.size(); ++index)
+            for (const auto& animatedSegment : animatedSegments)
             {
-                const auto& start = lineAnimatedGeometry[index - 1];
-                const auto& end = lineAnimatedGeometry[index];
-                if (!aboveBelow) DrawPreviewStyledLine(hdc, state.lineStyle, static_cast<int>(std::lround(start.x)), static_cast<int>(std::lround(start.y)), static_cast<int>(std::lround(end.x)), static_cast<int>(std::lround(end.y)), 1, primary);
-                else
+                DrawPreviewMeanDifferenceArea(hdc, plot, animatedSegment, state,
+                    static_cast<float>(statistics.mean), meanY(), regionAlpha);
+                for (size_t index = 1; index < animatedSegment.size(); ++index)
                 {
-                    const MeanSegmentSplit split = SplitLineSegmentAtMean({ start.x, start.y, start.value }, { end.x, end.y, end.value }, static_cast<float>(statistics.mean));
-                    for (int segmentIndex = 0; segmentIndex < split.count; ++segmentIndex)
+                    const auto& start = animatedSegment[index - 1];
+                    const auto& end = animatedSegment[index];
+                    if (!aboveBelow) DrawPreviewStyledLine(hdc, state.lineStyle, static_cast<int>(std::lround(start.x)), static_cast<int>(std::lround(start.y)), static_cast<int>(std::lround(end.x)), static_cast<int>(std::lround(end.y)), 1, primary);
+                    else
                     {
-                        const MeanColoredSegment& segment = split.segments[segmentIndex];
-                        DrawPreviewStyledLine(hdc, state.lineStyle, static_cast<int>(std::lround(segment.x0)), static_cast<int>(std::lround(segment.y0)), static_cast<int>(std::lround(segment.x1)), static_cast<int>(std::lround(segment.y1)), 1,
-                            PreviewStateColor(segment.side == MeanSide::Above ? state.aboveMeanColor : state.belowMeanColor, overlayAlpha * 100.0));
+                        const MeanSegmentSplit split = SplitLineSegmentAtMean({ start.x, start.y, start.value }, { end.x, end.y, end.value }, static_cast<float>(statistics.mean));
+                        for (int segmentIndex = 0; segmentIndex < split.count; ++segmentIndex)
+                        {
+                            const MeanColoredSegment& segment = split.segments[segmentIndex];
+                            DrawPreviewStyledLine(hdc, state.lineStyle, static_cast<int>(std::lround(segment.x0)), static_cast<int>(std::lround(segment.y0)), static_cast<int>(std::lround(segment.x1)), static_cast<int>(std::lround(segment.y1)), 1,
+                                PreviewStateColor(segment.side == MeanSide::Above ? state.aboveMeanColor : state.belowMeanColor, overlayAlpha * 100.0));
+                        }
                     }
                 }
             }
@@ -12184,11 +13969,11 @@ void RenderPreview(HDC hdc, const RECT& previewRect, const EditorState& state,
                 previewFunctionMapper, *functionAnalysis,
                 *functionAnalysisResult, overlayAlpha);
         DrawPreviewFunction(hdc, plot, state, previewFunctionMapper,
-            previewFunction, scale, overlayAlpha);
-        if (functionAnalysis && functionAnalysisResult)
+            previewFunction, scale, overlayAlpha, renderState);
+        if (functionAnalysis && relationAnalysisResult)
             DrawPreviewFunctionAnalysisAnnotations(hdc, plot,
                 previewFunctionMapper, *functionAnalysis,
-                *functionAnalysisResult, scale, overlayAlpha);
+                *relationAnalysisResult, scale, overlayAlpha);
         if (state.chartType == 1)
         {
             DrawPreviewStandardDeviationBoundaries(hdc, state,

@@ -23,7 +23,9 @@ void DrawCartesianAxisTitles(ChartRenderer& renderer,
         style.renderAlpha = alpha;
         style.horizontalAlignment = TextHorizontalAlignment::Center;
         style.verticalAlignment = rotation == 0.0f
-            ? TextVerticalAlignment::Top : TextVerticalAlignment::Middle;
+            ? (layout.xTitleBelow ? TextVerticalAlignment::Top
+                                  : TextVerticalAlignment::Bottom)
+            : TextVerticalAlignment::Middle;
         style.rotationRadians = rotation;
         style.clipRect = objectClip;
         backend->DrawFormalText({text, anchor, style});

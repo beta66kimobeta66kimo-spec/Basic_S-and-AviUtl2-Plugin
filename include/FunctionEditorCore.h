@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <compare>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -34,6 +36,16 @@ struct MathPadButtonDefinition
     std::wstring_view label;
     MathPadActionKind kind = MathPadActionKind::InsertToken;
     std::wstring_view token;
+};
+
+enum class MathematicalExpressionTarget
+{
+    None,
+    FunctionExpression,
+    Matrix11,
+    Matrix12,
+    Matrix21,
+    Matrix22,
 };
 
 struct MathPadPanelLayout
@@ -75,6 +87,55 @@ struct DelimiterEditResult
     MathPadEditResult edit;
 };
 
+enum class NaturalEditorNavigationMode
+{
+    Explicit,
+    Piecewise,
+    RelationSystem
+};
+
+enum class NaturalEditorField
+{
+    Expression,
+    Condition
+};
+
+enum class NaturalEditorKey
+{
+    Other,
+    Enter,
+    Escape,
+    Tab
+};
+
+enum class NaturalEditorKeyboardCommand
+{
+    None,
+    Commit,
+    Cancel,
+    CommitNext,
+    CommitPrevious
+};
+
+struct NaturalEditorPosition
+{
+    std::size_t row = 0;
+    NaturalEditorField field = NaturalEditorField::Expression;
+
+    auto operator<=>(const NaturalEditorPosition&) const = default;
+};
+
+// Returns the next contextual field after a successful commit. A missing
+// result means keyboard navigation has reached the surface boundary.
+[[nodiscard]] std::optional<NaturalEditorPosition> NavigateNaturalEditorField(
+    NaturalEditorNavigationMode mode, std::size_t rowCount,
+    NaturalEditorPosition current, bool forward) noexcept;
+
+// Contextual editing owns plain Enter/Escape/Tab. Ctrl+Enter is deliberately
+// left unhandled so it cannot become an implicit outer Apply shortcut.
+[[nodiscard]] NaturalEditorKeyboardCommand ResolveNaturalEditorKeyboardCommand(
+    NaturalEditorKey key, bool shift, bool control) noexcept;
+
 MathPadEditResult ApplyMathPadAction(const std::wstring& currentText,
     std::size_t selectionStart, std::size_t selectionEnd,
     const MathPadAction& action);
@@ -84,6 +145,9 @@ DelimiterEditResult BuildDelimiterKeyEdit(const std::wstring& currentText,
     std::size_t selectionStart, std::size_t selectionEnd, wchar_t typedCharacter);
 [[nodiscard]] std::span<const MathPadButtonDefinition>
 FunctionMathPadButtons() noexcept;
+[[nodiscard]] bool IsMathPadActionAllowed(
+    MathematicalExpressionTarget target,
+    const MathPadButtonDefinition& button) noexcept;
 [[nodiscard]] MathPadPanelLayout CalculateMathPadPanelLayout(
     int availableWidth, int dpi = 96) noexcept;
 [[nodiscard]] FunctionDefinitionPanelLayout

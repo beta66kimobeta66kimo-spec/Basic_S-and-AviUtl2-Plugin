@@ -1,6 +1,7 @@
 #include "Animation/AnimatedLineGeometry.h"
 #include "Animation/AnimationCapabilities.h"
 #include "Animation/AnimationUIPresentation.h"
+#include "BoxPlotPresentation.h"
 #include "DistributionCurve.h"
 #include "HeatmapPresentation.h"
 #include "NormalDistribution.h"
@@ -93,11 +94,21 @@ void TestCapabilityTable()
 
     const auto box = GetAnimationCapabilities({ChartType::BoxPlot});
     Require(box.Supports(SemanticRevealMode::Fade) &&
-        !box.Supports(SemanticRevealMode::Grow) &&
+        box.Supports(SemanticRevealMode::Grow) &&
         !box.Supports(SemanticRevealMode::Sweep) &&
-        box.Supports(RevealUnit::Whole) &&
+        box.Supports(RevealUnit::Whole) && box.Supports(RevealUnit::Region) &&
         !box.Supports(RevealTiming::Sequential),
-        "Box Plot remains intentionally Fade-only instead of faking changing statistics");
+        "Box Plot exposes immutable staged component reveal without changing statistics");
+
+    const auto boxQuarter = BuildBoxPlotRevealState(.25f, true);
+    const auto boxMiddle = BuildBoxPlotRevealState(.55f, true);
+    const auto boxComplete = BuildBoxPlotRevealState(1.0f, true);
+    Require(boxQuarter.box > 0.0f && boxQuarter.median == 0.0f &&
+        boxQuarter.whiskers == 0.0f && boxMiddle.box == 1.0f &&
+        boxMiddle.median > 0.0f && boxMiddle.whiskers == 0.0f &&
+        boxComplete.box == 1.0f && boxComplete.median == 1.0f &&
+        boxComplete.whiskers == 1.0f,
+        "Box Plot staged reveal orders interval, median, then whiskers");
 
     for (const auto [variant, unit] : {
         std::pair{CapabilityVariant::HeatmapCell, RevealUnit::Cell},
@@ -180,12 +191,12 @@ void TestContextualUIPresentation()
             "Polar sector animation retains common timing");
     }
 
-    const int legacyBoxMode = 3;
+    const int legacyBoxMode = 4;
     const auto box = BuildAnimationUIPresentation({ChartType::BoxPlot},
         legacyBoxMode);
-    requireModes(box, {0, 5}, "Box Plot UI is Fade-only");
+    requireModes(box, {0, 3, 5}, "Box Plot UI exposes staged Grow and Fade");
     Require(!box.storedModeSupported && box.displayedHostMode == 5 &&
-        box.storedHostMode == legacyBoxMode && legacyBoxMode == 3 &&
+        box.storedHostMode == legacyBoxMode && legacyBoxMode == 4 &&
         !box.commonTimingVisible && !box.growModeVisible,
         "unsupported legacy Box state gets a display-only safe fallback");
 
@@ -256,8 +267,10 @@ void TestHostCompatibility()
         static_cast<int>(ChartType::Polar) == 3 &&
         static_cast<int>(ChartType::BoxPlot) == 4 &&
         static_cast<int>(ChartType::Heatmap) == 5 &&
-        static_cast<int>(ChartType::NormalDistribution) == 6,
-        "ChartType Host values remain append-only 0 through 6");
+        static_cast<int>(ChartType::NormalDistribution) == 6 &&
+        static_cast<int>(ChartType::Area) == 7 &&
+        static_cast<int>(ChartType::StackedArea) == 8,
+        "ChartType Host values remain append-only 0 through 8");
     Require(AnimationStyleFromItemValue(0) == AnimationStyle::None &&
         AnimationStyleFromItemValue(1) == AnimationStyle::Sweep &&
         AnimationStyleFromItemValue(2) == AnimationStyle::Grow &&

@@ -1,13 +1,18 @@
 #pragma once
 
 #include "BezierCurve.h"
+#include "ColorRule.h"
 #include "Workflow/TemporalEvaluationContext.h"
 #include "ChartType.h"
 #include "MatrixOperation.h"
 #include "WorkflowEditorContext.h"
 #include "WorkflowRuntimeValue.h"
 #include "TransitionState.h"
+#include "RelationSamplingState.h"
 #include "XYDataModel.h"
+#include "DatasetChartAdapter.h"
+#include "DatasetStatistics.h"
+#include "DatasetIdentity.h"
 
 #include <cstdint>
 #include <cstddef>
@@ -15,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <vector>
+#include <functional>
 
 namespace Workflow
 {
@@ -49,6 +55,20 @@ struct DataResourceState
     // Complete editor value snapshot owned by the UI adapter. std::any uses
     // value-copy semantics, so vectors/strings never alias another instance.
     std::any editorSnapshot;
+    // A Data resource has exactly one runtime authority. Existing resources
+    // retain DataSeries; Dataset resources keep their canonical schema/value
+    // payload here and leave the legacy series inactive. The optional itself
+    // is the discriminator, avoiding a second type flag that could drift.
+    std::optional<DataModel::TypedDataset> dataset;
+    // Standalone v14 resources bind to the document registry. Plugin/legacy
+    // documents may retain an embedded Dataset until migrated by their owner.
+    std::optional<DataModel::DatasetId> datasetId;
+    std::optional<DataModel::DatasetFilterSpecification> filter;
+    std::optional<DataModel::DatasetGroupingSpecification> grouping;
+    std::vector<DataModel::DatasetOperationSpecification> operations;
+
+    [[nodiscard]] ValueType RuntimeType() const noexcept
+    { return (dataset || datasetId) ? ValueType::Dataset : ValueType::Series; }
 };
 
 // Chart, Style, and Animation are deliberately grouped beneath one visual
@@ -59,10 +79,16 @@ struct ChartInstanceState
     ChartType chartType = ChartType::Bar;
     int width = 600;
     int height = 400;
+    // Polar is one host ChartType with two semantic subtypes. Keeping the
+    // subtype in canonical workflow state lets capability resolution retain
+    // Pie/Rose identity without consulting the UI-owned editor snapshot.
+    int polarStyle = 0;
 };
 
 struct StyleInstanceState
 {
+    ColorRules::ColorMode colorMode = ColorRules::ColorMode::Custom;
+    std::uint32_t palette = 0;
     std::uint32_t primaryColor = 0x003769B9;
     std::uint32_t borderColor = 0x00000000;
     double borderWidth = 1.0;
@@ -96,9 +122,16 @@ struct VisualNodeState
     AnimationInstanceState animation;
     std::optional<DataReference> dataBinding;
     std::optional<DataReference> matrixBinding;
+    // Consumer-owned Dataset interpretation. Generated chart data remains
+    // transient and is regenerated from the connected Dataset.
+    DataModel::DatasetChartMapping datasetChartMapping;
     std::uint64_t revision = 0;
     InstanceDirty dirty = InstanceDirty::None;
     std::any editorSnapshot;
+    // Deterministic serialized MathematicalRelation projection derived from
+    // the canonical Function editor draft on Apply. It is data authority for
+    // the typed relation output, never a rendered-geometry surrogate.
+    std::wstring mathematicalRelation;
 };
 
 struct CompositeElementState
@@ -228,12 +261,19 @@ enum class InstanceStateError
 class WorkflowInstanceStore
 {
 public:
+    WorkflowInstanceStore() = default;
+    WorkflowInstanceStore(const WorkflowInstanceStore& other);
+    WorkflowInstanceStore& operator=(const WorkflowInstanceStore& other);
+    WorkflowInstanceStore(WorkflowInstanceStore&&) noexcept = default;
+    WorkflowInstanceStore& operator=(WorkflowInstanceStore&&) noexcept = default;
     [[nodiscard]] static DataModel::DataSeries DefaultDataSeries();
     [[nodiscard]] static VisualNodeState DefaultVisualState(const NodeId& nodeId);
 
     [[nodiscard]] InstanceStateError RegisterDataNode(const NodeId& nodeId,
         const ResourceId& resourceId,
         DataModel::DataSeries initial = DefaultDataSeries());
+    [[nodiscard]] InstanceStateError RegisterDatasetNode(const NodeId& nodeId,
+        const ResourceId& resourceId, DataModel::TypedDataset initial);
     [[nodiscard]] InstanceStateError RegisterVisualNode(const NodeId& nodeId,
         VisualNodeState initial);
     [[nodiscard]] InstanceStateError RegisterVisualNode(const NodeId& nodeId);
@@ -244,6 +284,9 @@ public:
         MatrixData initial);
     [[nodiscard]] InstanceStateError RegisterCompositeNode(const NodeId& nodeId);
     [[nodiscard]] InstanceStateError RegisterTransitionNode(const NodeId& nodeId);
+    [[nodiscard]] InstanceStateError RegisterRelationSamplingNode(
+        const NodeId& nodeId,
+        std::shared_ptr<RelationSamplingNodeState> state);
     [[nodiscard]] bool RemoveNode(const NodeId& nodeId);
 
     [[nodiscard]] const DataResourceState* FindData(
@@ -271,6 +314,8 @@ public:
         const NodeId& nodeId) const noexcept;
     [[nodiscard]] bool SetTransitionState(const NodeId& nodeId,
         TransitionNodeState state);
+    [[nodiscard]] std::shared_ptr<RelationSamplingNodeState>
+        FindRelationSampling(const NodeId& nodeId) const noexcept;
     [[nodiscard]] InstanceStateError AddCompositeElement(const NodeId& nodeId,
         const ConnectionId& connectionId, const NodeId& sourceVisualNodeId);
     [[nodiscard]] bool SetCompositeCanvasSize(const NodeId& nodeId,
@@ -294,12 +339,23 @@ public:
 
     [[nodiscard]] InstanceStateError SetData(const ResourceId& resourceId,
         DataModel::DataSeries series);
+    [[nodiscard]] InstanceStateError SetDataset(const ResourceId& resourceId,
+        DataModel::TypedDataset dataset);
+    [[nodiscard]] InstanceStateError BindRegisteredDataset(
+        const ResourceId& resourceId, DataModel::DatasetId datasetId);
+    [[nodiscard]] InstanceStateError SetDatasetAnalysis(
+        const ResourceId& resourceId, DataModel::TypedDataset dataset,
+        std::optional<DataModel::DatasetFilterSpecification> filter,
+        std::optional<DataModel::DatasetGroupingSpecification> grouping,
+        std::vector<DataModel::DatasetOperationSpecification> operations);
     [[nodiscard]] InstanceStateError SetChartState(const NodeId& nodeId,
         ChartInstanceState state);
     [[nodiscard]] InstanceStateError SetStyleState(const NodeId& nodeId,
         StyleInstanceState state);
     [[nodiscard]] InstanceStateError SetAnimationState(const NodeId& nodeId,
         AnimationInstanceState state);
+    [[nodiscard]] InstanceStateError SetDatasetChartMapping(
+        const NodeId& nodeId, DataModel::DatasetChartMapping mapping);
     [[nodiscard]] InstanceStateError BindVisualData(const NodeId& nodeId,
         const ResourceId& resourceId);
     [[nodiscard]] InstanceStateError BindVisualMatrix(const NodeId& nodeId,
@@ -310,6 +366,8 @@ public:
         const ResourceId& resourceId, std::any snapshot);
     [[nodiscard]] InstanceStateError SetVisualEditorSnapshot(
         const NodeId& nodeId, std::any snapshot);
+    [[nodiscard]] InstanceStateError SetVisualMathematicalRelation(
+        const NodeId& nodeId, std::wstring serializedRelation);
 
     [[nodiscard]] const DataResourceState* ResolveActiveData(
         const WorkflowEditorContext& context) const noexcept;
@@ -319,6 +377,16 @@ public:
         const WorkflowEditorContext& context) const noexcept;
     [[nodiscard]] std::optional<RuntimeValue> SnapshotData(
         const ResourceId& resourceId) const;
+    using DatasetResolver = std::function<const DataModel::TypedDataset*(
+        const DataModel::DatasetId&)>;
+    void SetDatasetResolver(DatasetResolver resolver)
+    { datasetResolver_=std::move(resolver); }
+    [[nodiscard]] const DataModel::TypedDataset* ResolveDataset(
+        const DataResourceState& state) const noexcept
+    {
+        if(state.dataset)return &*state.dataset;
+        return state.datasetId&&datasetResolver_?datasetResolver_(*state.datasetId):nullptr;
+    }
     [[nodiscard]] std::optional<VisualNodeState> SnapshotVisual(
         const NodeId& nodeId) const;
     [[nodiscard]] std::optional<MatrixNodeState> SnapshotMatrix(
@@ -332,6 +400,33 @@ public:
     [[nodiscard]] std::size_t CompositeCount() const noexcept;
     [[nodiscard]] std::size_t TransitionCount() const noexcept;
 
+    // Host-free persistent-state inventory.  Project capture consumes these
+    // value maps instead of reaching into private Workflow implementation.
+    [[nodiscard]] const std::map<ResourceId, DataResourceState>&
+        DataResources() const noexcept { return dataResources_; }
+    [[nodiscard]] const std::map<NodeId, ResourceId>&
+        DataNodeResources() const noexcept { return dataNodeResources_; }
+    [[nodiscard]] const std::map<NodeId, VisualNodeState>&
+        VisualInstances() const noexcept { return visualInstances_; }
+    [[nodiscard]] const std::map<NodeId, MatrixNodeState>&
+        MatrixInstances() const noexcept { return matrixInstances_; }
+    [[nodiscard]] const std::map<NodeId, MatrixSourceNodeState>&
+        MatrixSourceInstances() const noexcept { return matrixSourceInstances_; }
+    [[nodiscard]] const std::map<NodeId, CompositeNodeState>&
+        CompositeInstances() const noexcept { return compositeInstances_; }
+    [[nodiscard]] const std::map<NodeId, TransitionNodeState>&
+        TransitionInstances() const noexcept { return transitionInstances_; }
+    [[nodiscard]] const std::map<NodeId,
+        std::shared_ptr<RelationSamplingNodeState>>&
+        RelationSamplingInstances() const noexcept
+    { return relationSamplingInstances_; }
+
+    // Used only after a replacement graph with matching identities has been
+    // fully constructed. The store object itself is not replaced, so runtime
+    // evaluators keep their valid pointer to this authority.
+    [[nodiscard]] bool RestorePersistentStateFrom(
+        const WorkflowInstanceStore& source);
+
 private:
     std::map<ResourceId, DataResourceState> dataResources_;
     std::map<NodeId, ResourceId> dataNodeResources_;
@@ -341,5 +436,8 @@ private:
     std::map<ResourceId, NodeId> matrixResourceNodes_;
     std::map<NodeId, CompositeNodeState> compositeInstances_;
     std::map<NodeId, TransitionNodeState> transitionInstances_;
+    std::map<NodeId, std::shared_ptr<RelationSamplingNodeState>>
+        relationSamplingInstances_;
+    DatasetResolver datasetResolver_;
 };
 }

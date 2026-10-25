@@ -144,11 +144,13 @@ struct AxisState
     std::int32_t showXAxisLabels = 1, showYAxisLabels = 1;
     std::int32_t labelColorMode = 0, titleColorMode = 0;
     std::int32_t xTitleEnabled = 0, yTitleEnabled = 0;
+    std::int32_t xPosition = 0, yPosition = 0, titlePosition = 0;
     std::uint32_t axisColor = 0x00ffffffu;
     std::uint32_t labelColor = 0x00ffffffu;
     std::uint32_t titleColor = 0x00ffffffu;
     double width = 3.0, opacity = 100.0, tickLength = 10.0;
     double labelSize = 13.0, titleSize = 15.0;
+    double xCustomValue = 0.0, yCustomValue = 0.0;
 };
 
 struct MeanState
