@@ -1,5 +1,13 @@
 # Windows 建置 / Windows build
 
+## GitHub Actions
+
+[Windows CI](.github/workflows/ci.yml) 會在開啟或更新 PR、推送至 `master` 或 `feat/ci_test` 時執行。工作流程進入預設分支後，也可從 **Actions → Windows CI → Run workflow** 手動執行。
+
+Debug 與 Release 各自建置 Windows x64 桌面程式、兩個外掛及測試，並執行完整 CTest（含 Core 與 Standalone 邊界檢查）。Release 另跑 `--completion-order`。失敗時可在對應組態的步驟查看錯誤輸出。CI 不會部署外掛或發布版本。
+
+## 本機建置 / Local build
+
 使用 Windows x64、Visual Studio 2026 Build Tools 的 C++ 桌面工作負載、Windows SDK 及 CMake。CMakeLists 宣告最低 3.20，實際版本還需支援所選 Visual Studio generator。下列命令從完整來源目錄執行，選用不存在的新輸出目錄。不要部署至 AviUtl2。英文環境命令相同。
 
 ```powershell

@@ -1,0 +1,49 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [master, feat/ci_test]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Windows x64 (${{ matrix.config }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: >-
+          cmake -S . -B "${{ runner.temp }}/build"
+          -G "Visual Studio 18 2026" -A x64 -DBUILD_TESTING=ON
+
+      - name: Build desktop, plugins and tests
+        run: >-
+          cmake --build "${{ runner.temp }}/build"
+          --config ${{ matrix.config }} --parallel 4
+
+      - name: Run CTest
+        run: >-
+          ctest --test-dir "${{ runner.temp }}/build"
+          -C ${{ matrix.config }} --output-on-failure --no-tests=error
+
+      - name: Verify statistical completion order
+        if: matrix.config == 'Release'
+        run: '& "${{ runner.temp }}/build/Release/StatisticalEngineTests.exe" --completion-order'
