@@ -1,4 +1,8 @@
 #include "Application/DashboardRenderer.h"
+#include "VisibleRange.h"
+#include "Application/ResearchPageJob.h"
+#include "Application/ChartProbe.h"
+#include "Application/ProjectSerializer.h"
 #include "Application/EditorApplicationServices.h"
 #include "ExploratoryChart.h"
 #include "EditorStateChartBuilder.h"
@@ -74,6 +78,246 @@ int main()
     for(std::uint32_t i=0;i<5;++i)five.cards.push_back({
         "card."+std::to_string(i),i,true,L"",EditorState{},{} });
     const auto fiveLayout=Application::ResolveDashboardLayout(five,1200,700);
+    auto research=five;
+    research.layout=Application::DashboardLayout::Research;
+    for(unsigned i=5;i<50;++i)research.cards.push_back({"card."+std::to_string(i),i,false,L"",EditorState{},{}});
+    for(auto& c:research.cards)c.visible=c.slot>=4&&c.slot<8;
+    research.cards[4].usesExplicitPlacement=true;
+    research.cards[4].placement={10,10,25,30};
+    auto visible=Application::ResolveDashboardLayout(research,1000,600,0,0);
+    Check(visible.size()==4&&visible[0].width==300&&visible[0].height==150,"Research page and custom grid");
+    {
+        Application::EditorStateSession editor;
+        Application::DatasetRegistry source;
+        Application::DatasetConsumerBindings refs;
+        Application::DatasetId ref{"research.data"};
+        Check(source.Create({ref,L"Test",1,Dataset("research.data",2,3),{}}).Succeeded(),"Board source");
+        for(auto& card:research.cards){card.mapping=Mapping();refs.dashboardCards[card.stableId]=ref;}
+        Check(editor.CommitDocument(editor.State(),editor.DatasetChart(),research,source,refs).Applied(),"Research board document transaction");
+        {
+            using namespace Application;
+            EditorStateSession s;
+            auto data=Dataset("research.data",2,3);
+            data.columns[0]={"x","X",DataModel::DatasetColumnRole::IndependentVariable,DataModel::DatasetValueType::Numeric};
+            data.rows[0].cells[0]=DataModel::DatasetCell::Finite(1);
+            data.rows[1].cells[0]=DataModel::DatasetCell::Finite(2);
+            auto ds=source;
+            Check(ds.Replace(*ds.Capture(ref),data).Succeeded(),"Pair data");
+            auto pairs=research;DatasetConsumerBindings b;
+            for(auto& c:pairs.cards){
+                c.stableId="pairs."+std::to_string(c.slot);b.dashboardCards[c.stableId]=ref;
+                c.mapping.categoryColumnId.clear();c.mapping.xColumnId="x";
+            }
+            Check(s.CommitDocument(s.State(),s.DatasetChart(),pairs,ds,b).Applied(),"Pair fixture");
+            ResearchPageJob first(s,0),cancelled(s,2),old(s,2);
+            cancelled.cancel();cancelled.run();Check(!cancelled.publish(s).Applied(),"Cancelled selection");
+            first.run();old.run();
+            Check(first.publish(s).Applied()&&!old.publish(s).Applied(),"Latest validated page");
+            const auto& card=pairs.cards.front();
+            const auto pageKey=first.rasterKey(s);
+            auto cached=first.find(s,card,ref);
+            Check(cached && cached->IsReady(),"Shared validation projection");
+            ResearchPageJob next(s,1);next.run();
+            Check(next.publish(s).Applied(),"Second validated page");
+            next.carry(first);
+            ResearchPageJob revisit(s,0);
+            // A pointer to the old map is not a durable result contract.
+            auto baseline=cached?*cached:DataModel::ResolvedChartPresentation{};
+            Check(revisit.reuse(first)&&revisit.publish(s).Applied(),"Validated page revisit");
+            Check(pageKey && revisit.rasterKey(s)==pageKey && !next.rasterKey(s),"Only same page raster identity");
+            revisit.carry(next);
+            data.rows[0].cells[1]=DataModel::DatasetCell::Finite(42);
+            Check(ds.Replace(*ds.Capture(ref),data).Succeeded(),"Versioned edit");
+            Check(s.CommitDatasetRegistry(ds,b).Applied()&&!first.find(s,card,ref),"Invalidate on edit");
+            ResearchPageJob stale(s,1);
+            Check(!stale.reuse(next)&&!revisit.find(s,card,ref)&&!revisit.rasterKey(s),"No carry across Dataset edit");
+            const auto unchanged=s.Revision();
+            ResearchPageJob refresh(s),aborted(s),expired(s);
+            aborted.cancel();aborted.run();expired.run();
+            Check(!aborted.acceptRefresh(s)&&!refresh.acceptRefresh(s),"No incomplete view");
+            refresh.run();
+            Check(!refresh.publish(s).Applied()&&refresh.acceptRefresh(s)&&!refresh.acceptRefresh(s)&&
+                s.Revision()==unchanged&&refresh.find(s,card,ref)&&*refresh.find(s,card,ref)!=baseline,
+                "Updated visible projections have no history entry");
+            ResearchPageJob updated(s,0);updated.run();
+            Check(updated.publish(s).Applied() && updated.find(s,card,ref) &&
+                *updated.find(s,card,ref)!=baseline,"Refresh changed projection");
+            Check(s.Undo()&&!updated.find(s,card,ref)&&!refresh.find(s,card,ref)&&!expired.acceptRefresh(s)&&s.Redo(),"No stale history hit");
+        }
+        for(int cycle=0;cycle<3;++cycle){
+            Check(editor.CommitResearchPage("card.49").Applied()&&editor.Dashboard()->cards[49].visible,"Last partial page");
+            Check(editor.CommitResearchPage(research.cards[4].stableId).Applied()&&!editor.Dashboard()->cards[49].visible,"Return to checked page");
+        }
+        Check(editor.Undo()&&editor.Dashboard()->cards[49].visible&&editor.Redo(),"Page history");
+        Check(editor.CommitResearchPage("card.49").Applied()&&editor.CommitResearchPage(research.cards[4].stableId).Applied(),"Revalidate after history");
+        auto broken=research;
+        broken.cards[49].mapping.yColumnId="deleted";
+        Check(editor.CommitDocument(editor.State(),editor.DatasetChart(),broken,source,refs).Applied(),"Edit hidden mapping");
+        const auto rev=editor.Revision();
+        Check(!editor.CommitResearchPage("card.49").Applied()&&!editor.CommitResearchPage("unknown").Applied()&&editor.Revision()==rev,"Never reuse validation across edits");
+        Check(editor.Undo(),"Restore valid mapping");
+        Application::WorkflowDocumentController flow{Workflow::WorkflowId{"research"}};
+        auto snap=Application::CaptureBasicSDocument(editor,flow);
+        Application::BasicSDocumentSnapshot restored;
+        std::vector<std::byte> bytes;
+        Check(Application::ProjectSerializer::EncodeCompatible(snap,26,bytes).IsSuccess() &&
+            Application::ProjectSerializer::Decode(bytes,restored).IsSuccess() &&
+            restored.datasetBindings.halfLife==Application::HalfLifeBinding{}, "Legacy ICIA defaults");
+        auto& model=snap.datasetBindings.halfLife;
+        model.period=2;model.unit=L"days";model.labels[0]=L"half";
+        model.points.push_back({1.5,35.355339,true,false,model.nextId++});
+        Check(!Application::ProjectSerializer::EncodeCompatible(snap,26,bytes).IsSuccess(),"No lossy ICIA downgrade");
+        Check(Application::ProjectSerializer::Encode(snap,bytes).IsSuccess() &&
+            Application::ProjectSerializer::Decode(bytes,restored).IsSuccess() &&
+            restored.datasetBindings.halfLife==model,"ICIA round trip");
+        model.points.push_back(model.points.front());
+        Check(!Application::ProjectSerializer::Encode(snap,bytes).IsSuccess(),"Duplicate pin rejected");
+        model.points.pop_back();
+        {
+            using namespace Research::ICIA;
+            auto normal=Research::ICIA::model(true,0,1);
+            QueryRequest request{normal.key,normal.revision,0.24197072451914337,true};
+            Check(inspect(normal,request,false).status==QueryStatus::Denied,"No permission");
+            auto reply=inspect(normal,request,true);
+            Check(reply.status==QueryStatus::Ok&&reply.density,"Density query contract");
+            auto roots=reply.hits;
+            ++request.revision;
+            Check(inspect(normal,request,true).status==QueryStatus::Stale,"Stale contract");
+            Check(inspect(normal,{normal.key,1,0,true},true).status==QueryStatus::NoHit,"PDF no finite crossing");
+            Check(inspect(normal,{normal.key,1,normal.peak,true},true).hits.size()==1,"PDF tangent");
+            Check(roots.size()==2&&std::abs(roots[0].x+1)<1e-12&&std::abs(roots[1].x-1)<1e-12,"Both PDF intersections");
+            auto decay=Research::ICIA::model(false,100,1);
+            Check(std::abs(decay.query(1.5,false)[0].y-35.35533905932738)<1e-11&&
+                std::abs(decay.query(1,true)[0].x-6.643856189774724)<1e-12,"Analytic beyond viewport");
+            auto data=*source.Resolve(ref);
+            for(auto& row:data.dataset.rows)row.cells[0]=DataModel::DatasetCell::Finite(double(row.stableId));
+            Application::ProbeSource key{"dashboard:card.4",ref.value,"category","value","scatter"};
+            auto points=samples(key,data,Kind::Discrete);
+            {
+                Rendering::VisibleRange limits{-2,2,-3,3};
+                Rendering::RangeCounts count;
+                for(auto [x,y]:std::vector<std::pair<double,double>>{{0,0},{-2,3},{2,-3},{-1e12,1e15},{1e12,-1e15}})
+                    count.account(limits,x,y);
+                Check(count.total==5&&count.outside==2&&count.lowX==1&&count.highX==1&&
+                    count.lowY==1&&count.highY==1,"Unique outside count, inclusive edges and directions");
+                double a=-100,b=-100,c=100,d=100;
+                Check(limits.clip(a,b,c,d)&&a==-2&&c==2&&std::abs(b+2)<1e-12&&std::abs(d-2)<1e-12,"Crossing segment");
+                auto cropped=snap;
+                Check(Application::ProjectSerializer::EncodeCompatible(cropped,29,bytes).IsSuccess()&&
+                    Application::ProjectSerializer::Decode(bytes,restored).IsSuccess()&&
+                    restored.datasetBindings.probes.ranges.empty(),"Legacy viewport defaults");
+                cropped.datasetBindings.probes.ranges.push_back({key,1.5,2.5,-3,3});
+                Check(!Application::ProjectSerializer::EncodeCompatible(cropped,29,bytes).IsSuccess(),"Refuse lost bounds");
+                Check(Application::ProjectSerializer::Encode(cropped,bytes).IsSuccess()&&
+                    Application::ProjectSerializer::Decode(bytes,restored).IsSuccess()&&
+                    restored.datasetBindings.probes.ranges==cropped.datasetBindings.probes.ranges&&
+                    restored.datasets==snap.datasets&&points.query(1,false).at(0).y==2,"Range independent of source and query");
+                cropped.datasetBindings.probes.ranges.front().right=1.5;
+                Check(!Application::ProjectSerializer::Encode(cropped,bytes).IsSuccess(),"Reject collapsed range");
+            }
+            Check(points.query(1.5,false).empty(),"Discrete gap");
+            auto gap=data;
+            gap.dataset.rows[0].cells[0].status=DataModel::DatasetCellStatus::Missing;
+            auto subset=samples(key,gap,Kind::Discrete);
+            auto excluded=inspect(subset,{key,subset.revision,1,false},true);
+            Check(excluded.status==QueryStatus::NoHit&&excluded.excludedPairs==1,"Report pair exclusions");
+            bool refused=false;
+            try{(void)samples(key,gap,Kind::Linear);}catch(const std::invalid_argument&){refused=true;}
+            Check(refused,"Never bridge missing points");
+            Check(samples(key,data,Kind::Linear).query(1.5,false).at(0).y==2.5,"Linear");
+            auto step=samples(key,data,Kind::Step);
+            Check(step.query(1.5,false).at(0).y==2&&step.query(2,true).at(0).throughX==2&&step.query(3,false).empty(),"Step support");
+            Application::LiveDocumentController live(editor,flow);
+            Application::ChartProbe pin{decay.key,1,0,1.5,35.35533905932738,L"fixed"};
+            auto epoch=live.Revision();
+            Check(edit(live,epoch,decay,Action::Add,pin,false).status==Status::Denied,"Denied");
+            auto saved=edit(live,epoch,decay,Action::Add,pin,true);
+            Check(saved.status==Status::Applied,"Document pin");
+            Check(edit(live,epoch,decay,Action::Add,pin,true).status==Status::Stale,"Stale");
+            pin.id=saved.id;pin.anchor="ratio";pin.y=.5;
+            Check(edit(live,live.Revision(),decay,Action::Change,pin,true).status==Status::Applied,"Dynamic condition");
+            Check(Research::ICIA::model(false,100,2).locate(pin).at(0).x==2,"Live ratio");
+            Check(edit(live,live.Revision(),decay,Action::Lock,pin,true).status==Status::Applied&&
+                edit(live,live.Revision(),decay,Action::Remove,pin,true).status==Status::Locked&&
+                edit(live,live.Revision(),decay,Action::Lock,pin,true).status==Status::Applied,"Lock enforced");
+            Application::ChartProbe pdfMark{normal.key,normal.revision,0,0,request.coordinate,L"PDF"};
+            pdfMark.anchor="y";
+            Check(edit(live,live.Revision(),normal,Action::Add,pdfMark,true).status==Status::Applied,"Pin both PDF roots");
+            auto document=live.Capture();
+            Check(!Application::ProjectSerializer::EncodeCompatible(document,27,bytes).IsSuccess(),"No pin loss");
+            Check(Application::ProjectSerializer::Encode(document,bytes).IsSuccess()&&
+                Application::ProjectSerializer::Decode(bytes,restored).IsSuccess()&&
+                restored.datasetBindings.probes==document.datasetBindings.probes,"Probe round trip");
+            Check(normal.locate(restored.datasetBindings.probes.items.back()).size()==2,"PDF markers restored");
+            Check(live.Undo(),"Undo density pin");
+            Check(edit(live,live.Revision(),decay,Action::Remove,pin,true).status==Status::Applied&&
+                live.Undo()&&live.Capture().datasetBindings.probes.items.size()==1&&live.Redo(),"Remove and history");
+            Check(Application::ProjectSerializer::EncodeCompatible(snap,27,bytes).IsSuccess()&&
+                Application::ProjectSerializer::Decode(bytes,restored).IsSuccess()&&
+                restored.datasetBindings.probes.items.empty(),"Read 27");
+        }
+        {
+            Application::EditorStateSession store;
+            Application::WorkflowDocumentController graph{Workflow::WorkflowId{"probe"}};
+            Application::LiveDocumentController live(store,graph);
+            auto change=[&](bool remove){
+                return live.BeginTransaction("test source").Succeeded()&&live.PrepareTransaction(
+                    [&](auto& doc,std::wstring&){
+                        if(remove){doc.dashboard.reset();doc.datasetBindings.dashboardCards.clear();return true;}
+                        auto d=Dataset("research.data",2,3);
+                        d.columns[0].categories.clear();d.columns[0].valueType=DataModel::DatasetValueType::Numeric;
+                        for(auto& row:d.rows)row.cells[0]=DataModel::DatasetCell::Finite(double(row.stableId));
+                        if(!doc.datasets.Resolve(ref)&&!doc.datasets.Create({ref,L"Test",1,d,{}}).Succeeded())return false;
+                        Application::DashboardState board;
+                        auto mapping=Mapping();mapping.xColumnId="category";mapping.categoryColumnId.clear();
+                        board.cards.push_back({"probe",0,true,L"Source",EditorState{},mapping});
+                        board.cards[0].chart.chartType=2;
+                        doc.dashboard=board;doc.datasetBindings.dashboardCards["probe"]=ref;
+                        return true;
+                    }).Succeeded()&&live.CommitTransaction().Succeeded();
+            };
+            if(change(false)){
+                using namespace Research::ICIA;
+                auto doc=live.Capture();
+                auto v=samples({"card:probe",ref.value,"category","value","scatter"},*doc.datasets.Resolve(ref),Kind::Discrete);
+                Application::ChartProbe mark{v.key,v.revision,0,1,2,L"A"};
+                Check(edit(live,live.Revision(),v,Action::Add,mark,true).status==Status::Applied,"Board mark");
+                auto current=[&]{return live.Capture().datasetBindings.probes.items.at(0).source;};
+                Check(change(true)&&current()!=v.key&&live.Undo()&&current()==v.key&&live.Redo()&&
+                    change(false)&&current()!=v.key,"Removed chart identity must stay detached on reuse");
+            }else Check(false,"Create test scatter");
+        }
+        snap.datasetBindings.halfLife={};
+        Check(Application::ProjectSerializer::EncodeCompatible(snap,28,bytes).IsSuccess() &&
+              Application::ProjectSerializer::Decode(bytes,restored).IsSuccess() &&
+              restored.dashboard->cards.at(4).content==Application::BoardContent::Chart,"Legacy board defaults");
+        auto mixed=snap;
+        auto& cards=mixed.dashboard->cards;
+        using Application::BoardContent;
+        cards[4].content=BoardContent::Note;
+        cards[4].annotation=L"Research \u7814\u7a76";
+        cards[5].content=BoardContent::Math;
+        cards[5].annotation=L"x\u00b2";
+        cards[6].content=BoardContent::Table;
+        cards[6].mapping.xColumnId="category";
+        cards[7].content=BoardContent::Value;
+        Check(!Application::ProjectSerializer::Encode(mixed,bytes).IsSuccess(),"Value requires row identity");
+        cards[7].valueRow=1;
+        Check(!Application::ProjectSerializer::EncodeCompatible(mixed,28,bytes).IsSuccess(),"No mixed board downgrade");
+        Check(Application::ProjectSerializer::Encode(mixed,bytes).IsSuccess() &&
+              Application::ProjectSerializer::Decode(bytes,restored).IsSuccess() &&
+              restored.dashboard && restored.dashboard->cards.size()==cards.size() &&
+              restored.dashboard->cards[4].annotation==cards[4].annotation &&
+              restored.dashboard->cards[5].content==BoardContent::Math &&
+              restored.dashboard->cards[5].annotation==cards[5].annotation &&
+              restored.dashboard->cards[6].content==BoardContent::Table &&
+              restored.dashboard->cards[7].valueRow==cards[7].valueRow,"Mixed research page round trip");
+        Check(!Application::ProjectSerializer::EncodeCompatible(snap,25,bytes).IsSuccess(),"Refuse older board format");
+        Check(Application::ProjectSerializer::Encode(snap,bytes).IsSuccess()&&
+            Application::ProjectSerializer::Decode(bytes,restored).IsSuccess()&&restored.dashboard&&
+            restored.dashboard->cards.size()==50&&restored.dashboard->cards[4].placement==research.cards[4].placement&&
+            !restored.dashboard->cards[0].visible,"Persist research placements and visible page");
+    }
     Check(fiveLayout.size()==5&&fiveLayout[0].y==fiveLayout[2].y&&
         fiveLayout[3].y>fiveLayout[0].y&&fiveLayout[3].width>fiveLayout[0].width,
         "three-above/two-below preset must use deterministic grid spans");

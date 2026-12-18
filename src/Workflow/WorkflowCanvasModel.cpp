@@ -9,6 +9,7 @@
 #include "Workflow/VisualModifierWorkflowNode.h"
 #include "Workflow/TransitionWorkflowNode.h"
 #include "Workflow/RelationSamplingWorkflowNode.h"
+#include "Workflow/DatasetAnalysisWorkflowNode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -213,6 +214,34 @@ WorkflowCanvasModel::FindRelationSamplingState(const NodeId& nodeId) const noexc
     return instanceStore_.FindRelationSampling(nodeId);
 }
 
+bool WorkflowCanvasModel::ConfigureDatasetTransformation(const NodeId& nodeId,
+    DataModel::TransformationPipeline pipeline)
+{
+    auto state = instanceStore_.FindDatasetTransformation(nodeId);
+    std::string diagnostic;
+    if (!state || !DataModel::ValidateTransformationPipeline(pipeline, diagnostic))
+        return false;
+    state->pipeline = std::move(pipeline);
+    ++state->revision;
+    return runtime_.MarkNodeDirty(nodeId);
+}
+
+bool WorkflowCanvasModel::ConfigureDatasetStatistics(const NodeId& nodeId,
+    std::string columnId, std::vector<double> percentiles,
+    DataModel::MissingValuePolicy missingPolicy)
+{
+    auto state = instanceStore_.FindDatasetStatistics(nodeId);
+    if (!state || columnId.empty() || percentiles.empty() ||
+        std::any_of(percentiles.begin(), percentiles.end(), [](double value)
+        { return !std::isfinite(value) || value < 0.0 || value > 1.0; }))
+        return false;
+    state->columnId = std::move(columnId);
+    state->percentiles = std::move(percentiles);
+    state->missingPolicy = missingPolicy;
+    ++state->revision;
+    return runtime_.MarkNodeDirty(nodeId);
+}
+
 std::optional<NodeId> WorkflowCanvasModel::CreateNode(
     WorkflowNodeFactoryKind kind, WorkflowPoint worldPosition)
 {
@@ -262,6 +291,38 @@ std::optional<NodeId> WorkflowCanvasModel::CreateNode(
             (void)instanceStore_.RemoveNode(nodeId);
             return std::nullopt;
         }
+        presentations_.emplace(nodeId,
+            NodePresentation{nodeId, worldPosition, 220.0, 120.0});
+        return nodeId;
+    }
+    if (kind == WorkflowNodeFactoryKind::DatasetTransformation)
+    {
+        const auto ordinal = nextDatasetTransformationId_ - 1;
+        auto state = std::make_shared<DatasetTransformationNodeState>();
+        state->pipeline.stableId = "workflow.transform." + std::to_string(ordinal);
+        state->pipeline.sourceDatasetId = DataModel::DatasetId{"workflow.input"};
+        state->pipeline.outputDatasetId = DataModel::DatasetId{
+            state->pipeline.stableId + ".output"};
+        state->pipeline.outputDisplayName = L"Transformed Dataset";
+        if (instanceStore_.RegisterDatasetTransformationNode(nodeId, state) !=
+                InstanceStateError::None ||
+            !RegisterDatasetTransformationWorkflowNode(runtime_, nodeId, state,
+                "Transform Dataset", "Transform Dataset " + std::to_string(ordinal)))
+        { (void)instanceStore_.RemoveNode(nodeId); return std::nullopt; }
+        presentations_.emplace(nodeId,
+            NodePresentation{nodeId, worldPosition, 220.0, 120.0});
+        return nodeId;
+    }
+    if (kind == WorkflowNodeFactoryKind::DatasetStatistics)
+    {
+        const auto ordinal = nextDatasetStatisticsId_ - 1;
+        auto state = std::make_shared<DatasetStatisticsNodeState>();
+        if (instanceStore_.RegisterDatasetStatisticsNode(nodeId, state) !=
+                InstanceStateError::None ||
+            !RegisterDatasetStatisticsWorkflowNode(runtime_, nodeId, state,
+                "Descriptive Statistics", "Descriptive Statistics " +
+                    std::to_string(ordinal)))
+        { (void)instanceStore_.RemoveNode(nodeId); return std::nullopt; }
         presentations_.emplace(nodeId,
             NodePresentation{nodeId, worldPosition, 220.0, 120.0});
         return nodeId;
@@ -428,6 +489,9 @@ WorkflowPoint WorkflowCanvasModel::AvailableInsertionPosition(
         width = 220.0, height = 190.0;
     else if (kind == WorkflowNodeFactoryKind::RelationSampling)
         width = 220.0, height = 120.0;
+    else if (kind == WorkflowNodeFactoryKind::DatasetTransformation ||
+        kind == WorkflowNodeFactoryKind::DatasetStatistics)
+        width = 220.0, height = 120.0;
 
     const double horizontalStep = width + 24.0;
     const double verticalStep = height + 24.0;
@@ -489,6 +553,10 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
         else if (source->TypeIdentity() == "transition") kind = WorkflowNodeFactoryKind::Transition;
         else if (source->TypeIdentity() == "relation-sampling")
             kind = WorkflowNodeFactoryKind::RelationSampling;
+        else if (source->TypeIdentity() == "dataset-transform")
+            kind = WorkflowNodeFactoryKind::DatasetTransformation;
+        else if (source->TypeIdentity() == "dataset-statistics")
+            kind = WorkflowNodeFactoryKind::DatasetStatistics;
         else return {};
         const auto* sourceData = source->Data()
             ? instanceStore_.FindData(source->Data()->resourceId) : nullptr;
@@ -944,13 +1012,16 @@ ConnectionValidation WorkflowCanvasModel::CompleteConnectionDrag(
         // resolved by every consumer of the same canonical resource.
         const DataResourceState* source =
             instanceStore_.FindDataForNode(origin.nodeId);
-        if (!source || source->RuntimeType() != ValueType::Dataset ||
+        if (source && (source->RuntimeType() != ValueType::Dataset ||
             instanceStore_.BindVisualData(nodeId, source->resourceId) !=
-                InstanceStateError::None)
+                InstanceStateError::None))
         {
             (void)runtime_.RemoveConnection(connectionId);
             return {ConnectionError::IncompatibleDataType};
         }
+        // Derived Dataset producers (transformation/relation sampling) own no
+        // DataResourceState. Their immutable RuntimeValue is consumed directly;
+        // the Chart retains only its consumer-owned mapping.
     }
     else if (targetNode && (targetNode->TypeIdentity() == "chart" ||
         targetNode->TypeIdentity() == "visual"))
@@ -1250,6 +1321,12 @@ std::string WorkflowCanvasModel::NextNodeId(WorkflowNodeFactoryKind kind)
     if (kind == WorkflowNodeFactoryKind::RelationSampling)
         return "workflow.relation.sampling." +
             std::to_string(nextRelationSamplingId_++);
+    if (kind == WorkflowNodeFactoryKind::DatasetTransformation)
+        return "workflow.dataset.transform." +
+            std::to_string(nextDatasetTransformationId_++);
+    if (kind == WorkflowNodeFactoryKind::DatasetStatistics)
+        return "workflow.dataset.statistics." +
+            std::to_string(nextDatasetStatisticsId_++);
     return "workflow.output." + std::to_string(nextOutputId_++);
 }
 

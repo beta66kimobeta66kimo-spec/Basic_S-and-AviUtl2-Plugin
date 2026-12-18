@@ -7,10 +7,12 @@
 #include "Workflow/WorkflowPreviewGeometry.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
 #include "Workflow/WorkflowNodeLibrary.h"
+#include "Workflow/WorkflowInspectorPresentation.h"
 #include "Workflow/WorkflowPresentationHistory.h"
 #include "Workflow/WorkflowPresentationPersistence.h"
 #include "Workflow/WorkflowDocumentSnapshot.h"
 #include "Workflow/DataWorkflowNode.h"
+#include "Workflow/DatasetAnalysisWorkflowNode.h"
 #include "Workflow/OutputWorkflowNode.h"
 #include "Workflow/VisualModifierWorkflowNode.h"
 #include "Workflow/VisualModifierDraft.h"
@@ -24,6 +26,7 @@
 #include "MatrixEditorLayout.h"
 #include "MathematicalRelation.h"
 #include "UIStrings.h"
+#include "Statistics.h"
 
 #include <algorithm>
 #include <array>
@@ -649,9 +652,9 @@ void TestWorkflowWindowClientLayout()
     const auto oneButton = CalculateWorkflowWindowLayout(760, 180, 1.0, 1);
     const auto twoButtons = CalculateWorkflowWindowLayout(760, 180, 1.0, 2);
     Require(oneButton.upperAction.Width() == 0 &&
-        oneButton.lowerAction.Height() == 30 && oneButton.lowerAction.bottom == 168,
+        oneButton.lowerAction.Height() == WorkspaceUI::Metrics.controlHeight && oneButton.lowerAction.bottom == 168,
         "single action remains bottom anchored inside a short client");
-    Require(twoButtons.upperAction.Height() == 30 &&
+    Require(twoButtons.upperAction.Height() == WorkspaceUI::Metrics.controlHeight &&
         twoButtons.upperAction.bottom <= twoButtons.lowerAction.top &&
         twoButtons.lowerAction.bottom == 168,
         "entire two-button action stack remains inside a short client");
@@ -1847,6 +1850,7 @@ void TestWorkflowLegacyMigrationAndNodeLibrary()
         NodeLibraryCategory::Analysis);
     Require(dataKinds == std::vector<WorkflowNodeFactoryKind>{
             WorkflowNodeFactoryKind::Data,
+            WorkflowNodeFactoryKind::DatasetTransformation,
             WorkflowNodeFactoryKind::MatrixSource,
             WorkflowNodeFactoryKind::MatrixOperation} &&
         visualKinds == std::vector<WorkflowNodeFactoryKind>{
@@ -1854,9 +1858,10 @@ void TestWorkflowLegacyMigrationAndNodeLibrary()
             WorkflowNodeFactoryKind::Function,
             WorkflowNodeFactoryKind::Heatmap} &&
         analysisKinds == std::vector<WorkflowNodeFactoryKind>{
+            WorkflowNodeFactoryKind::DatasetStatistics,
             WorkflowNodeFactoryKind::StatisticalAnalysis,
             WorkflowNodeFactoryKind::RelationSampling},
-        "Node Library exposes Statistical Analysis and typed Relation Sampling");
+        "Node Library exposes typed transformation and statistical analysis nodes");
 
     const auto full = CalculateNodeLibraryLayout(180, 96, library, 9999);
     Require(full.maximumScroll > 0 &&
@@ -3618,6 +3623,17 @@ void TestWorkflowOrganizationAndRouting()
         "selected Curve Manual editor scene contains control guides");
     editorOptions.target = WorkflowPresentationTarget::Export;
     const auto exportScene = BuildWorkflowScene(model, editorOptions);
+    editorOptions.tokens=&WorkspaceUI::LightDesignTokens;
+    const auto themedExport=BuildWorkflowScene(model,editorOptions);
+    Require(themedExport.commands.size()==exportScene.commands.size(),"UI theme leaves export geometry unchanged");
+    for(std::size_t i=0;i<exportScene.commands.size();++i)
+        Require(themedExport.commands[i].color==exportScene.commands[i].color,"UI theme cannot override exported document colors");
+    editorOptions.target=WorkflowPresentationTarget::Editor;
+    const auto lightEditor=BuildWorkflowScene(model,editorOptions);
+    Require(std::any_of(lightEditor.commands.begin(),lightEditor.commands.end(),[](const auto& command){
+        return command.role==WorkflowSceneRole::Node&&command.primitive==WorkflowScenePrimitive::FilledRectangle&&
+            command.color.red==243&&command.color.green==242&&command.color.blue==246;
+    }),"Editor node surface follows shared light theme");
     Require(std::none_of(exportScene.commands.begin(), exportScene.commands.end(),
         [](const auto& command) { return command.role == WorkflowSceneRole::RouteGuide ||
             command.role == WorkflowSceneRole::RouteHandle; }),
@@ -4135,6 +4151,292 @@ void TestDatasetAdditionalValueChoiceSemantics()
         unavailable[1].displayName == "Unavailable [removed.measure]",
         "an unavailable persisted value ID stays visible for explicit repair");
 }
+
+void TestWorkflowInspectorPresentation()
+{
+    WorkflowRuntime runtime;
+    WorkflowInstanceStore store;
+    DataModel::TypedDataset dataset;
+    dataset.sourceId = "inspector.dataset";
+    dataset.originalObservationCount = 4;
+    dataset.columns = {
+        {"year", "Year", DataModel::DatasetColumnRole::IndependentVariable,
+            DataModel::DatasetValueType::Numeric},
+        {"region", "Region", DataModel::DatasetColumnRole::Value,
+            DataModel::DatasetValueType::Categorical, std::nullopt,
+            {{"north", "North"}, {"south", "South"}}},
+        {"value", "Value", DataModel::DatasetColumnRole::Value,
+            DataModel::DatasetValueType::Numeric},
+        {"note", "Note", DataModel::DatasetColumnRole::Value,
+            DataModel::DatasetValueType::Textual}};
+    dataset.rows = {
+        {1, {DataModel::DatasetCell::Finite(2024),
+            DataModel::DatasetCell::Category("north"),
+            DataModel::DatasetCell::Finite(12), DataModel::DatasetCell::Text("A")}},
+        {2, {DataModel::DatasetCell::Finite(2025),
+            DataModel::DatasetCell::Category("south"),
+            DataModel::DatasetCell::Missing(), DataModel::DatasetCell::Text("B")}},
+        {3, {DataModel::DatasetCell::Finite(2026),
+            DataModel::DatasetCell::Category("north"),
+            DataModel::DatasetCell::Finite(18), DataModel::DatasetCell::Text("C")}},
+        {4, {DataModel::DatasetCell::Finite(2027),
+            DataModel::DatasetCell::Category("south"),
+            DataModel::DatasetCell::Finite(20), DataModel::DatasetCell::Text("D")}}};
+    const NodeId nodeId{"inspector.data"};
+    const ResourceId resourceId{"inspector.resource"};
+    Require(RegisterDatasetWorkflowNode(runtime, store, nodeId, resourceId,
+        dataset), "inspector fixture registers through canonical Dataset resource");
+    const WorkflowNode* node = runtime.Graph().FindNode(nodeId);
+    Require(node != nullptr, "inspector fixture node exists");
+    const auto before = ResolveWorkflowInspectorPresentation(*node,
+        runtime.Status(nodeId), store, nullptr, 3, 2);
+    Require(before.execution == WorkflowInspectorExecutionState::Dirty &&
+        before.inputs.empty() && before.outputs.size() == 1 &&
+        before.outputs.front().type == ValueType::Dataset,
+        "inspector reflects real runtime state and typed ports");
+    Require(before.dataset && before.dataset->resourceId == resourceId &&
+        before.dataset->rowCount == 4 && before.dataset->columnCount == 4 &&
+        before.dataset->columnsTruncated && before.dataset->rowsTruncated &&
+        before.dataset->columnNames ==
+            std::vector<std::string>{"Year", "Region", "Value"} &&
+        before.dataset->rows[0][1] == "North" &&
+        before.dataset->rows[1][1] == "South" &&
+        before.dataset->rows[1][2] == "<missing>",
+        "inspector creates a bounded Dataset preview with display labels and stable identity");
+    Require(store.FindData(resourceId)->dataset == dataset,
+        "derived inspector projection never mutates canonical Dataset state");
+
+    const NodeId consumerId{"inspector.consumer"};
+    WorkflowNode consumer{consumerId, "chart", "Chart", "Chart"};
+    Require(consumer.AddPort({PortId{"dataset.in"}, consumerId,
+        PortDirection::Input, ValueType::Dataset, true}) &&
+        runtime.AddNode(std::move(consumer)) == NodeAddError::None &&
+        runtime.AddConnection({ConnectionId{"inspector.connection"}, nodeId,
+            kDataDatasetOutputPortId, consumerId, PortId{"dataset.in"}}).IsValid(),
+        "inspector fixture connects a typed downstream consumer");
+    const WorkflowNode* consumerNode = runtime.Graph().FindNode(consumerId);
+    const auto downstream = ResolveWorkflowInspectorPresentation(*consumerNode,
+        runtime.Status(consumerId), store, &runtime.Graph(), 2, 1);
+    Require(downstream.dataset && downstream.dataset->input &&
+        downstream.dataset->resourceId == resourceId,
+        "downstream inspector identifies its bounded Dataset preview as input");
+
+    const auto execution = runtime.Execute(nodeId);
+    Require(execution.IsSuccess(), "inspector fixture evaluates");
+    const auto after = ResolveWorkflowInspectorPresentation(*node,
+        runtime.Status(nodeId), store);
+    Require(after.execution == WorkflowInspectorExecutionState::Succeeded,
+        "inspector status follows actual evaluator completion");
+}
+
+void TestDatasetTransformAndStatisticsWorkflow()
+{
+    DataModel::TypedDataset dataset;
+    dataset.sourceId = "source.dataset";
+    dataset.originalObservationCount = 3;
+    dataset.columns = {
+        {"x", "Year", DataModel::DatasetColumnRole::IndependentVariable,
+            DataModel::DatasetValueType::Numeric},
+        {"y", "Sales", DataModel::DatasetColumnRole::DependentVariable,
+            DataModel::DatasetValueType::Numeric}};
+    dataset.rows = {
+        {10, {DataModel::DatasetCell::Finite(2024),
+            DataModel::DatasetCell::Finite(10)}},
+        {20, {DataModel::DatasetCell::Finite(2025),
+            DataModel::DatasetCell::Missing()}},
+        {30, {DataModel::DatasetCell::Finite(2026),
+            DataModel::DatasetCell::Finite(20)}}};
+    Require(dataset.IsValid(), "workflow analytical fixture is a valid Dataset");
+
+    WorkflowCanvasModel model(WorkflowId{"workflow.dataset.analysis"});
+    const auto source = model.CreateDatasetNode(dataset, {0, 0});
+    const auto transform = model.CreateNode(
+        WorkflowNodeFactoryKind::DatasetTransformation, {260, 0});
+    const auto statistics = model.CreateNode(
+        WorkflowNodeFactoryKind::DatasetStatistics, {520, 0});
+    const auto chart = model.CreateNode(WorkflowNodeFactoryKind::Chart, {780, 0});
+    Require(source && transform && statistics && chart,
+        "typed transformation and statistics nodes are user-creatable");
+    Require(model.Session().SetActiveNode(*statistics).IsSuccess() &&
+        model.Session().Current().editorTarget == EditorTarget::Inspector,
+        "typed statistical nodes are selectable through the real Canvas session");
+    auto transformState = model.InstanceStore().FindDatasetTransformation(*transform);
+    auto statisticsState = model.InstanceStore().FindDatasetStatistics(*statistics);
+    Require(transformState && statisticsState,
+        "typed analytical node configuration has one canonical state owner");
+    DataModel::TransformationStep step;
+    step.stableId = "double-sales";
+    step.kind = DataModel::TransformationStepKind::ScaleOffset;
+    step.columnIds = {"y"};
+    step.outputColumnId = "y2";
+    step.outputDisplayName = "Sales x2";
+    step.scale = 2.0;
+    auto pipeline = transformState->pipeline;
+    pipeline.steps = {step};
+    Require(model.ConfigureDatasetTransformation(*transform, pipeline) &&
+        model.ConfigureDatasetStatistics(*statistics, "y2", {0.25, 0.5, 0.75},
+            DataModel::MissingValuePolicy::Exclude),
+        "analytical configuration validates and invalidates through one controller");
+
+    Require(model.BeginConnectionDrag(*source, kDataDatasetOutputPortId) &&
+        model.CompleteConnectionDrag(*transform,
+            kDatasetTransformInputPortId).IsValid() &&
+        model.BeginConnectionDrag(*transform, kDatasetTransformOutputPortId) &&
+        model.CompleteConnectionDrag(*statistics,
+            kDatasetStatisticsInputPortId).IsValid(),
+        "Dataset -> Transform -> Statistics uses explicit typed ports");
+    Require(model.BeginConnectionDrag(*statistics,
+            kDatasetStatisticsOutputPortId) &&
+        !model.CompleteConnectionDrag(*chart,
+            kChartDatasetInputPortId).IsValid(),
+        "StatisticalSummary is never reinterpreted as raw observations");
+    Require(model.BeginConnectionDrag(*transform,
+            kDatasetTransformOutputPortId) &&
+        model.CompleteConnectionDrag(*chart,
+            kChartDatasetInputPortId).IsValid(),
+        "transformed observations remain directly chart-compatible");
+    const auto execution = model.Runtime().Execute(*statistics);
+    Require(execution.IsSuccess(),
+        "Dataset -> Transform -> Statistics evaluates end to end");
+    const auto chartExecution = model.Runtime().Execute(*chart);
+    Require(chartExecution.IsSuccess() && model.Runtime().Output(*chart,
+        kVisualOutputPortId),
+        "Dataset -> Transform -> Chart evaluates through the shared visual pipeline");
+    const auto* transformed = model.Runtime().Output(*transform,
+        kDatasetTransformOutputPortId);
+    const auto* summary = model.Runtime().Output(*statistics,
+        kDatasetStatisticsOutputPortId);
+    Require(transformed && transformed->AsDataset() &&
+        transformed->AsDataset()->origin == DataModel::DatasetOrigin::Derived &&
+        transformed->AsDataset()->rows[0].stableId == 10 &&
+        transformed->AsDataset()->rows[1].cells.back().status ==
+            DataModel::DatasetCellStatus::Missing &&
+        transformed->AsDataset()->lineage.size() == 1,
+        "transformation preserves row identity, missing values, and provenance");
+    Require(summary && summary->AsStatistics() &&
+        summary->AsStatistics()->count == 2 &&
+        Near(summary->AsStatistics()->mean, 30.0) &&
+        Near(summary->AsStatistics()->median, 30.0),
+        "statistics excludes missing observations and reports valid sample size");
+    const auto* statisticsNode = model.Runtime().Graph().FindNode(*statistics);
+    const auto inspector = ResolveWorkflowInspectorPresentation(*statisticsNode,
+        model.Runtime().Status(*statistics), model.InstanceStore(),
+        &model.Runtime().Graph(), 3, 3, &model.Runtime());
+    Require(inspector.statistics && inspector.statistics->count == 2 &&
+        Near(inspector.statistics->mean, 30.0),
+        "Workflow Inspector presents the evaluated statistical result");
+
+    pipeline.steps.front().scale = 3.0;
+    Require(model.ConfigureDatasetTransformation(*transform, pipeline),
+        "upstream transformation edit is accepted");
+    const auto refreshed = model.Runtime().Execute(*statistics);
+    const auto* refreshedSummary = model.Runtime().Output(*statistics,
+        kDatasetStatisticsOutputPortId);
+    Require(refreshed.IsSuccess() && refreshedSummary &&
+        Near(refreshedSummary->AsStatistics()->mean, 45.0),
+        "upstream parameter edits invalidate and refresh downstream statistics");
+
+    WorkflowPresentationHistory analyticalHistory(model);
+    auto historyPipeline = pipeline;
+    historyPipeline.steps.front().scale = 4.0;
+    Require(analyticalHistory.Execute("Inspector transformation edit", [&]
+        { return model.ConfigureDatasetTransformation(*transform,
+            historyPipeline); }),
+        "Inspector parameter edit creates one canonical Workflow history checkpoint");
+    Require(model.Runtime().Execute(*statistics).IsSuccess() &&
+        Near(model.Runtime().Output(*statistics,
+            kDatasetStatisticsOutputPortId)->AsStatistics()->mean, 60.0),
+        "Inspector history edit drives the authoritative runtime state");
+    Require(analyticalHistory.Undo() &&
+        model.Runtime().Execute(*statistics).IsSuccess() &&
+        Near(model.Runtime().Output(*statistics,
+            kDatasetStatisticsOutputPortId)->AsStatistics()->mean, 45.0),
+        "Undo restores both analytical parameters and evaluated behavior");
+    Require(analyticalHistory.Redo() &&
+        model.Runtime().Execute(*statistics).IsSuccess() &&
+        Near(model.Runtime().Output(*statistics,
+            kDatasetStatisticsOutputPortId)->AsStatistics()->mean, 60.0),
+        "Redo restores both analytical parameters and evaluated behavior");
+    pipeline = historyPipeline;
+
+    DataModel::TypedDataset lookup;
+    lookup.sourceId = "lookup.dataset";
+    lookup.originalObservationCount = 3;
+    lookup.columns = {
+        {"x", "Year", DataModel::DatasetColumnRole::IndependentVariable,
+            DataModel::DatasetValueType::Numeric},
+        {"region", "Region", DataModel::DatasetColumnRole::Value,
+            DataModel::DatasetValueType::Textual}};
+    lookup.rows = {
+        {101, {DataModel::DatasetCell::Finite(2024),
+            DataModel::DatasetCell::Text("North")}},
+        {102, {DataModel::DatasetCell::Finite(2025),
+            DataModel::DatasetCell::Text("South")}},
+        {103, {DataModel::DatasetCell::Finite(2025),
+            DataModel::DatasetCell::Text("West")}}};
+    Require(lookup.IsValid(), "join lookup fixture is valid");
+    const auto lookupNode = model.CreateDatasetNode(lookup, {0, 220});
+    const auto joinNode = model.CreateNode(
+        WorkflowNodeFactoryKind::DatasetTransformation, {260, 220});
+    Require(lookupNode && joinNode &&
+        model.BeginConnectionDrag(*source, kDataDatasetOutputPortId) &&
+        model.CompleteConnectionDrag(*joinNode,
+            kDatasetTransformInputPortId).IsValid() &&
+        model.BeginConnectionDrag(*lookupNode, kDataDatasetOutputPortId) &&
+        model.CompleteConnectionDrag(*joinNode,
+            kDatasetTransformSecondaryInputPortId).IsValid(),
+        "Workflow Join exposes two explicit typed Dataset inputs");
+    auto joinPipeline = model.InstanceStore().
+        FindDatasetTransformation(*joinNode)->pipeline;
+    DataModel::TransformationStep joinStep;
+    joinStep.stableId = "join-year";
+    joinStep.kind = DataModel::TransformationStepKind::JoinDatasets;
+    joinStep.join.mode = DataModel::DatasetJoinMode::Left;
+    joinStep.join.leftKeyColumnIds = {"x"};
+    joinStep.join.rightKeyColumnIds = {"x"};
+    joinPipeline.steps = {joinStep};
+    Require(model.ConfigureDatasetTransformation(*joinNode, joinPipeline) &&
+        model.Runtime().Execute(*joinNode).IsSuccess(),
+        "Workflow Join evaluates through the shared transformation authority");
+    const auto* joined = model.Runtime().Output(*joinNode,
+        kDatasetTransformOutputPortId)->AsDataset();
+    Require(joined && joined->rows.size() == 4 &&
+        joined->columns.back().id == "region" &&
+        joined->lineage.size() >= 2,
+        "Workflow Join preserves deterministic many-to-many rows and both lineages");
+
+    const auto groupNode = model.CreateNode(
+        WorkflowNodeFactoryKind::DatasetTransformation, {520, 220});
+    Require(groupNode && model.BeginConnectionDrag(*joinNode,
+        kDatasetTransformOutputPortId) && model.CompleteConnectionDrag(*groupNode,
+        kDatasetTransformInputPortId).IsValid(),
+        "grouped aggregation consumes the Join Dataset output");
+    auto groupPipeline = model.InstanceStore().
+        FindDatasetTransformation(*groupNode)->pipeline;
+    DataModel::TransformationStep groupStep;
+    groupStep.stableId = "group-region";
+    groupStep.kind = DataModel::TransformationStepKind::GroupAggregate;
+    groupStep.grouping.groupColumnIds = {"region"};
+    groupStep.grouping.aggregations = {{DataModel::GroupAggregationKind::Mean,
+        "y", "mean.sales", "Mean Sales",
+        DataModel::MissingValuePolicy::Exclude}};
+    groupPipeline.steps = {groupStep};
+    Require(model.ConfigureDatasetTransformation(*groupNode, groupPipeline) &&
+        model.Runtime().Execute(*groupNode).IsSuccess() &&
+        model.Runtime().Output(*groupNode,
+            kDatasetTransformOutputPortId)->AsDataset()->origin ==
+                DataModel::DatasetOrigin::Derived,
+        "Workflow Group By produces an explicit derived summary Dataset");
+
+    const auto snapshot = CaptureWorkflowDocumentSnapshot(model);
+    std::unique_ptr<WorkflowCanvasModel> restored;
+    const auto restoredResult = BuildWorkflowDocumentReplacement(snapshot, restored);
+    Require(restoredResult.IsSuccess() && restored &&
+        restored->InstanceStore().FindDatasetTransformation(*transform)->
+            pipeline.steps == pipeline.steps &&
+        restored->InstanceStore().FindDatasetStatistics(*statistics)->columnId == "y2",
+        "typed analytical state survives canonical Workflow snapshot restore");
+}
 }
 
 int main()
@@ -4169,5 +4471,7 @@ int main()
     TestWorkflowDocumentSnapshotTransactionalRestore();
     TestProjectionSectionVisibilityIsTransient();
     TestDatasetAdditionalValueChoiceSemantics();
+    TestWorkflowInspectorPresentation();
+    TestDatasetTransformAndStatisticsWorkflow();
     std::cout << "WorkflowCanvasModelTests passed\n";
 }

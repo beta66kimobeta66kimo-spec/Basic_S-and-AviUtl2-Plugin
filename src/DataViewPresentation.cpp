@@ -49,6 +49,15 @@ std::optional<Key> ReadKey(const DatasetColumn& column,
     }
     switch (column.valueType)
     {
+    case DatasetValueType::Int64:
+        if (auto integer = cell.IntegerValue())
+            return Key{"int:" + std::to_string(*integer), std::to_string(*integer),
+                3, 0.0, *integer};
+        return std::nullopt;
+    case DatasetValueType::Boolean:
+        if (auto flag = cell.BooleanValue())
+            return Key{*flag ? "bool:true" : "bool:false", *flag ? "true" : "false", 2};
+        return std::nullopt;
     case DatasetValueType::Numeric:
         if (!cell.HasFiniteValue()) return std::nullopt;
         return Key{"numeric:" + Numeric(cell.value), Numeric(cell.value),
@@ -189,6 +198,8 @@ ResolvedChartPresentation ResolveDatasetChartView(const TypedDataset& dataset,
         return ResolveSelectedDataViewPresentation(dataset, mapping,
             std::move(sourceResourceId));
     auto result = ResolveChartPresentation(dataset, mapping, sourceResourceId);
+    if (!result.IsReady() || mapping.parallelPresentationMode != DatasetParallelPresentationMode::Tabbed)
+        return result;
     return ResolveParallelChartPresentation(result,
         {mapping.parallelPresentationMode, mapping.activeSeriesIdentity});
 }

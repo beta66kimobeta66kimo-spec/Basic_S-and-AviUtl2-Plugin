@@ -1,7 +1,10 @@
 #define WIN32_LEAN_AND_MEAN
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneDataOperationsDialog.h"
 
 #include "UIStrings.h"
+#include "DatasetInspection.h"
+#include "Application/DatasetRegistry.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
 
 #include <commctrl.h>
@@ -114,9 +117,8 @@ HWND Add(HWND parent, const wchar_t* kind, const wchar_t* text, DWORD style,
         WS_CHILD | WS_VISIBLE | tabStyle | style, 0, 0, 1, 1, parent,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(result, WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    SetWindowTheme(result, L"DarkMode_Explorer", nullptr);
+    Workflow::WorkspaceUI::Native::ApplyControl(result);
+    SetWindowTheme(result, Workflow::WorkspaceUI::Native::ThemeName(), nullptr);
     return result;
 }
 
@@ -233,9 +235,9 @@ void StyleList(HWND list)
 {
     ListView_SetExtendedListViewStyle(list,
         LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
-    ListView_SetBkColor(list, Workflow::WorkspaceUI::Input);
-    ListView_SetTextBkColor(list, Workflow::WorkspaceUI::Input);
-    ListView_SetTextColor(list, Workflow::WorkspaceUI::Text);
+    ListView_SetBkColor(list, Workflow::WorkspaceUI::Current::Input);
+    ListView_SetTextBkColor(list, Workflow::WorkspaceUI::Current::Input);
+    ListView_SetTextColor(list, Workflow::WorkspaceUI::Current::Text);
 }
 
 const wchar_t* StatisticLabel(
@@ -267,42 +269,15 @@ const wchar_t* StatisticLabel(
 
 std::wstring CellText(const DataModel::DatasetCell& cell)
 {
-    if (cell.HasFiniteValue())
-        return StandaloneDataOperationsUI::FormatNumber(cell.value);
-    if (cell.status == DataModel::DatasetCellStatus::Missing)
-        return Tr(L"Missing", L"\u907a\u6f0f");
-    if (cell.status == DataModel::DatasetCellStatus::Undefined)
-        return Tr(L"Undefined", L"\u672a\u5b9a\u7fa9");
-    if (cell.status == DataModel::DatasetCellStatus::PositiveInfinity) return L"+Infinity";
-    if (cell.status == DataModel::DatasetCellStatus::NegativeInfinity) return L"-Infinity";
-    if (cell.HasTemporalValue()) return std::to_wstring(cell.temporalValue);
-    if (cell.HasCategoryValue() || cell.HasTextValue()) return Wide(cell.textValue);
-    return Tr(L"Unavailable", L"\u7121\u6cd5\u8a08\u7b97");
+    return Wide(DataModel::FormatDatasetCell(DataModel::DatasetColumn{},cell));
 }
 
 DataModel::DatasetCell OperandFor(const DataModel::DatasetColumn& column,
     const std::wstring& text, bool& valid)
 {
-    valid = true;
-    if (column.valueType == DataModel::DatasetValueType::Numeric)
-    {
-        wchar_t* end = nullptr;
-        const double number = std::wcstod(text.c_str(), &end);
-        valid = end && end != text.c_str() && *end == L'\0' && std::isfinite(number);
-        return valid ? DataModel::DatasetCell::Finite(number) : DataModel::DatasetCell{};
-    }
-    if (column.valueType == DataModel::DatasetValueType::Temporal)
-    {
-        wchar_t* end = nullptr;
-        const auto number = std::wcstoll(text.c_str(), &end, 10);
-        valid = end && end != text.c_str() && *end == L'\0';
-        return valid ? DataModel::DatasetCell::Temporal(number) : DataModel::DatasetCell{};
-    }
-    const auto value = Narrow(text);
-    valid = !value.empty();
-    return column.valueType == DataModel::DatasetValueType::Textual
-        ? DataModel::DatasetCell::Text(value)
-        : DataModel::DatasetCell::Category(value);
+    DataModel::DatasetCell value;
+    valid=Application::ParseDatasetCellText(column,Narrow(text),false,value).Succeeded();
+    return value;
 }
 
 std::wstring SelectedComboText(HWND combo)
@@ -326,7 +301,7 @@ void PopulateColumnCombo(Session& state, HWND combo, bool numericOnly,
     for (std::size_t index = 0; index < state.model.candidate.dataset.columns.size(); ++index)
     {
         const auto& column = state.model.candidate.dataset.columns[index];
-        if (numericOnly && column.valueType != DataModel::DatasetValueType::Numeric)
+        if (numericOnly && !DataModel::IsAnalyticalNumeric(column.valueType))
             continue;
         const auto display = Wide(column.displayName);
         const int added = static_cast<int>(SendMessageW(combo, CB_ADDSTRING, 0,
@@ -765,7 +740,7 @@ void Layout(Session& state)
     RECT client{};
     GetClientRect(state.window, &client);
     const int margin = Scale(state.window, 14), gap = Scale(state.window, 8);
-    const int row = Scale(state.window, 27), buttonHeight = Scale(state.window, 29);
+    const int row = Scale(state.window, Workflow::WorkspaceUI::Current::metrics.controlHeight), buttonHeight = Scale(state.window, Workflow::WorkspaceUI::Current::metrics.controlHeight);
     const int labelWidth = Scale(state.window, 176), buttonWidth = Scale(state.window, 120);
     const int bottom = client.bottom - margin - buttonHeight;
     const int statusHeight = Scale(state.window, 24);
@@ -1076,25 +1051,25 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     {
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam))
-            ? Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
-        SetBkColor(dc, Workflow::WorkspaceUI::Panel);
-        SetDCBrushColor(dc, Workflow::WorkspaceUI::Panel);
+            ? Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Panel);
+        SetDCBrushColor(dc, Workflow::WorkspaceUI::Current::Panel);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_CTLCOLOREDIT:
     {
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam))
-            ? Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
-        SetBkColor(dc, Workflow::WorkspaceUI::Input);
-        SetDCBrushColor(dc, Workflow::WorkspaceUI::Input);
+            ? Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Input);
+        SetDCBrushColor(dc, Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_ERASEBKGND:
     {
         RECT client{};
         GetClientRect(window, &client);
-        HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Panel);
+        HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Panel);
         FillRect(reinterpret_cast<HDC>(wParam), &client, brush);
         DeleteObject(brush);
         return 1;

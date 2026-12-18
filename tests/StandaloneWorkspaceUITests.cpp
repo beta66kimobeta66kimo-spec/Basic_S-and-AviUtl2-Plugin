@@ -1,3 +1,4 @@
+#include "Workflow/WorkspaceAppearance.h"
 #include "Chart.h"
 #include "EditorStateChartBuilder.h"
 #include "DatasetInspection.h"
@@ -7,10 +8,19 @@
 #include "Standalone/StandaloneDataPipelineDialog.h"
 #include "Standalone/StandaloneDatasetChartUI.h"
 #include "Standalone/StandaloneWorkspaceUI.h"
+#include "Standalone/MindMapWindow.h"
+#include "Standalone/UIMotion.h"
 #include "Workflow/WorkflowControlLayout.h"
+#include "Workflow/WorkflowCanvasPresentation.h"
 #include "Workflow/WorkflowWin32Layout.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#endif
 #include <cmath>
 #include <set>
 #include <string>
@@ -32,6 +42,11 @@ RECT ChildRect(HWND child, HWND parent)
 
 int main()
 {
+#ifdef _MSC_VER
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+    static_assert(Standalone::kMindMapToolbarDefinitionCount==25); // 17 retained + eight rail/header commands
     using PipelineStage = DataModel::DatasetPipelineStageKind;
     using PipelineTarget = StandaloneDataPipelineUI::EditorTarget;
     static_assert(StandaloneDataPipelineUI::NavigationFor(
@@ -376,8 +391,22 @@ int main()
         0, 0, 10, 10, parent, nullptr, windowClass.hInstance, nullptr);
     HWND second = CreateWindowExW(0, L"STATIC", L"", WS_CHILD,
         0, 0, 10, 10, parent, nullptr, windowClass.hInstance, nullptr);
-    assert(parent && first && second);
-    INITCOMMONCONTROLSEX commonControls{sizeof(commonControls), ICC_TAB_CLASSES};
+    HWND explicitlyVisible = CreateWindowExW(0, L"STATIC", L"",
+        WS_CHILD | WS_VISIBLE, 23, 29, 97, 25, parent, nullptr,
+        windowClass.hInstance, nullptr);
+    assert(parent && first && second && explicitlyVisible);
+    // Regression: IsWindowVisible includes the hidden top-level parent and is
+    // false here even though this child will appear when the parent is shown.
+    // Main Editor page reconciliation must inspect the child's own style.
+    assert(IsWindowVisible(explicitlyVisible) == FALSE);
+    assert(Workflow::HasExplicitVisibleStyle(explicitlyVisible));
+    const RECT explicitRect = ChildRect(explicitlyVisible, parent);
+    assert(explicitRect.left == 23 && explicitRect.top == 29 &&
+        explicitRect.right - explicitRect.left == 97 &&
+        explicitRect.bottom - explicitRect.top == 25);
+    ShowWindow(explicitlyVisible, SW_HIDE);
+    assert(!Workflow::HasExplicitVisibleStyle(explicitlyVisible));
+    INITCOMMONCONTROLSEX commonControls{sizeof(commonControls), ICC_TAB_CLASSES|ICC_LISTVIEW_CLASSES};
     assert(InitCommonControlsEx(&commonControls));
     HWND unicodeTab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD,
         0, 0, 300, 100, parent, nullptr, windowClass.hInstance, nullptr);
@@ -396,6 +425,45 @@ int main()
             reinterpret_cast<LPARAM>(&readback)) != FALSE);
         assert(std::wstring(buffer) == chineseTabs[index]);
     }
+    // Explicit wide column messages must retain both full English and CJK names,
+    // even when this translation unit is built without UNICODE.
+    HWND typedGrid=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|LVS_REPORT,
+        0,0,400,100,parent,nullptr,windowClass.hInstance,nullptr);
+    assert(typedGrid);
+    const wchar_t* columnNames[]={L"Row identifier",L"\u8cc7\u6599\u6b04\u4f4d Int64"};
+    for(int i=0;i<2;++i) {
+        LVCOLUMNW column{};column.mask=LVCF_TEXT|LVCF_WIDTH;column.cx=100;column.pszText=const_cast<wchar_t*>(columnNames[i]);
+        assert(SendMessageW(typedGrid,LVM_INSERTCOLUMNW,i,reinterpret_cast<LPARAM>(&column))==i);
+        wchar_t name[128]{};HDITEMW read{};read.mask=HDI_TEXT;read.pszText=name;read.cchTextMax=128;
+        assert(SendMessageW(ListView_GetHeader(typedGrid),HDM_GETITEMW,i,reinterpret_cast<LPARAM>(&read)));
+        assert(std::wstring(name)==columnNames[i]);
+    }
+    Workflow::WorkspaceUI::Native::ApplyControl(typedGrid);
+    HWND header=ListView_GetHeader(typedGrid);
+    SetWindowPos(header,nullptr,0,0,400,30,SWP_NOZORDER|SWP_NOACTIVATE);
+    HDC surface=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=400;info.bmiHeader.biHeight=-30;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+    void* pixels=nullptr;HBITMAP bitmap=CreateDIBSection(surface,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    assert(bitmap);auto oldBitmap=SelectObject(surface,bitmap);
+    // Exercise the actual Header subclass, including native painting after the last item.
+    PatBlt(surface,0,0,400,30,WHITENESS);
+    SendMessageW(header,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(surface),PRF_CLIENT|PRF_ERASEBKGND);
+    assert(GetPixel(surface,350,10)==Workflow::WorkspaceUI::Current::Header);
+    for(const auto theme:{Workflow::WorkspaceUI::ThemeMode::Light,Workflow::WorkspaceUI::ThemeMode::Dark}) {
+        Workflow::WorkspaceUI::Current::SetTheme(theme);
+        Workflow::WorkspaceUI::Native::ApplyControl(typedGrid);
+        SetWindowPos(header,nullptr,0,0,300,30,SWP_NOZORDER|SWP_NOACTIVATE);
+        PatBlt(surface,0,0,400,30,WHITENESS);
+        SendMessageW(header,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(surface),PRF_CLIENT|PRF_ERASEBKGND);
+        assert(GetPixel(surface,290,10)==Workflow::WorkspaceUI::Current::Header);
+    }
+    SetWindowPos(header,nullptr,0,0,400,30,SWP_NOZORDER|SWP_NOACTIVATE);
+    ListView_DeleteColumn(typedGrid,1);ListView_DeleteColumn(typedGrid,0);
+    PatBlt(surface,0,0,400,30,WHITENESS);
+    SendMessageW(header,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(surface),PRF_CLIENT|PRF_ERASEBKGND);
+    assert(GetPixel(surface,10,10)==Workflow::WorkspaceUI::Current::Header);
+    assert(GetPixel(surface,390,10)==Workflow::WorkspaceUI::Current::Header);
+    SelectObject(surface,oldBitmap);DeleteObject(bitmap);DeleteDC(surface);
     Workflow::WindowLayoutTransaction failedBatch(3);
     failedBatch.Move(first, 11, 17, 101, 27);
     failedBatch.Move(reinterpret_cast<HWND>(static_cast<INT_PTR>(1)),
@@ -436,6 +504,130 @@ int main()
         assert(layout.workflowImportButton.bottom <= 650);
     }
 
+    // Mind Map paint, hit testing, scrolling and native child layout consume
+    // one bounded geometry snapshot at every supported DPI.
+    for (const int dpi : {96, 120, 144, 192})
+    {
+        for (const int width : {720, 1024, 1600})
+        {
+            const auto closed = CalculateMindMapWorkspaceLayout(
+                {0, 0, width, 700}, 52 * dpi / 96, 0.0, dpi);
+            assert(closed.inspectorPanel.Width() == 0);
+            assert(closed.canvasViewport.right == width);
+            const auto open = CalculateMindMapWorkspaceLayout(
+                {0, 0, width, 700}, 52 * dpi / 96, 1.0, dpi);
+            assert(open.canvasViewport.right == open.inspectorPanel.left);
+            assert(open.inspectorPanel.right == width);
+            assert(open.canvasViewport.Width() >= 240 * dpi / 96 ||
+                width < 240 * dpi / 96);
+            assert(IsMindMapRectContained(open.inspectorContentViewport,
+                open.inspectorPanel));
+            const auto half = CalculateMindMapWorkspaceLayout(
+                {0, 0, width, 700}, 52 * dpi / 96, 0.5, dpi);
+            assert(half.inspectorPanel.Width() <= open.inspectorPanel.Width());
+            assert(half.canvasViewport.right == half.inspectorPanel.left);
+        }
+    }
+
+    Standalone::UIMotion::Value motion;
+    motion.Start(0.0, 1.0, 1000.0, 200.0,
+        Standalone::UIMotion::Easing::EaseOut,
+        Standalone::UIMotion::Preference::Normal);
+    assert(motion.Active() && motion.Sample(1000.0) == 0.0);
+    const double midpoint = motion.Sample(1100.0);
+    assert(midpoint > 0.5 && midpoint < 1.0);
+    motion.Retarget(0.0, 1100.0, 200.0,
+        Standalone::UIMotion::Easing::EaseInOut,
+        Standalone::UIMotion::Preference::Normal);
+    assert(motion.Active() && motion.Sample(1100.0) == midpoint);
+    assert(motion.Sample(1300.0) == 0.0 && !motion.Active());
+    motion.Start(0.0, 1.0, 0.0, 200.0,
+        Standalone::UIMotion::Easing::EaseOut,
+        Standalone::UIMotion::Preference::Disabled);
+    assert(!motion.Active() && motion.Current() == 1.0);
+    motion.Start(0.0, 1.0, 0.0, 200.0,
+        Standalone::UIMotion::Easing::EaseOut,
+        Standalone::UIMotion::Preference::Reduced);
+    assert(!motion.Active() && motion.Current() == 1.0);
+    motion.Start(0.0,1.0,0.0,200.0,Standalone::UIMotion::Easing::EaseOut,
+        Standalone::UIMotion::Preference::Reduced,Standalone::UIMotion::Kind::Feedback);
+    assert(motion.Active() && motion.Sample(80.0)==1.0 && !motion.Active());
+    constexpr auto darkTokens=Workflow::WorkspaceUI::ResolveDesignTokens(
+        Workflow::WorkspaceUI::ThemeMode::Dark);
+    constexpr auto lightTokens=Workflow::WorkspaceUI::ResolveDesignTokens(
+        Workflow::WorkspaceUI::ThemeMode::Light);
+    static_assert(darkTokens.panelSurface==Workflow::WorkspaceUI::Panel);
+    static_assert(darkTokens.primaryText!=lightTokens.primaryText);
+    for(const auto theme:{Workflow::WorkspaceUI::ThemeMode::Dark,Workflow::WorkspaceUI::ThemeMode::Light}) {
+        const auto& tokens=Workflow::WorkspaceUI::ResolveDesignTokens(theme);
+        assert(Workflow::WorkspaceUI::ContrastRatio(tokens.primaryText,tokens.panelSurface)>=4.5);
+        assert(Workflow::WorkspaceUI::ContrastRatio(tokens.secondaryText,tokens.panelSurface)>=4.5);
+        assert(Workflow::WorkspaceUI::ContrastRatio(tokens.onAccent,tokens.accent)>=4.5);
+        assert(Workflow::WorkspaceUI::ContrastRatio(tokens.controlBorder,tokens.inputSurface)>=3.0);
+        Workflow::WorkspaceUI::Current::SetTheme(theme);
+        assert(ResolveStandaloneDarkTextColor(StandaloneDarkTextRole::Edit)==tokens.primaryText);
+    }
+    Workflow::WorkspaceUI::Current::SetTheme(Workflow::WorkspaceUI::ThemeMode::Dark);
+    for(const auto density:{Workflow::WorkspaceUI::Density::Comfortable,Workflow::WorkspaceUI::Density::Compact}) {
+        const auto metrics=Workflow::WorkspaceUI::ResolveMetrics(density);
+        for(const int dpi:{96,120,144,192}) {
+            assert(Workflow::WorkspaceUI::Scale(metrics.controlHeight,dpi)>=Workflow::WorkspaceUI::Scale(28,dpi));
+            assert(Workflow::WorkspaceUI::Scale(metrics.rowHeight,dpi)>=Workflow::WorkspaceUI::Scale(28,dpi));
+        }
+    }
+    static_assert(Workflow::WorkspaceUI::Metrics.controlHeight>
+        Workflow::WorkspaceUI::Metrics.iconSize);
+    assert(Workflow::WorkspaceUI::ContrastRatio(
+        darkTokens.primaryText,darkTokens.panelSurface)>=4.5);
+    assert(Workflow::WorkspaceUI::ContrastRatio(
+        darkTokens.secondaryText,darkTokens.panelSurface)>=4.5);
+    assert(Workflow::WorkspaceUI::ContrastRatio(
+        darkTokens.accent,darkTokens.windowBackground)>=3.0);
+    static_assert(Standalone::UIMotion::PanelPreset.durationMilliseconds>=250.0);
+    static_assert(Standalone::UIMotion::SectionPreset.durationMilliseconds>=220.0);
+
+    // PR #116: fixed header + scrollable content + fixed status/footer must
+    // remain ordered at intermediate sizes and supported DPI scales.
+    for (const int scale : {100, 125, 150, 200})
+    {
+        for (const auto [width, height] : {
+                std::pair{900, 560}, std::pair{1040, 640},
+                std::pair{1180, 720}, std::pair{1460, 880}})
+        {
+            const double dpi = static_cast<double>(scale) / 100.0;
+            const auto window = Workflow::CalculateWorkflowWindowLayout(
+                width * scale / 100, height * scale / 100, dpi, 1);
+            const StandaloneRect inspector{window.right.left, window.right.top,
+                window.right.right, window.right.bottom};
+            const StandaloneRect footer{window.lowerAction.left,
+                window.lowerAction.top, window.lowerAction.right,
+                window.lowerAction.bottom};
+            const auto chrome = CalculateStandaloneInspectorChromeLayout(
+                inspector, footer, scale);
+            assert(chrome.header.bottom <= chrome.contentViewport.top);
+            assert(chrome.contentViewport.bottom <= chrome.status.top);
+            assert(chrome.status.bottom <= chrome.footer.top);
+            assert(chrome.footer.bottom <= inspector.bottom);
+            assert(chrome.contentViewport.Width() > 0);
+            const int contentTop = inspector.top + 54 * scale / 100;
+            const auto scrolling = ResolveStandaloneInspectorScroll(contentTop,
+                contentTop + 720 * scale / 100, chrome.contentViewport,
+                100000);
+            assert(scrolling.position == scrolling.maximum);
+            const int expectedMaximum = (std::max)(
+                720 * scale / 100 - chrome.contentViewport.Height(), 0);
+            assert(scrolling.maximum == expectedMaximum);
+            assert(scrolling.visible == (expectedMaximum > 0));
+            const StandaloneRect contained{chrome.contentViewport.left,
+                chrome.contentViewport.top, chrome.contentViewport.right,
+                chrome.contentViewport.bottom};
+            assert(IsFullyInside(contained, chrome.contentViewport));
+            const StandaloneRect footerOverlap{contained.left,
+                chrome.status.top, contained.right, chrome.status.bottom};
+            assert(!IsFullyInside(footerOverlap, chrome.contentViewport));
+        }
+    }
+
     auto curve = DefaultAnimationCurve();
     assert(SetStandaloneCurveHandle(curve,
         StandaloneCurveHandle::FirstOutgoing, .2f, .8f));
@@ -466,6 +658,33 @@ int main()
 
     SetUILanguage(UILanguage::TraditionalChinese);
     assert(GetString(UIStringKey::StandaloneTitle) == L"Basic_S \u7368\u7acb\u7248");
+    constexpr std::array mindMapTraditionalChinese{
+        L"\u5fc3\u667a\u5716",L"Basic_S - \u5fc3\u667a\u5716",L"\u65b0\u589e\u6839\u7bc0\u9ede",L"\u65b0\u589e\u5b50\u7bc0\u9ede",
+        L"\u65b0\u589e\u540c\u5c64\u7bc0\u9ede",L"\u91cd\u65b0\u547d\u540d",L"\u522a\u9664\u5206\u652f",L"\u6536\u5408",L"\u5c55\u958b",
+        L"\u81ea\u52d5\u6392\u7248",L"\u7e2e\u653e\u81f3\u5168\u90e8\u5167\u5bb9",L"\u653e\u5927",L"\u7e2e\u5c0f",L"\u5fa9\u539f",L"\u91cd\u505a",
+        L"\u65b0\u4e3b\u984c",L"\u8981\u522a\u9664\u9078\u53d6\u7684\u7bc0\u9ede\u53ca\u6240\u6709\u5f8c\u4ee3\u55ce\uff1f",
+        L"\u7121\u6cd5\u5b8c\u6210\u5fc3\u667a\u5716\u64cd\u4f5c\u3002"};
+    for(std::size_t index=0;index<mindMapTraditionalChinese.size();++index)
+        assert(GetString(static_cast<UIStringKey>(
+            static_cast<std::size_t>(UIStringKey::MindMap)+index))==
+            mindMapTraditionalChinese[index]);
+    assert(GetString(UIStringKey::MindMapDeleteConfirmation).find(
+        L"\u6240\u6709\u5f8c\u4ee3")!=std::wstring_view::npos);
+    assert(GetString(UIStringKey::DistributionDomainError) ==
+        L"\u5206\u914d\u53c3\u6578\u8d85\u51fa\u6578\u5b78\u5b9a\u7fa9\u57df\u3002");
+    assert(GetString(UIStringKey::ProbabilityRangeError) ==
+        L"\u6a5f\u7387\u5fc5\u9808\u4ecb\u65bc 0 \u8207 1 \u4e4b\u9593\u3002");
     SetUILanguage(UILanguage::English);
     assert(GetString(UIStringKey::StandaloneTitle) == L"Basic_S Standalone");
+    constexpr std::array mindMapEnglish{
+        L"Mind Map",L"Basic_S - Mind Map",L"Add root",L"Add child",L"Add sibling",L"Rename",
+        L"Delete subtree",L"Collapse",L"Expand",L"Auto layout",L"Fit to content",L"Zoom in",
+        L"Zoom out",L"Undo",L"Redo",L"New topic",
+        L"Delete the selected node and all descendants?",
+        L"The Mind Map operation could not be completed."};
+    for(std::size_t index=0;index<mindMapEnglish.size();++index)
+        assert(GetString(static_cast<UIStringKey>(
+            static_cast<std::size_t>(UIStringKey::MindMap)+index))==mindMapEnglish[index]);
+    assert(GetString(UIStringKey::DistributionDomainError) ==
+        L"Distribution parameters are outside their mathematical domain.");
 }

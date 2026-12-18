@@ -1,4 +1,5 @@
 #include "StatisticalInference.h"
+#include "Standalone/StandaloneInferenceDialog.h"
 #include "ExploratoryChart.h"
 #include "DataImportModel.h"
 #include "DelimitedTextParser.h"
@@ -6,6 +7,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <limits>
 
 namespace
 {
@@ -24,6 +26,55 @@ DataModel::TypedDataset PairedDataset()
 
 int main()
 {
+    assert(StandaloneInferenceUI::FormatNumber(2.5e-12, true) != L"0");
+    assert(StandaloneInferenceUI::FormatNumber(2.5e-12, true).find(L"e-") !=
+        std::wstring::npos);
+    assert(StandaloneInferenceUI::FormatNumber(
+        std::numeric_limits<double>::quiet_NaN()) == L"Unavailable");
+    using StandaloneInferenceUI::Field;
+    using StandaloneInferenceUI::Method;
+    for(const int dpiPercent:{100,125,150,200})
+    {
+        for(const auto size:{std::pair{760,660},std::pair{1100,720}})
+        {
+            for(int methodValue=static_cast<int>(Method::Normal);
+                methodValue<=static_cast<int>(Method::ChiIndependence);
+                ++methodValue)
+            {
+                const auto layout=StandaloneInferenceUI::CalculateWorkspaceLayout(
+                    size.first*dpiPercent/100,size.second*dpiPercent/100,
+                    dpiPercent,static_cast<Method>(methodValue));
+                int previousBottom=0;
+                for(const auto& field:layout.fields)
+                {
+                    if(!field.visible)continue;
+                    assert(field.label.y>=previousBottom);
+                    assert(field.logicalControl.y==field.label.y);
+                    assert(field.logicalControl.Right()<=
+                        size.first*dpiPercent/100);
+                    previousBottom=field.logicalControl.Bottom();
+                }
+                for(const Field field:{Field::Level,Field::Value,
+                    Field::ParameterA,Field::ParameterB})
+                {
+                    const auto& geometry=layout.fields[
+                        static_cast<std::size_t>(field)];
+                    if(geometry.visible)
+                        assert(geometry.windowControl.height==
+                            geometry.logicalControl.height);
+                }
+                assert(layout.run.y>=previousBottom);
+                assert(layout.report.Bottom()<=layout.status.y);
+                assert(layout.close.Bottom()<=size.second*dpiPercent/100);
+            }
+        }
+    }
+    const auto fisherVisibility=StandaloneInferenceUI::VisibleFields(
+        Method::FisherF);
+    assert(fisherVisibility[static_cast<std::size_t>(Field::Value)]&&
+        fisherVisibility[static_cast<std::size_t>(Field::Operation)]&&
+        fisherVisibility[static_cast<std::size_t>(Field::ParameterA)]&&
+        fisherVisibility[static_cast<std::size_t>(Field::ParameterB)]);
     using namespace Statistics;
     // Reference quantiles/probabilities are from R 4.x qnorm/qt/qchisq/qf
     // and NIST distribution tables. Tolerances include double roundoff and
@@ -51,6 +102,8 @@ int main()
     assert(Near(CumulativeProbability(fisher,3.3258345304130112).value,.95,2e-11));
     assert(Near(Quantile(fisher,.95).value,3.3258345304130112,2e-9));
     assert(Near(CumulativeProbability(fisher,Quantile(fisher,.999).value).value,.999,2e-11));
+    fisher.numeratorDegreesOfFreedom=0.0;
+    assert(!CumulativeProbability(fisher,1.0).valid);
     student.degreesOfFreedom=0.0;assert(!ProbabilityDensity(student,0.0).valid);
     assert(!Quantile(normal,-.1).valid);
 
@@ -121,6 +174,11 @@ int main()
         "column.3", "column.4", diagnostic);
     assert(importedPairs && importedPairs->first.size() == 10 &&
         importedPairs->second.size() == 10 && importedPairs->excludedPairs == 0);
+    auto unsafeInteger=imported.dataset;
+    unsafeInteger.rows[0].cells[2]=DataModel::DatasetCell::Integer(9007199254740993LL);
+    assert(!ExtractNumericSample(unsafeInteger,"column.3",diagnostic));
+    assert(!ExtractPairedNumericSample(unsafeInteger,"column.3","column.4",diagnostic));
+    assert(unsafeInteger.rows[0].cells[2].IntegerValue()==9007199254740993LL);
     const auto importedPairedTest = PairedTTest(*importedPairs);
     assert(importedPairedTest.IsReady() && importedPairedTest.sampleSize == 10 &&
         *importedPairedTest.testStatistic > 3.0 &&

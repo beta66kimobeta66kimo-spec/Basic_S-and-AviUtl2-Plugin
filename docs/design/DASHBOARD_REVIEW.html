@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>Basic_S · Dashboard 設計審閱</title>
+<style>
+*{box-sizing:border-box}body{--bg:#201e28;--panel:#2d2a37;--tile:#292733;--edge:#474351;--ink:#f4effb;--muted:#c0baca;--accent:#c7a6ef;--sel:#59476c;--green:#89d3c7;margin:0;padding:14px;color:var(--ink);background:var(--bg);font:15px/1.55 "Segoe UI","Microsoft JhengHei",sans-serif;min-width:1080px}
+body.light{--bg:#eeeaf2;--panel:#faf8fc;--tile:#f8f6fb;--edge:#d8d0df;--ink:#272234;--muted:#635c70;--accent:#785198;--sel:#e1d5f0;--green:#1d8277}
+header,nav,footer,.row{display:flex;align-items:center;gap:10px}header{padding:0 6px 10px}small,.note{color:var(--muted);font-size:13px}b{font-weight:600}.push{margin-left:auto}nav{border-block:1px solid var(--edge);padding:10px 0}nav span,button,select{color:inherit;background:var(--panel);font:inherit;border:1px solid var(--edge);border-radius:7px;padding:7px 14px}nav span{min-width:12%;text-align:center}button,select{cursor:pointer}button:hover,button:focus-visible,select:focus-visible{outline:2px solid var(--accent)}.on,button:active{background:var(--sel);border-color:var(--accent)}.on{box-shadow:inset 0 -2px var(--accent)}
+main{display:grid;grid-template-columns:18% 1fr 22%;gap:10px;margin:12px 0;min-height:640px;height:calc(100vh - 204px)}aside,article,dialog,.tools,footer{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:14px}aside{overflow:auto}h3,h2{margin:0 0 10px;font-size:17px}h2{font-size:20px}.section{border-top:1px solid var(--edge);padding-top:14px;margin-top:16px}.field{display:flex;gap:9px;align-items:center;padding:8px 6px;border-radius:5px}.field i{width:31px;color:var(--accent);font-size:13px;font-style:normal}.field small{margin-left:auto}.chosen{background:var(--sel)}section{display:flex;flex-direction:column;gap:10px;min-width:0}.tools{padding:8px}.cards{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(210px,1fr);gap:10px;overflow:auto;flex:1}article{cursor:pointer;background:var(--tile);display:flex;flex-direction:column;min-width:0}article.active{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}article svg{height:0;flex:1;width:100%;color:var(--accent)}.pill{color:var(--green);font-size:13px}dl{display:grid;grid-template-columns:auto 1fr;gap:12px}dt{color:var(--muted)}dd{text-align:right;margin:0}.timeline{height:5px;background:var(--edge);border-radius:4px;flex:1}.timeline:before{display:block;content:"";background:var(--accent);width:42%;height:100%}footer{padding:9px 16px}dialog{color:inherit;width:490px}dialog::backdrop{background:#14121baa}label{display:block;margin:12px 0}input{accent-color:var(--accent)}.show aside,.show .tools{display:none}.show main{grid-template-columns:1fr}.compact .field,.compact button{padding-block:4px}.compact article{padding:9px}@media(prefers-reduced-motion:no-preference){article,button{transition:background .14s,border-color .14s}}
+</style>
+<header><b>▦　Basic_S</b>　研究專案　/　多維探索 <small>設計審閱　·　示意資料</small><button class="push" onclick="document.body.classList.toggle('compact')">密度</button><button onclick="document.body.classList.toggle('light')">深淺色</button><button onclick="document.body.classList.toggle('show');this.textContent=document.body.classList.contains('show')?'返回編輯':'展示模式'">展示模式</button></header>
+<nav><span>▦　Data</span><span>▥　Visualization</span><span>∑　Statistics</span><span>⤨　Workflow</span><span class="on">⊞　Dashboard</span><span>◬　Mind Map</span></nav>
+<main><aside><h3>資料來源</h3><div class="field chosen">▦　研究樣本</div><small>示意　·　連動版本 12</small>
+<h3 class="section">欄位</h3><div id="fields"></div><h3 class="section">研究主題</h3><div class="field chosen">01　基線特徵</div><div class="field">02　追蹤趨勢</div><div class="section note">識別碼預設排除。角色待確認時，先由研究者指定。</div></aside>
+<section><div class="row tools"><button class="on" onclick="batch.showModal()">＋ 批次建立</button><button onclick="grid.style.gridTemplateColumns=grid.style.gridTemplateColumns?'':'1fr'">切換排列</button><small class="push">全域篩選</small><select aria-label="群組篩選" onchange="group=this.value;draw()"><option>全部群組</option><option>A</option><option>B</option></select></div>
+<div class="row"><b>基線特徵</b><small>共同資料來源　/　探索性視圖</small><small class="push" id="count"></small></div><div id="grid" class="cards"></div>
+<div class="row tools"><small>同步時間軸</small><div class="timeline"></div><small>00:05　/　00:12</small></div></section>
+<aside><h3>圖表檢視</h3><div class="note">目前選取</div><h2 id="title"></h2><div class="pill">●　跟隨資料版本</div><h3 class="section">視覺映射</h3><dl id="props"></dl><h3 class="section">推薦依據</h3><div id="reason"></div><h3 class="section">選取與篩選</h3>全域條件 ∩ 個別條件<p class="note">相同資料來源透過列 ID 連動。選取不改寫原始資料。</p><h3 class="section">視覺樣式</h3><div class="field"><i>●</i>灰紫　<span class="pill">●　青綠</span></div></aside></main>
+<footer>▦　研究樣本　│　Revision 12　│　<span id="status">示意預覽</span><span class="push pill">●　離線設計原型</span></footer>
+<dialog id="batch"><h2>批次建立　/　候選預覽</h2><small>選擇要展示的視圖，僅變更本頁示意。上限 4 張。</small><div id="choices"></div><div class="row"><button onclick="batch.close()">取消</button><button class="on push" onclick="apply()">確認預覽</button></div></dialog>
+<script>
+const list=[['年齡分布','直方圖','Age','頻數','單一量化欄位，檢視分布及偏態。'],['身高與體重','散點圖','Height_cm','Weight_kg','兩個量化欄位，檢視共同變化與離群點。'],['各站樣本數','長條圖','Site','頻數','類別計數，檢查各組樣本是否平衡。'],['追蹤期間趨勢','折線圖','Visit','Score','依訪視順序展示量化指標。']];
+const names=['PatientID','Age','Height_cm','Weight_kg','Site','Visit','Score'];
+fields.innerHTML=names.map((n,i)=>'<div class="field"><i>'+['ID','123','1.2','1.2','Aa','◷','1.2'][i]+'</i>'+n+'<small>'+['排除','歲','cm','kg','名目','時間','分'][i]+'</small></div>').join('');
+let group='全部群組',visible=[0,1,2,3],active=1;
+choices.innerHTML=list.map((a,i)=>'<label><input type="checkbox" checked> '+a[0]+'　<small>'+a[1]+'</small></label>').join('');
+function apply(){let v=[...choices.querySelectorAll('input')].flatMap((x,i)=>x.checked?[i]:[]);if(!v.length)return;visible=v;active=v[0];batch.close();draw()}
+function plot(i){
+let svg='';for(let y=20;y<=140;y+=30)svg+='<path d="M28 '+y+'H346" stroke="var(--edge)"/>';
+for(let g of [0,1]){if(group!='全部群組'&&group!='AB'[g])continue;
+let color=g?'var(--green)':'currentColor',points='';
+for(let k=0;k<70;k++){
+let x=36+4.35*k,y=126-k*1.25+Math.sin(k*17+g)*18+Math.cos(k*5)*11-g*10;
+if(i==1)svg+='<circle fill="'+color+'" opacity=".74" cx="'+x+'" cy="'+y+'" r="3"/>';
+if(i==3&&k%5==0)points+=x+','+(y+Math.sin(k/6)*16)+' ';
+if((i==0&&k<18)||(i==2&&k<4)){
+let h=i==0?6+101*Math.exp(-((k-7-3*g)**2)/20):[80,56,98,64,108,38,73,88][2*k+g];
+svg+='<rect fill="'+color+'" opacity=".82" x="'+(i?53+72*k+21*g:33+17*k+8*g)+'" y="'+(140-h)+'" rx="2" width="'+(i?19:7)+'" height="'+h+'"/>'}}
+if(points)svg+='<polyline points="'+points+'" fill="none" stroke="'+color+'" stroke-width="2.6"/>'}
+return '<svg viewBox="0 0 360 162">'+svg+'<text x="28" y="159" fill="var(--muted)" font-size="12">'+list[i][2]+'</text></svg>'}
+function selectCard(i){active=i;let a=list[i];title.textContent=a[0];reason.textContent=a[4];props.innerHTML=['圖表','X','Y','篩選'].map((k,j)=>'<dt>'+k+'</dt><dd>'+[a[1],a[2],a[3],group][j]+'</dd>').join('');for(let c of grid.children)c.classList.toggle('active',+c.dataset.i===i)}
+function draw(){count.textContent=visible.length+' 張圖表';grid.innerHTML=visible.map(i=>'<article role="button" tabindex="0" data-i="'+i+'" onclick="selectCard('+i+')" onkeydown="if(event.key===\'Enter\')this.click()"><div class="row"><b>'+list[i][0]+'</b><small class="push">'+list[i][1]+'</small></div>'+plot(i)+'<small>● A　<span class="pill">● B</span>　·　'+group+'</small></article>').join('');selectCard(active)}draw()
+</script></html>

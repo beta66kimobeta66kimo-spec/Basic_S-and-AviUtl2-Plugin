@@ -79,6 +79,8 @@ struct WorkflowSceneBuildOptions
     WorkflowSceneRect clip{};
     double dpiScale = 1.0;
     bool showGrid = true;
+    // Optional editor chrome only. Export colors remain document-authoritative.
+    const WorkspaceUI::DesignTokens* tokens = nullptr;
     WorkflowPresentationTarget target = WorkflowPresentationTarget::Export;
     const std::set<NodeId>* selectedNodes = nullptr;
     const std::set<WorkflowSectionId>* selectedSections = nullptr;

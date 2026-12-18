@@ -53,7 +53,19 @@ public:
     static constexpr std::uint32_t kDashboardResizableSchemaVersion = 16;
     static constexpr std::uint32_t kDashboardTimelineSchemaVersion = 17;
     static constexpr std::uint32_t kTransformationPipelineSchemaVersion = 18;
-    static constexpr std::uint32_t kSchemaVersion = 18;
+    static constexpr std::uint32_t kWorkflowAnalysisSchemaVersion = 19;
+    static constexpr std::uint32_t kRelationalTemporalSchemaVersion = 20;
+    static constexpr std::uint32_t kMindMapSchemaVersion = 21;
+    static constexpr std::uint32_t kMindMapAdvancedSchemaVersion = 22;
+    static constexpr std::uint32_t kMindMapConnectorOverridesSchemaVersion = 23;
+    static constexpr std::uint32_t kMindMapPagesSchemaVersion = 24;
+    static constexpr std::uint32_t kAnalysisRecordSchemaVersion = 25;
+    static constexpr std::uint32_t kDashboardPredicatesSchemaVersion = 26;
+    static constexpr std::uint32_t kProbeSchemaVersion = 27;
+    static constexpr std::uint32_t kChartProbeSchemaVersion = 28;
+    static constexpr std::uint32_t kBoardContentSchemaVersion = 29;
+    static constexpr std::uint32_t kViewportSchemaVersion = 30;
+    static constexpr std::uint32_t kSchemaVersion = 30;
 
     [[nodiscard]] static ProjectSerializerResult Encode(
         const BasicSDocumentSnapshot& snapshot, std::vector<std::byte>& bytes);

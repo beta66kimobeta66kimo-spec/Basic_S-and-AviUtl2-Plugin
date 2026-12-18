@@ -45,6 +45,40 @@ bool Near(double left, double right, double tolerance = 1e-10)
 
 int main()
 {
+    {
+        DataModel::TypedDataset data;
+        data.columns={{"x","X",DataModel::DatasetColumnRole::Value,DataModel::DatasetValueType::Numeric}};
+        for(std::uint64_t i=1;i<=4;++i)data.rows.push_back({i,{DataModel::DatasetCell::Finite(1e12+double(i))}});
+        const auto stable=DataModel::ComputeDescriptiveStatistics(data,"x");
+        assert(stable.IsReady() && stable.mean==1e12+2.5);
+        assert(std::abs(*stable.populationVariance-1.25)<1e-12);
+        assert(std::abs(*stable.sampleVariance-5.0/3.0)<1e-12);
+        data.rows.push_back({5,{DataModel::DatasetCell::Invalid("invalid")}});
+        data.rows.push_back({6,{DataModel::DatasetCell::Missing()}});
+        const auto statuses=DataModel::ComputeDescriptiveStatistics(data,"x");
+        assert(statuses.invalidCount==1 && statuses.missingCount==1 && statuses.validCount==4);
+        for(std::uint64_t i=7;i<1024;++i)data.rows.push_back({i,{DataModel::DatasetCell::Finite(double(i))}});
+        bool cancel=false;std::size_t progressed=0;
+        DataModel::StatisticsExecutionControl execution;
+        execution.cancelled=[&]{return cancel;};
+        execution.progress=[&](std::size_t count,std::size_t){progressed=count;if(count>=256)cancel=true;};
+        const auto interrupted=DataModel::ComputeDescriptiveStatistics(data,"x",{},
+            DataModel::MissingValuePolicy::Exclude,nullptr,&execution);
+        assert(progressed>=256 && interrupted.status==DataModel::StatisticalStatus::Cancelled);
+        assert(!interrupted.IsReady() && interrupted.validCount==0);
+        data.rows={{1,{DataModel::DatasetCell::Finite(1e308)}},
+                   {2,{DataModel::DatasetCell::Finite(-1e308)}}};
+        const auto overflow=DataModel::ComputeDescriptiveStatistics(data,"x");
+        assert(!overflow.IsReady() && overflow.status==DataModel::StatisticalStatus::InvalidParameter &&
+            !overflow.diagnostic.empty());
+        data.columns[0].valueType=DataModel::DatasetValueType::Int64;
+        data.rows={{1,{DataModel::DatasetCell::Integer(1)}},{2,{DataModel::DatasetCell::Integer(3)}}};
+        const auto integers=DataModel::ComputeDescriptiveStatistics(data,"x");
+        assert(integers.IsReady() && integers.mean==2 && *integers.sampleVariance==2);
+        data.rows[0].cells[0]=DataModel::DatasetCell::Integer(9007199254740993LL);
+        assert(DataModel::ComputeDescriptiveStatistics(data,"x").status==DataModel::StatisticalStatus::IncompatibleType);
+        assert(data.rows[0].cells[0].IntegerValue()==9007199254740993LL);
+    }
     using namespace DataModel;
     const auto dataset = MakeDataset();
     assert(dataset.IsValid());
@@ -149,5 +183,28 @@ int main()
     collision.outputColumnId = "sales";
     assert(!DeriveDatasetColumn(dataset, collision).IsReady());
 
+    {
+        TypedDataset exact;
+        exact.columns={{"id","ID",DatasetColumnRole::Value,DatasetValueType::Int64},
+            {"value","Value",DatasetColumnRole::Value,DatasetValueType::Numeric}};
+        exact.rows={{1,{DatasetCell::Integer(9007199254740992LL),DatasetCell::Finite(2)}},
+                    {2,{DatasetCell::Integer(9007199254740993LL),DatasetCell::Finite(3)}}};
+        const auto grouped=AggregateDatasetGroups(exact,{"id","value",DatasetAggregationKind::Mean,false});
+        const auto selected=FilterDatasetRows(exact,{"id",DatasetFilterComparison::Greater,
+            DatasetCell::Integer(9007199254740992LL)});
+        assert(selected.IsReady() && selected.sourceRowIds==std::vector<std::uint64_t>{2});
+        exact.rows.push_back({3,{DatasetCell::Invalid("bad"),DatasetCell::Finite(4)}});
+        const auto notEqual=FilterDatasetRows(exact,{"id",DatasetFilterComparison::NotEqual,
+            DatasetCell::Integer(9007199254740992LL)});
+        assert(notEqual.IsReady() && notEqual.sourceRowIds==std::vector<std::uint64_t>{2});
+        assert(grouped.IsReady() && grouped.groups.size()==2);
+        assert(grouped.groups[0].stableIdentity!=grouped.groups[1].stableIdentity);
+        assert(grouped.groups[0].displayLabel!=grouped.groups[1].displayLabel);
+        for(const auto& group:grouped.groups)
+        {
+            assert(group.sourceRowIds.size()==1);
+            assert(group.value.value==(group.sourceRowIds[0]==1?2:3));
+        }
+    }
     std::cout << "Dataset statistics tests passed\n";
 }

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(BasicSPhaseGStorageEvidence LANGUAGES CXX)
+add_executable(storage_evidence storage_evidence.cpp)
+target_include_directories(storage_evidence PRIVATE ../../../../include)
+target_compile_features(storage_evidence PRIVATE cxx_std_20)
+target_compile_definitions(storage_evidence PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(storage_evidence PRIVATE /O2 /fp:precise /utf-8)
+target_link_libraries(storage_evidence PRIVATE psapi)

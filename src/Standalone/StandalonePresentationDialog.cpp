@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandalonePresentationDialog.h"
 
 #include "ColorCodec.h"
@@ -41,8 +42,7 @@ HWND Add(HWND parent,const wchar_t* kind,const wchar_t* text,DWORD style,int id)
 {HWND value=CreateWindowExW(0,kind,text,WS_CHILD|WS_VISIBLE|style,0,0,1,1,
     parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
     GetModuleHandleW(nullptr),nullptr);if(value){SetWindowTheme(value,
-    L"DarkMode_Explorer",nullptr);SendMessageW(value,WM_SETFONT,
-    reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);}return value;}
+    Workflow::WorkspaceUI::Native::ThemeName(),nullptr);Workflow::WorkspaceUI::Native::ApplyControl(value);}return value;}
 std::wstring Text(HWND control){const int n=GetWindowTextLengthW(control);
     std::wstring value(static_cast<std::size_t>(n)+1,L'\0');GetWindowTextW(
     control,value.data(),n+1);value.resize(n);return value;}
@@ -378,13 +378,13 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
         break;
     case WM_CLOSE:if(state){if(state->callback)state->callback(state->initial,state->context);state->done=true;}DestroyWindow(window);return 0;
     case WM_ERASEBKGND:{RECT r{};GetClientRect(window,&r);HBRUSH brush=CreateSolidBrush(
-        Workflow::WorkspaceUI::Panel);FillRect(reinterpret_cast<HDC>(wParam),&r,brush);DeleteObject(brush);return 1;}
+        Workflow::WorkspaceUI::Current::Panel);FillRect(reinterpret_cast<HDC>(wParam),&r,brush);DeleteObject(brush);return 1;}
     case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:SetTextColor(reinterpret_cast<HDC>(wParam),
-        Workflow::WorkspaceUI::Text);SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Panel);
-        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Panel);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        Workflow::WorkspaceUI::Current::Text);SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Panel);
+        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Panel);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:SetTextColor(reinterpret_cast<HDC>(wParam),
-        Workflow::WorkspaceUI::Text);SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Input);
-        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Input);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        Workflow::WorkspaceUI::Current::Text);SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Input);
+        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Input);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     return DefWindowProcW(window,message,wParam,lParam);
 }

@@ -481,7 +481,8 @@ void TestNaturalEditorThemeAuthority()
     assert(Panel != Rgb(255, 255, 255));
     assert(Input != Rgb(255, 255, 255));
     assert(ResolveSemanticColor(SemanticColor::ControlBackground) == Input);
-    assert(ResolveSemanticColor(SemanticColor::ControlBorder) == Border);
+    assert(ResolveSemanticColor(SemanticColor::ControlBorder) == ControlBorder);
+    assert(ContrastRatio(ControlBorder, Input) >= 3.0);
     assert(ResolveSemanticColor(SemanticColor::Selected) == Selected);
     assert(ResolveSemanticColor(SemanticColor::ErrorText) == Error);
 }

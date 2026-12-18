@@ -2939,3 +2939,180 @@ exporters and automated tests remain shared and intact.
 - Layout invariants are tested at 100/125/150/200% DPI, minimum/normal/large
   clients, and a work-area-constrained 200% DPI client. Empty pipelines retain
   the identity-preview and Apply transaction established by PR #115.
+
+## PR #119 relational, grouped, and temporal Dataset foundation
+
+- `DataTransformationPipeline` remains the single calculation authority for
+  Main Editor and Workflow. It now accepts an optional explicit secondary
+  `DatasetId` and evaluates Inner/Left Join, grouped aggregation, and strict
+  ISO temporal parsing without adding another writable Dataset authority.
+- Join keys require identical physical types, temporal kinds, and units.
+  Missing keys never match. Many-to-many matches expand deterministically in
+  left-row/right-row order; derived row IDs are stable hashes of both source
+  row identities, and lineage records both input Datasets.
+- Grouped summaries support multiple typed keys and row count, valid count,
+  sum, mean, minimum, maximum, and type-7 median. Missing-value policy is
+  explicit, units propagate only where dimensionally valid, and summary rows
+  are marked derived rather than represented as original observations.
+- Temporal parsing is format-selected: ISO date, ISO local datetime, or ISO
+  UTC datetime (`Z`). Local datetime is stored as a distinct civil-time kind;
+  no timezone or ambiguous locale format is inferred. Ordering, intervals,
+  duplicates, missing timestamps, and explicit-frequency gaps are derived
+  diagnostics; resampling and forecasting remain out of scope.
+- `.bspj` schema v20 appends relational/temporal pipeline state. v18/v19 remain
+  readable. Compatibility export rejects v20-only pipelines and local civil
+  datetime values instead of silently discarding or reinterpreting them.
+
+## PR #120 Mind Map advanced research canvas
+
+- `MindMap::Document` remains independent from executable Workflow semantics.
+  It is the sole authority for graph identity, world-space position/size,
+  shape, content, style, layout mode, connector presentation, embedded image
+  resources, static tables, and visual-container membership.
+- Node position and `Geometry` form one world-space layout snapshot. Shape hit
+  testing, resize handles, connector boundary anchors, painting, automatic
+  layout, and Fit-to-Content all consume that same geometry. A completed drag
+  or resize is one `LiveDocumentController` transaction; cancellation restores
+  the captured document.
+- Rightward, leftward, upward, downward, bilateral, radial, and freeform modes
+  are deterministic and size-aware. Parent/child identity is unchanged by
+  spatial layout. Connector routing is a bounded straight/Bezier/orthogonal
+  presentation policy, not a general obstacle router.
+- Static tables and embedded images are Mind Map content, not TypedDataset
+  state. Projects persist encoded image bytes; the Standalone view keeps a
+  noncanonical decoded WIC cache so history snapshots do not duplicate decoded
+  framebuffers. Container membership is independent from parent/child links,
+  is single-owner, cycle-checked, and preserves members when ungrouped/deleted.
+- `.bspj` schema v22 appends advanced Mind Map fields. Genuine schema v21 maps
+  decode transactionally with advanced defaults. Compatibility export to v21
+  rejects advanced state rather than dropping it.
+
+## PR #120 Mind Map UI design and motion foundation
+
+- Mind Map paint, native-child placement, Inspector scrolling and canvas hit
+  testing consume one `CalculateMindMapWorkspaceLayout()` snapshot.  The
+  Inspector background is presentation state, not conditional on node
+  selection, and visible child regions are clipped to its content viewport.
+- `Workflow::WorkspaceUI::DesignTokens` extends the existing palette authority
+  with dark/light semantic tokens and shared density metrics; it does not add a
+  second theme authority.  Mind Map is the first production consumer.
+- Safe discrete Inspector changes commit immediately through the existing
+  `LiveDocumentController`. Numeric edits remain local while typing, commit on
+  Enter/focus loss, and Escape restores canonical values. Batch changes apply
+  only explicitly dirty properties.
+- `Standalone::UIMotion::Value` is an elapsed-time, interruptible/retargetable
+  UI-only interpolation primitive. Mind Map uses one bounded window timer for
+  Inspector reveal, respects Windows client-area animation preference, and
+  stops the timer at completion, resize, or destruction. UI motion is separate
+  from chart, Dashboard and Workflow animation clocks and is never serialized.
+
+## PR #120 Mind Map visual and motion refinement follow-up
+
+- Mind Map presentation uses the shared `WorkspaceUI::DesignTokens` contrast
+  hierarchy for canvas, toolbar, panel, controls, status, focus and selection.
+  WCAG contrast calculations are covered by focused tests.  The Mind Map
+  window uses Unicode Win32 APIs end-to-end and a Traditional-Chinese-capable
+  UI font; Mind Map toolbar strings no longer consume known-corrupt legacy
+  general-purpose Traditional Chinese literals.
+- Global/Individual is an owner-drawn segmented control, Inspector categories
+  are owner-drawn section headers, and toolbar/action controls share the same
+  dark surface, border, focus and pressed presentation. Combo boxes use the
+  Windows dark CFD theme plus Unicode owner-drawn list items; numeric edits use
+  a single subtle border rather than a recessed client edge.
+- `UIMotion` owns shared duration/easing presets. Mind Map production uses one
+  event-driven timer for a 300 ms Inspector slide, 200 ms scope/selection
+  feedback, 260 ms section height/chevron transition, 340 ms node/layout/fit
+  interpolation and 140 ms grid feedback. Motion is presentation-only,
+  interruptible and elapsed-time based; hit testing consumes the same
+  intermediate node/viewport geometry, while document/history state commits
+  only the final semantic operation.
+- The design adaptation was informed by LucianLabs' sliding pill tabs,
+  accordion, context-menu, tooltip and live-settings-panel patterns, plus
+  established WinUI/Avalonia/Qt interruption semantics. Web-only glass,
+  continuous decorative motion and duplicated animation authorities were not
+  adopted. Native menu/dialog animation and app-wide workspace navigation are
+  deferred to a shared cross-workspace presentation layer.
+- Owner-drawn Mind Map buttons use `BN_CLICKED` as their only semantic
+  activation. Focus/highlight notifications are presentation events and are
+  rejected by the parent `WM_COMMAND` route; menu and accelerator commands
+  retain their `lParam == 0` path. A document mutation starts presentation
+  motion only after its single canonical transaction commits, so animation
+  cannot repeat a command or create an additional history entry.
+- Mind Map text remains UTF-16 from localization through native HWND and GDI
+  presentation. Owner-drawn Inspector combo boxes use `CBS_HASSTRINGS`, so the
+  control owns real Unicode labels rather than transient item-data pointers.
+  Canvas nodes, rename/table editors and native controls use the
+  Traditional-Chinese-capable Microsoft JhengHei UI face; layout choices and
+  container annotations follow the active English/Traditional Chinese locale.
+- Mind Map animation presentation commits native Inspector geometry as one
+  cached `DeferWindowPos` transaction with `SWP_NOREDRAW`; unchanged child
+  placement, visibility and clip regions are not resubmitted. Parent and child
+  damage is then coalesced through one no-erase redraw opportunity. Only
+  Inspector/section geometry motion runs Inspector layout; selection, grid and
+  canvas presentation motion repaint without moving native children. The
+  persistent full-client backbuffer remains authoritative for parent paint,
+  `WM_ERASEBKGND` remains suppressed, and the repeating timer is started and
+  stopped only on active-motion transitions. Motion values continue to use
+  monotonic elapsed time rather than callback counts.
+
+## PR #120 final Mind Map feature freeze: navigation, sizing and pages
+
+- Mind Map schema v24 extends the existing canonical `MindMap::Document`; it
+  does not add a second canvas or history authority.  The active page occupies
+  the established graph fields and inactive pages own `StoredPage` payloads.
+  `SwitchPage()` swaps those payloads, so every page has exactly one writable
+  representation.  Legacy v21-v23 single-page documents migrate to the stable
+  default `mindmap.page.1` page without changing node/link/image identity.
+- Page create, duplicate, delete, rename and reorder are canonical document
+  transactions.  Page navigation and camera pan/zoom use the bounded
+  `UpdateMindMapView` path: they persist the current page viewport without an
+  Undo entry, while the current history snapshot follows the same view state.
+- Nodes carry an explicit `AutoFitContent`, `Manual`, or `Minimum` sizing mode
+  plus an independent aspect-lock flag. Table/image/text edits compute one
+  final canonical geometry per transaction. Presentation interpolation remains
+  transient and never writes per-frame geometry into the document.
+- The Mind Map toolbar is a single-row owner-drawn vector-icon strip with
+  DPI-scaled circular hit targets, localized tooltips/status help, explicit
+  Select/Pan navigation, cursor-centred zoom, reset and fit commands. Direct
+  dragging follows the pointer; programmatic camera and page navigation reuse
+  the shared monotonic `UIMotion` lifecycle.
+- The bottom page strip adapts the continuity principles of sliding-pill and
+  underline tabs: stable surrounding chrome, persistent active indication,
+  direction-aware canvas entry and latest active-page command routing. No Web
+  code, external package, or independent animation framework is used.
+
+## PR #120 final integration audit
+
+- Narrow Mind Map windows keep every visible circular toolbar control inside
+  the toolbar. Tail commands move into one owner-drawn overflow popup and
+  continue through the same `WM_COMMAND`/transaction authority; they are not a
+  second command implementation. Active page tabs are automatically scrolled
+  into view and tab scrolling is bounded by the resolved strip geometry.
+- Mind Map popup menus retain native `TrackPopupMenu` interaction, keyboard
+  navigation and system entrance/exit motion, but their items are owner-drawn
+  from `WorkspaceUI` semantic colors. This removes the light popup surface
+  from the otherwise dark workspace without relying on undocumented theme
+  ordinals. Disabled, checked, shortcut, separator and submenu states share
+  the same presentation contract.
+- Path highlighting is derived from current active-page selection and parent
+  identity; it does not add persistent edge state. Selected or hovered object
+  glow is likewise transient presentation feedback. Durable node/connector
+  styles, including per-parent-edge property overrides, remain the only style
+  state serialized by schema v24.
+- `UIMotion::Value` rejects out-of-order time samples so a queued paint and an
+  input retarget cannot move a transition backwards. Runtime tests sample the
+  same production value at an explicit elapsed time rather than assuming a
+  scheduler callback will arrive inside a narrow polling window.
+
+
+## Minimal Research production appearance contracts (2026-12-03)
+
+WorkspaceUI::Current is UI-thread-only presentation state. Theme/density/motion do not belong to DatasetRegistry, EditorState, project serialization or scientific chart palettes. Existing constexpr colors remain default dark aliases; native chrome uses Current tokens. WorkflowSceneBuildOptions::tokens is optional and honored only for Editor, never Export. WorkspaceAppearance subclasses native controls, owns their DPI fonts and optional ListView row image lists, and releases them at WM_NCDESTROY. Popup presentation restores menu item metadata before dispatching a command. UIMotion Reduced spatial motion settles immediately; feedback may run for at most 80 ms. See docs/UI_UX_PHASE_CD_INTEGRATION.md for actual build/runtime acceptance and remaining manual checks.
+
+
+### UI fidelity follow-up (2026-12-03)
+
+- WorkspaceAppearance::PaintBuffer owns a compatible DC/bitmap per UI window and recreates only on size change. No sharing across threads; HWND owner destruction releases it. Main uses WS_CLIPCHILDREN and navigation-only invalidation to avoid repainting the chart for child-only animation.
+- DrawRoundedSurface uses a 12 DIP ellipse diameter for 6 DIP corner radius and fills exterior with the parent surface. Native single-line bordered EDIT customizes only nonclient sizing/painting; multiline/scrollbar/in-place editors remain native. CBS_DROPDOWNLIST customizes only the closed face; native dropdown and command handling remain authoritative.
+- UIMotion::NowMilliseconds is the shared monotonic high-resolution clock. All Start/Retarget/Sample calls for a motion must use the same clock epoch. Timer callbacks request updates; timer interval and BitBlt duration are not actual presentation FPS.
+- User rejected prior visual acceptance. See UI_UX_PHASE_CD_INTEGRATION.md follow-up for partial fidelity items and MANUAL PENDING; test counts do not establish visual parity.

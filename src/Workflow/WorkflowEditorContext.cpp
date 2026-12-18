@@ -21,6 +21,10 @@ NodeKind ResolveNodeKind(std::string_view typeIdentity) noexcept
     if (typeIdentity == "statistics") return NodeKind::Statistics;
     if (typeIdentity == "relation-sampling") return NodeKind::RelationSampling;
     if (typeIdentity == "transition") return NodeKind::Transition;
+    if (typeIdentity == "dataset-transform")
+        return NodeKind::DatasetTransformation;
+    if (typeIdentity == "dataset-statistics")
+        return NodeKind::DatasetStatistics;
     return NodeKind::Unknown;
 }
 
@@ -40,6 +44,9 @@ EditorTarget DefaultEditorTarget(NodeKind kind) noexcept
     case NodeKind::Statistics: return EditorTarget::Analysis;
     case NodeKind::RelationSampling: return EditorTarget::RelationSampling;
     case NodeKind::Transition: return EditorTarget::Transition;
+    case NodeKind::DatasetTransformation:
+    case NodeKind::DatasetStatistics:
+        return EditorTarget::Inspector;
     default: return EditorTarget::None;
     }
 }

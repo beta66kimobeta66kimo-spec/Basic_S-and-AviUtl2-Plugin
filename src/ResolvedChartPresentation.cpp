@@ -1,6 +1,9 @@
 #include "ResolvedChartPresentation.h"
+#include "DatasetInspection.h"
+#include "ValidatedChartInput.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <iomanip>
 #include <sstream>
@@ -30,10 +33,10 @@ ResolvedChartValue MakeValue(const DatasetCell& cell, std::uint64_t rowId)
     ResolvedChartValue result;
     result.sourceRowId = rowId;
     result.sourceRowIds.push_back(rowId);
-    if (cell.HasFiniteValue())
+    if (const auto value=ExactNumericProjection(cell))
     {
         result.status = ResolvedChartValueStatus::Finite;
-        result.value = cell.value;
+        result.value = *value;
     }
     else if (cell.status == DatasetCellStatus::Missing ||
         cell.status == DatasetCellStatus::DoesNotExist)
@@ -47,6 +50,9 @@ std::string RowCategoryId(std::uint64_t rowId)
 
 std::string NumericId(double value)
 {
+    char buffer[64];
+    auto converted=std::to_chars(buffer,buffer+sizeof(buffer),value,std::chars_format::general,17);
+    if(converted.ec==std::errc{})return {buffer,converted.ptr};
     std::ostringstream stream;
     stream << std::setprecision(17) << value;
     return stream.str();
@@ -61,6 +67,7 @@ struct Partition
 std::optional<Partition> ReadPartition(const DatasetColumn& column,
     const DatasetCell& cell)
 {
+    if(column.valueType==DatasetValueType::Int64){if(auto value=cell.IntegerValue()){auto id=std::to_string(*value);return Partition{id,id};}return std::nullopt;}
     if (column.valueType == DatasetValueType::Numeric)
     {
         if (!cell.HasFiniteValue()) return std::nullopt;
@@ -79,8 +86,14 @@ ResolvedChartPresentation ResolveChartPresentation(
     const TypedDataset& dataset, const DatasetChartMapping& requested,
     std::optional<std::string> sourceResourceId)
 {
+    return Detail::ValidatedChartInput(dataset).Project(requested,std::move(sourceResourceId));
+}
+
+ResolvedChartPresentation Detail::ValidatedChartInput::Project(
+    const DatasetChartMapping& requested, std::optional<std::string> sourceResourceId) const
+{
     ResolvedChartPresentation result;
-    if (!dataset.IsValid())
+    if (!valid)
     { result.diagnostic = "Dataset is invalid."; return result; }
     DatasetChartMapping mapping = requested;
     if (mapping.mode == DatasetChartMappingMode::Auto)
@@ -127,7 +140,7 @@ ResolvedChartPresentation ResolveChartPresentation(
         mapping.histogramBinCount = histogramBinCount;
         mapping.histogramEdges = std::move(histogramEdges);
     }
-    const auto validation = ValidateDatasetChartMapping(dataset, mapping);
+    const auto validation = Validate(mapping);
     if (!validation.IsValid())
     {
         result.status = ResolvedChartPresentationStatus::InvalidMapping;
@@ -153,6 +166,13 @@ ResolvedChartPresentation ResolveChartPresentation(
         return result;
     }
     std::unordered_map<std::string, std::string> labelOverrides;
+    constexpr std::size_t maximumProjectedValues=250000;
+    if(dataset.rows.size()>maximumProjectedValues/values.size())
+    {
+        result.status=ResolvedChartPresentationStatus::InvalidMapping;
+        result.diagnostic="Chart projection exceeds the 250000-value budget. Filter or aggregate the Dataset, or select fewer series.";
+        return result;
+    }
     for (const auto& item : mapping.seriesLabelOverrides)
     {
         if (item.valueColumnId.empty() || item.displayName.empty() ||
@@ -269,7 +289,7 @@ ResolvedChartPresentation ResolveChartPresentation(
                 result.missingPartitionRowIds.push_back(row.stableId);
 
     std::unordered_map<std::string, std::size_t> categoryIndex;
-    std::unordered_map<std::uint64_t, std::size_t> rowCategoryIndex;
+    std::vector<std::size_t> rowCategoryIndex;
     if (category)
     {
         const auto& column = dataset.columns[*category];
@@ -287,22 +307,23 @@ ResolvedChartPresentation ResolveChartPresentation(
     else if (numericX)
     {
         const auto& column = dataset.columns[*numericX];
+        rowCategoryIndex.reserve(dataset.rows.size());
+        result.categories.reserve(dataset.rows.size());
         for (const auto& row : dataset.rows)
         {
             const auto& cell = row.cells[*numericX];
-            if (!cell.HasFiniteValue()) continue;
-            const auto id = NumericId(cell.value);
+            rowCategoryIndex.push_back(result.categories.size());
+            const auto projected=ExactNumericProjection(cell);if (!projected) continue;
+            const auto id = NumericId(*projected);
             const auto rowKey = id + "\x1e" + std::to_string(row.stableId);
-            rowCategoryIndex.emplace(row.stableId, result.categories.size());
             result.categories.push_back({Scope(dataset, column.id, rowKey),
-                id, id, std::nullopt, cell.value});
+                id, id, std::nullopt, *projected});
         }
     }
     else
         for (const auto& row : dataset.rows)
         {
             const auto id = RowCategoryId(row.stableId);
-            categoryIndex.emplace(id, result.categories.size());
             result.categories.push_back({Scope(dataset, "row", id), id,
                 std::to_string(row.stableId), std::nullopt, std::nullopt});
         }
@@ -315,6 +336,9 @@ ResolvedChartPresentation ResolveChartPresentation(
     }
     else if (category)
         result.xAxisDisplayName = dataset.columns[*category].displayName;
+    if(!result.categories.empty() && partitions.size()>maximumProjectedValues/values.size()/result.categories.size())
+    {result.status=ResolvedChartPresentationStatus::InvalidMapping;
+     result.diagnostic="Grouped chart projection exceeds the 250000-value budget. Aggregate or reduce groups/series.";return result;}
     for (const auto& valueId : values)
     {
         const auto valueColumn = FindColumn(dataset, valueId);
@@ -345,8 +369,10 @@ ResolvedChartPresentation ResolveChartPresentation(
                 series.partitionDisplayName = partition.label;
             }
             series.alignedValues.resize(result.categories.size());
+            std::size_t ordinal=0;
             for (const auto& row : dataset.rows)
             {
+                const auto sourceIndex=ordinal++;
                 if (partitionColumn)
                 {
                     const auto rowPartition = ReadPartition(
@@ -367,16 +393,14 @@ ResolvedChartPresentation ResolveChartPresentation(
                 else if (numericX)
                 {
                     const auto& cell = row.cells[*numericX];
-                    if (cell.HasFiniteValue())
+                    if (ExactNumericProjection(cell))
                     {
-                        const auto found = rowCategoryIndex.find(row.stableId);
-                        if (found != rowCategoryIndex.end()) aligned = found->second;
+                        aligned = rowCategoryIndex[sourceIndex];
                     }
                 }
                 else
                 {
-                    const auto found = categoryIndex.find(RowCategoryId(row.stableId));
-                    if (found != categoryIndex.end()) aligned = found->second;
+                    aligned = sourceIndex; // one category per source row, in encounter order
                 }
                 if (!aligned)
                 { series.missingCategoryRowIds.push_back(row.stableId); continue; }
@@ -402,6 +426,7 @@ ResolvedChartPresentation ResolveChartPresentation(
             { result.yUnitsCompatible = false; result.yAxisUnit.reset(); break; }
     }
     result.status = ResolvedChartPresentationStatus::Ready;
+    if(result.resolvedMapping.histogramMode==DatasetHistogramMode::None)return result;
     return ResolveHistogramPresentation(result);
 }
 

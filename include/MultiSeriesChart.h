@@ -7,6 +7,7 @@
 #include "NumericYAxis.h"
 #include "ResolvedChartPresentation.h"
 #include "Scale.h"
+#include "VisibleRange.h"
 
 #include <memory>
 #include <string>
@@ -44,6 +45,7 @@ public:
     void SetPresentation(DataModel::ResolvedChartPresentation presentation,
         std::vector<Color> colors);
     void SetMarker(MarkerShape shape, float size, bool visible);
+    void SetInteractiveDetail(bool enabled) noexcept { interactiveDetail_=enabled; }
     void SetLineWidth(float width);
     void SetAreaStyle(float fillOpacity, float strokeOpacity,
         float strokeWidth);
@@ -68,6 +70,43 @@ public:
             presentation_.series.size() > 1 &&
             presentation_.resolvedMapping.legendMode !=
                 DataModel::DatasetSemanticPresentationMode::Hidden;
+    }
+
+    // Read only after Draw has finalized text margins and numeric scales.
+    std::optional<Rendering::VisibleRange> visibleRange;
+    Rendering::RangeCounts rangeCounts;
+    void SetVisibleRange(std::optional<Rendering::VisibleRange> r){
+        if(r && ((kind_!=MultiSeriesChartKind::Line&&kind_!=MultiSeriesChartKind::Scatter)||
+            presentation_.series.size()!=1||presentation_.categories.empty()||
+            !presentation_.categories.front().numericX||showPerSeriesMean_||showPerSeriesRegression_))r.reset();
+        if(visibleRange==r)return;
+        visibleRange=r;rangeCounts={};
+        if(!r)return;
+        auto& values=presentation_.series.front().alignedValues;
+        for(size_t i=0;i<values.size()&&i<presentation_.categories.size();++i){
+            auto& x=presentation_.categories[i].numericX;
+            if(!x||!std::isfinite(*x)){visibleRange.reset();return;}
+            if(values[i].status==DataModel::ResolvedChartValueStatus::Finite)
+                rangeCounts.account(*r,*x,values[i].value);
+        }
+    }
+    struct NumericViewport {
+        PlotArea plot;
+        double lowX,highX;
+        Scale y;
+        float MapX(double x)const noexcept {
+            return plot.x+float((x-lowX)/(highX-lowX))*plot.width;
+        }
+    };
+    [[nodiscard]] std::optional<NumericViewport> ProbeAxes(
+        const DataModel::DatasetChartMapping& binding)const noexcept {
+        const auto& m=presentation_.resolvedMapping;
+        if((kind_!=MultiSeriesChartKind::Line&&kind_!=MultiSeriesChartKind::Scatter)||
+           !numericX_||!(xMinimum_<xMaximum_)||!(plotArea.width>0&&plotArea.height>0)||
+           !(scale_.GetMinimum()<scale_.GetMaximum())||presentation_.series.size()!=1||
+           m.xColumnId!=binding.xColumnId||m.yColumnId!=binding.yColumnId||
+           m.source!=DataModel::DatasetChartSource::Original)return {};
+        return NumericViewport{plotArea,xMinimum_,xMaximum_,scale_};
     }
 
     Grid& GetGrid() noexcept { return *grid_; }
@@ -103,6 +142,7 @@ private:
     std::shared_ptr<Axis> xAxis_;
     std::shared_ptr<Axis> yAxis_;
     MarkerShape markerShape_ = MarkerShape::Circle;
+    bool interactiveDetail_=false;
     float markerSize_ = 5.0f;
     float lineWidth_ = 2.0f;
     float areaFillOpacity_ = .45f;

@@ -1,3 +1,4 @@
+#include "Workflow/WorkspaceAppearance.h"
 #include "FunctionEditorWindow.h"
 
 #include "FunctionEditorCore.h"
@@ -108,8 +109,7 @@ HWND Add(HWND window, const wchar_t* cls, int id, DWORD style,
         0, 0, 1, 1, window,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE)), nullptr);
-    if (control != nullptr) SendMessageW(control, WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    if (control != nullptr) Workflow::WorkspaceUI::Native::ApplyControl(control);
     return control;
 }
 
@@ -354,11 +354,11 @@ void PaintMathGroup(HWND view)
     PAINTSTRUCT paint{};
     HDC dc = BeginPaint(view, &paint);
     RECT client{}; GetClientRect(view, &client);
-    HBRUSH surface = CreateSolidBrush(Workflow::WorkspaceUI::Panel);
+    HBRUSH surface = CreateSolidBrush(Workflow::WorkspaceUI::Current::Panel);
     FillRect(dc, &client, surface);
     DeleteObject(surface);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, Workflow::WorkspaceUI::Text);
+    SetTextColor(dc, Workflow::WorkspaceUI::Current::Text);
     HFONT font = reinterpret_cast<HFONT>(GetWindowLongPtrW(view,
         GWLP_USERDATA));
     HGDIOBJ previousFont = font ? SelectObject(dc, font) : nullptr;
@@ -412,7 +412,7 @@ void PaintMathGroup(HWND view)
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     HPEN pen = CreatePen(PS_SOLID, (std::max)(1, MulDiv(2, dpi, 96)),
-        Workflow::WorkspaceUI::Accent);
+        Workflow::WorkspaceUI::Current::Accent);
     HGDIOBJ previousPen = SelectObject(dc, pen);
     DrawBrace(dc, state->braceLayout.braceBounds);
     SelectObject(dc, previousPen); DeleteObject(pen);
@@ -423,10 +423,10 @@ void PaintMathGroup(HWND view)
         {
             RECT highlight{row.bounds.left, row.bounds.top, row.bounds.right,
                 row.bounds.bottom};
-            HBRUSH selected = CreateSolidBrush(Workflow::WorkspaceUI::Selected);
+            HBRUSH selected = CreateSolidBrush(Workflow::WorkspaceUI::Current::Selected);
             FillRect(dc, &highlight, selected);
             DeleteObject(selected);
-            SetTextColor(dc, Workflow::WorkspaceUI::Text);
+            SetTextColor(dc, Workflow::WorkspaceUI::Current::Text);
         }
         RECT expression{row.expressionBounds.left + padding / 2,
             row.expressionBounds.top, row.expressionBounds.right,
@@ -442,7 +442,7 @@ void PaintMathGroup(HWND view)
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         if (index == state->selectedBranch)
-            SetTextColor(dc, Workflow::WorkspaceUI::Text);
+            SetTextColor(dc, Workflow::WorkspaceUI::Current::Text);
     }
     if (previousFont) SelectObject(dc, previousFont);
     EndPaint(view, &paint);
@@ -1248,21 +1248,21 @@ void DrawWorkspaceButton(const DRAWITEMSTRUCT& item)
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool hovered = (item.itemState & ODS_HOTLIGHT) != 0;
-    HBRUSH brush = CreateSolidBrush(pressed ? Workflow::WorkspaceUI::Pressed :
-        hovered ? Workflow::WorkspaceUI::Hover :
-        Workflow::WorkspaceUI::ControlBackground);
+    HBRUSH brush = CreateSolidBrush(pressed ? Workflow::WorkspaceUI::Current::Pressed :
+        hovered ? Workflow::WorkspaceUI::Current::Hover :
+        Workflow::WorkspaceUI::Current::ControlBackground);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     brush = CreateSolidBrush((item.itemState & ODS_FOCUS) != 0 ?
-        Workflow::WorkspaceUI::Accent : Workflow::WorkspaceUI::ControlBorder);
+        Workflow::WorkspaceUI::Current::Accent : Workflow::WorkspaceUI::Current::ControlBorder);
     FrameRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     wchar_t text[128]{};
     GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
     RECT textRect = item.rcItem;
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, disabled ? Workflow::WorkspaceUI::DisabledText :
-        Workflow::WorkspaceUI::Text);
+    SetTextColor(item.hDC, disabled ? Workflow::WorkspaceUI::Current::DisabledText :
+        Workflow::WorkspaceUI::Current::Text);
     DrawTextW(item.hDC, text, -1, &textRect,
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
@@ -1270,7 +1270,7 @@ void DrawWorkspaceButton(const DRAWITEMSTRUCT& item)
 void DrawWorkspaceCombo(const DRAWITEMSTRUCT& item)
 {
     HBRUSH brush = CreateSolidBrush((item.itemState & ODS_SELECTED) != 0 ?
-        Workflow::WorkspaceUI::Selected : Workflow::WorkspaceUI::Input);
+        Workflow::WorkspaceUI::Current::Selected : Workflow::WorkspaceUI::Current::Input);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     if (item.itemID == static_cast<UINT>(-1)) return;
@@ -1281,7 +1281,7 @@ void DrawWorkspaceCombo(const DRAWITEMSTRUCT& item)
     textRect.left += 7;
     SetBkMode(item.hDC, TRANSPARENT);
     SetTextColor(item.hDC, IsWindowEnabled(item.hwndItem) ?
-        Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
+        Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
     DrawTextW(item.hDC, text, -1, &textRect,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
@@ -1296,11 +1296,11 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         SetWindowLongPtrW(window, GWLP_USERDATA,
             reinterpret_cast<LONG_PTR>(create->lpCreateParams));
         State(window)->backgroundBrush = CreateSolidBrush(
-            Workflow::WorkspaceUI::Background);
+            Workflow::WorkspaceUI::Current::Background);
         State(window)->panelBrush = CreateSolidBrush(
-            Workflow::WorkspaceUI::Panel);
+            Workflow::WorkspaceUI::Current::Panel);
         State(window)->inputBrush = CreateSolidBrush(
-            Workflow::WorkspaceUI::Input);
+            Workflow::WorkspaceUI::Current::Input);
         Add(window,L"STATIC",ModeLabel,0);
         Add(window,L"COMBOBOX",Mode,CBS_DROPDOWNLIST|WS_TABSTOP);
         Add(window,L"STATIC",ModeDescription,SS_LEFT);
@@ -1435,12 +1435,12 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, id == Status && state->statusError ?
-            Workflow::WorkspaceUI::Error : IsWindowEnabled(control) ?
-            Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
+            Workflow::WorkspaceUI::Current::Error : IsWindowEnabled(control) ?
+            Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
         if (id == MathPresentation)
         {
             SetBkMode(dc, OPAQUE);
-            SetBkColor(dc, Workflow::WorkspaceUI::Panel);
+            SetBkColor(dc, Workflow::WorkspaceUI::Current::Panel);
             return reinterpret_cast<LRESULT>(state->panelBrush);
         }
         return reinterpret_cast<LRESULT>(state->backgroundBrush);
@@ -1451,7 +1451,7 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam)) ?
-            Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
+            Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
         return reinterpret_cast<LRESULT>(state->backgroundBrush);
     }
     case WM_CTLCOLOREDIT:
@@ -1460,8 +1460,8 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
         auto* state = State(window);
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam)) ?
-            Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
-        SetBkColor(dc, Workflow::WorkspaceUI::Input);
+            Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(state->inputBrush);
     }
     case kCommitContextualEditMessage:

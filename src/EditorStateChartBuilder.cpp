@@ -111,7 +111,10 @@ std::optional<PreparedData> PrepareData(const EditorState& state)
 void ConfigureBase(Chart& chart, const EditorState& state,
     int viewportWidth, int viewportHeight)
 {
-    constexpr float margin = 38.0f;
+    // Small dashboard viewports need space for the chart's own axis padding.
+    const float margin = std::clamp(
+        (static_cast<float>((std::min)(viewportWidth,viewportHeight))-160.f)*.20f,
+        4.f,38.f);
     chart.SetPosition(margin, margin);
     chart.SetSize((std::max)(1.0f, static_cast<float>(viewportWidth) -
         margin * 2.0f), (std::max)(1.0f,

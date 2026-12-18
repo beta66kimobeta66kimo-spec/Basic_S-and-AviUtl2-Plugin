@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <chrono>
+#include <stdexcept>
 
 namespace DataImport
 {
@@ -95,9 +97,10 @@ DelimiterMode DetectDelimiter(std::string_view text) noexcept
     return tabs > commas ? DelimiterMode::Tab : DelimiterMode::Comma;
 }
 
-ParseResult ParseDelimitedText(std::string_view text, DelimiterMode delimiterMode,
-    const ParseLimits& limits)
+static ParseResult ParseBlock(std::string_view text, DelimiterMode delimiterMode,
+    const ParseLimits& limits, const ParseControl* control,bool firstBlock)
 {
+    if(control && control->cancelled && control->cancelled())return Failure(ParseErrorCode::Cancelled,0,1,1);
     if (text.empty()) return Failure(ParseErrorCode::EmptyInput, 0, 1, 1);
     if (text.size() > limits.maximumInputBytes)
         return Failure(ParseErrorCode::InputTooLarge, limits.maximumInputBytes, 1, 1);
@@ -109,7 +112,7 @@ ParseResult ParseDelimitedText(std::string_view text, DelimiterMode delimiterMod
         return Failure(ParseErrorCode::UnsupportedEncoding, 0, 1, 1);
 
     std::size_t baseOffset = 0;
-    if (StartsWith(text, kUtf8Bom, std::size(kUtf8Bom)))
+    if (firstBlock && StartsWith(text, kUtf8Bom, std::size(kUtf8Bom)))
     {
         text.remove_prefix(3);
         baseOffset = 3;
@@ -154,6 +157,12 @@ ParseResult ParseDelimitedText(std::string_view text, DelimiterMode delimiterMod
             errorResult = fail(ParseErrorCode::TooManyFields, offset);
             return false;
         }
+        if(fieldWasQuoted&&field.empty()){
+            auto& mask=result.table.quotedEmpty;
+            mask.resize(logicalRow);
+            mask.back().resize(fieldColumn);
+            mask.back().back()=true;
+        }
         row.push_back(std::move(field));
         field.clear();
         fieldWasQuoted = false;
@@ -177,10 +186,14 @@ ParseResult ParseDelimitedText(std::string_view text, DelimiterMode delimiterMod
         return true;
     };
 
+    ParseResult errorResult; // Only populated on failure; avoid one vector-bearing object per byte.
     for (std::size_t index = 0; index < text.size(); ++index)
     {
+        if(control && index%4096==0) {
+            if(control->cancelled && control->cancelled())return fail(ParseErrorCode::Cancelled,index);
+            if(control->progress)control->progress(index,text.size());
+        }
         const char character = text[index];
-        ParseResult errorResult;
         if (inQuotedField)
         {
             if (character == '"')
@@ -238,5 +251,79 @@ ParseResult ParseDelimitedText(std::string_view text, DelimiterMode delimiterMod
         if (!finishRow(text.size(), errorResult)) return errorResult;
     }
     return result;
+}
+}
+
+namespace DataImport {
+ParseResult ParseDelimitedText(std::string_view text,DelimiterMode mode,const ParseLimits& limits,
+                               const ParseControl* control){
+    return ParseBlock(text,mode,limits,control,true);
+}
+
+// Split only after complete records. Quote parity survives buffer boundaries,
+// including a doubled quote split across two reads. ParseBlock checks grammar.
+ParseResult ParseDatasetStream(std::istream& in,size_t bytes,DelimiterMode mode,
+                               const ParseControl* control,StreamProfile* profile){
+    using Clock=std::chrono::steady_clock;
+    if(profile)*profile={};
+    if(bytes>datasetFileLimit)throw std::length_error("Dataset input exceeds 128 MiB. Split the file.");
+    if(!bytes)return Failure(ParseErrorCode::EmptyInput,0,1,1);
+    ParseResult out;
+    ParseLimits remaining;
+    std::string buffer(256u<<10,0),batch;
+    bool quoted=false;
+    size_t consumed=0,base=0,record=0;
+    double estimate=0;
+    auto flush=[&](){
+        ParseControl inner;
+        if(control)inner.cancelled=control->cancelled;
+        auto part=ParseBlock(batch,mode,remaining,&inner,base==0);
+        if(!part.Succeeded()){
+            out.error=part.error;out.error.byteOffset+=base;out.error.row+=out.table.rows.size();
+            out.table={};return false;
+        }
+        out.table.delimiter=part.table.delimiter;
+        mode=out.table.delimiter==','?DelimiterMode::Comma:DelimiterMode::Tab;
+        out.table.columnCount=(std::max)(out.table.columnCount,part.table.columnCount);
+        if(out.table.columnCount>10000)throw std::length_error("Dataset exceeds 10,000 columns");
+        for(size_t i=0;i<part.table.rows.size();++i){
+            auto& row=part.table.rows[i];
+            remaining.maximumFields-=row.size();--remaining.maximumRows;
+            estimate+=256.+row.capacity()*sizeof(std::string)+row.size()*80.;
+            for(auto& field:row)if(field.capacity()>15)estimate+=2.*(field.capacity()+32.);
+            if(estimate>480.*1024*1024)throw std::length_error("Dataset exceeds 480 MiB estimated working budget. Split the file.");
+            if(i<part.table.quotedEmpty.size()&&!part.table.quotedEmpty[i].empty()){
+                out.table.quotedEmpty.resize(out.table.rows.size()+1);
+                out.table.quotedEmpty.back()=std::move(part.table.quotedEmpty[i]);
+            }
+            out.table.rows.push_back(std::move(row));
+        }
+        base+=batch.size();batch.clear();return true;
+    };
+    while(consumed<bytes){
+        if(control&&control->cancelled&&control->cancelled())return Failure(ParseErrorCode::Cancelled,consumed,0,0);
+        auto start=Clock::now();
+        const auto want=(std::min)(buffer.size(),bytes-consumed);
+        if(!in.read(buffer.data(),want))throw std::runtime_error("Short read or file changed during import");
+        auto parsed=Clock::now();
+        if(profile)profile->readMs+=std::chrono::duration<double,std::milli>(parsed-start).count();
+        for(size_t i=0;i<want;++i){
+            const char c=buffer[i];
+            if(!quoted&&!batch.empty()&&batch.back()=='\r'&&c!='\n'&&batch.size()>=(256u<<10)&&!flush())return out;
+            batch+=c;
+            if(c=='"')quoted=!quoted;
+            if(!quoted&&(c=='\r'||c=='\n')){
+                record=0;
+                if(c=='\n'&&batch.size()>=(256u<<10)&&!flush())return out;
+            }else if(++record>(8u<<20))throw std::length_error("CSV record exceeds 8 MiB");
+        }
+        consumed+=want;
+        if(consumed==bytes&&!batch.empty()&&!flush())return out;
+        if(profile)profile->parseMs+=std::chrono::duration<double,std::milli>(Clock::now()-parsed).count();
+        if(control&&control->progress)control->progress(consumed,bytes);
+    }
+    if(in.peek()!=std::char_traits<char>::eof()||in.bad())throw std::runtime_error("File changed or unreadable");
+    if(control&&control->cancelled&&control->cancelled())return Failure(ParseErrorCode::Cancelled,bytes,0,0);
+    return out;
 }
 }

@@ -1,4 +1,6 @@
+#include "DatasetRowPredicate.h"
 #include "DataTransformationPipeline.h"
+#include "DatasetInspection.h"
 
 #include <algorithm>
 #include <charconv>
@@ -26,8 +28,23 @@ std::optional<std::size_t> ColumnIndex(const TypedDataset& dataset,
 bool Missing(const DatasetCell& cell) noexcept
 { return cell.status!=DatasetCellStatus::Finite; }
 
+// Category columns cannot carry numeric NaN/infinity payload states. Keep a
+// diagnostic in the derived cell rather than creating an invalid Dataset or
+// confusing an unclassifiable observation with an ordinary missing value.
+DatasetCell CategoryDiagnostic(const DatasetCell& cell)
+{
+    if(cell.status==DatasetCellStatus::Undefined ||
+        cell.status==DatasetCellStatus::PositiveInfinity ||
+        cell.status==DatasetCellStatus::NegativeInfinity)
+        return DatasetCell::Invalid(FormatDatasetCell(DatasetColumn{},cell));
+    return cell;
+}
+
 std::string StableCellKey(const DatasetCell& cell)
 {
+    if(cell.status==DatasetCellStatus::Invalid)return "invalid:"+cell.textValue;
+    if(const auto value=cell.IntegerValue())return "i:"+std::to_string(*value);
+    if(const auto value=cell.BooleanValue())return *value?"b:true":"b:false";
     if(Missing(cell))return "missing:"+std::to_string(static_cast<int>(cell.status));
     if(cell.HasFiniteValue())
     {char buffer[64]{};const auto result=std::to_chars(buffer,buffer+sizeof(buffer),
@@ -35,40 +52,6 @@ std::string StableCellKey(const DatasetCell& cell)
         std::string(buffer,result.ptr);}
     if(cell.HasTemporalValue())return "t:"+std::to_string(cell.temporalValue);
     return (cell.HasCategoryValue()?"c:":"s:")+cell.textValue;
-}
-
-bool FilterMatches(const DatasetCell& cell,const DatasetColumn& column,
-    const DatasetFilterSpecification& filter)
-{
-    const bool missing=Missing(cell);
-    if(filter.comparison==DatasetFilterComparison::IsMissing)return missing;
-    if(filter.comparison==DatasetFilterComparison::IsNotMissing)return !missing;
-    if(missing||Missing(filter.operand))return false;
-    int order=0;
-    if(column.valueType==DatasetValueType::Numeric&&cell.HasFiniteValue()&&
-        filter.operand.HasFiniteValue())order=cell.value<filter.operand.value?-1:
-            cell.value>filter.operand.value?1:0;
-    else if(column.valueType==DatasetValueType::Temporal&&cell.HasTemporalValue()&&
-        filter.operand.HasTemporalValue())order=cell.temporalValue<filter.operand.temporalValue?-1:
-            cell.temporalValue>filter.operand.temporalValue?1:0;
-    else if((column.valueType==DatasetValueType::Categorical||
-        column.valueType==DatasetValueType::Ordinal)&&cell.HasCategoryValue()&&
-        filter.operand.HasCategoryValue())order=cell.textValue<filter.operand.textValue?-1:
-            cell.textValue>filter.operand.textValue?1:0;
-    else if(column.valueType==DatasetValueType::Textual&&cell.HasTextValue()&&
-        filter.operand.HasTextValue())order=cell.textValue<filter.operand.textValue?-1:
-            cell.textValue>filter.operand.textValue?1:0;
-    else return false;
-    switch(filter.comparison)
-    {
-    case DatasetFilterComparison::Equal:return order==0;
-    case DatasetFilterComparison::NotEqual:return order!=0;
-    case DatasetFilterComparison::Less:return order<0;
-    case DatasetFilterComparison::LessOrEqual:return order<=0;
-    case DatasetFilterComparison::Greater:return order>0;
-    case DatasetFilterComparison::GreaterOrEqual:return order>=0;
-    default:return false;
-    }
 }
 
 bool AppendColumn(TypedDataset& dataset,const TransformationStep& step,
@@ -88,8 +71,8 @@ std::optional<double> NumericValue(const TypedDataset& dataset,
 {
     const auto index=ColumnIndex(dataset,columnId);
     if(!index||*index>=row.cells.size()||
-        !row.cells[*index].HasFiniteValue())return std::nullopt;
-    return row.cells[*index].value;
+        !ExactNumericProjection(row.cells[*index]))return std::nullopt;
+    return ExactNumericProjection(row.cells[*index]);
 }
 
 int CompareForSort(const DatasetCell& left,const DatasetCell& right,
@@ -97,7 +80,8 @@ int CompareForSort(const DatasetCell& left,const DatasetCell& right,
 {
     if(column.valueType==DatasetValueType::Numeric)
         return left.value<right.value?-1:left.value>right.value?1:0;
-    if(column.valueType==DatasetValueType::Temporal)
+    if(column.valueType==DatasetValueType::Temporal || column.valueType==DatasetValueType::Int64 ||
+        column.valueType==DatasetValueType::Boolean)
         return left.temporalValue<right.temporalValue?-1:
             left.temporalValue>right.temporalValue?1:0;
     if(column.valueType==DatasetValueType::Ordinal)
@@ -156,7 +140,8 @@ TransformationStepResult Failure(const TransformationStep& step,
 {return {step.stableId,status,std::move(diagnostic),data.rows.size(),data.rows.size(),0,0};}
 
 TransformationStepResult ApplyStep(TypedDataset& data,
-    const TransformationStep& step)
+    const TypedDataset* secondary, const TransformationStep& step,
+    const TransformationPipeline& pipeline)
 {
     TransformationStepResult result{step.stableId,TransformationStatus::Ready,{},
         data.rows.size(),data.rows.size(),0,0};
@@ -166,20 +151,73 @@ TransformationStepResult ApplyStep(TypedDataset& data,
         [&](const auto& id){return ColumnIndex(data,id).has_value();});};
     if(!requireColumns()&&step.kind!=TransformationStepKind::FilterRows&&
         step.kind!=TransformationStepKind::SortRows&&
-        step.kind!=TransformationStepKind::CalculatedColumn)
+        step.kind!=TransformationStepKind::CalculatedColumn&&
+        step.kind!=TransformationStepKind::JoinDatasets&&
+        step.kind!=TransformationStepKind::GroupAggregate&&
+        step.kind!=TransformationStepKind::ParseTemporal)
         return Failure(step,TransformationStatus::MissingColumn,
             "A selected column is missing.",data);
     switch(step.kind)
     {
+    case TransformationStepKind::CumulativeSum:
+    case TransformationStepKind::CumulativeProduct:
+    case TransformationStepKind::ReverseCumulativeSum:
+    {
+        if(step.columnIds.size()!=1)return Failure(step,TransformationStatus::InvalidParameter,
+            "Cumulative operations require one input column.",data);
+        const auto index=*ColumnIndex(data,step.columnIds.front());
+        const auto type=data.columns[index].valueType;
+        if(type!=DatasetValueType::Numeric && type!=DatasetValueType::Int64)
+            return Failure(step,TransformationStatus::IncompatibleType,"Cumulative input must be Float64 or Int64.",data);
+        const bool product=step.kind==TransformationStepKind::CumulativeProduct;
+        const bool reverse=step.kind==TransformationStepKind::ReverseCumulativeSum;
+        double total=product?1.0:0.0,correction=0.0;
+        std::int64_t integer=product?1:0;
+        std::vector<DatasetCell> output(data.rows.size());
+        for(std::size_t offset=0;offset<data.rows.size();++offset)
+        {
+            const auto row=reverse?data.rows.size()-1-offset:offset;
+            const auto& cell=std::as_const(data.rows)[row].cells[index];
+            if(cell.status!=DatasetCellStatus::Finite)
+                return Failure(step,TransformationStatus::EvaluationFailed,
+                    "Cumulative input contains missing, invalid or non-finite values; clean or filter first.",data);
+            if(type==DatasetValueType::Int64)
+            {
+                const auto value=*cell.IntegerValue();
+                const auto low=(std::numeric_limits<std::int64_t>::min)();
+                const auto high=(std::numeric_limits<std::int64_t>::max)();
+                const bool overflow=product?
+                    ((integer>0 && ((value>0 && integer>high/value)||(value<0 && value<low/integer))) ||
+                     (integer<0 && ((value>0 && integer<low/value)||(value<0 && integer<high/value)))):
+                    ((value>0 && integer>high-value)||(value<0 && integer<low-value));
+                if(overflow)return Failure(step,TransformationStatus::EvaluationFailed,"Int64 cumulative overflow.",data);
+                integer=product?integer*value:integer+value;
+                output[row]=DatasetCell::Integer(integer);
+            }
+            else
+            {
+                if(product)total*=cell.value;
+                else {const double adjusted=cell.value-correction;const double next=total+adjusted;
+                    correction=(next-total)-adjusted;total=next;}
+                if(!std::isfinite(total))return Failure(step,TransformationStatus::EvaluationFailed,
+                    "Float64 cumulative overflow.",data);
+                output[row]=DatasetCell::Finite(total);
+            }
+        }
+        if(!AppendColumn(data,step,type))return Failure(step,TransformationStatus::InvalidParameter,
+            "Cumulative output column identity is missing or already exists.",data);
+        for(std::size_t row=0;row<output.size();++row)data.rows[row].cells.push_back(std::move(output[row]));
+        result.modifiedCells=output.size();return result;
+    }
     case TransformationStepKind::MissingValues:
     {
         if(step.missingMethod==MissingValueMethod::Keep)return result;
         std::vector<std::size_t> indices;for(const auto& id:step.columnIds)
             indices.push_back(*ColumnIndex(data,id));
         if(step.missingMethod==MissingValueMethod::DropRows)
-        {const auto before=data.rows.size();std::erase_if(data.rows,[&](const auto& row)
+        {const auto before=data.rows.size();data.rows.EraseIf([&](const auto& row)
           {return std::any_of(indices.begin(),indices.end(),[&](auto index)
-            {return Missing(row.cells[index]);});});
+            {return row.cells[index].status==DatasetCellStatus::Missing;});});
          result.outputRows=data.rows.size();result.modifiedCells=before-data.rows.size();return result;}
         std::map<std::size_t,double> replacements;
         for(const auto index:indices)
@@ -202,7 +240,7 @@ TransformationStepResult ApplyStep(TypedDataset& data,
                     (values[middle-1]+values[middle])/2.0;}
         }
         for(auto& row:data.rows)for(const auto [index,value]:replacements)
-            if(Missing(row.cells[index])){row.cells[index]=DatasetCell::Finite(value);
+            if(row.cells[index].status==DatasetCellStatus::Missing){row.cells[index]=DatasetCell::Finite(value);
                 ++result.modifiedCells;}
         return result;
     }
@@ -210,13 +248,18 @@ TransformationStepResult ApplyStep(TypedDataset& data,
     {
         if(step.filters.empty())return Failure(step,TransformationStatus::InvalidParameter,
             "At least one filter predicate is required.",data);
-        for(const auto& filter:step.filters)if(!ColumnIndex(data,filter.columnId))
-            return Failure(step,TransformationStatus::MissingColumn,
-                "A filter column is missing.",data);
-        std::erase_if(data.rows,[&](const auto& row)
+        std::vector<detail::RowPredicate> predicates;
+        for(const auto& filter:step.filters){
+            auto index=ColumnIndex(data,filter.columnId);
+            if(!index)return Failure(step,TransformationStatus::MissingColumn,"A filter column is missing.",data);
+            predicates.emplace_back(data,*index,filter);
+            if(!predicates.back().Valid())return Failure(step,TransformationStatus::InvalidParameter,
+                "Invalid operand or comparison for column. Nominal categories support equality only.",data);
+        }
+        data.rows.EraseIf([&](const auto& row)
         {bool aggregate=step.filterCombination==FilterCombination::All;
-         for(const auto& filter:step.filters){const auto index=*ColumnIndex(data,filter.columnId);
-          const bool match=FilterMatches(row.cells[index],data.columns[index],filter);
+         for(const auto& predicate:predicates){
+          const bool match=predicate.Matches(row.cells[predicate.index]);
           if(step.filterCombination==FilterCombination::All)aggregate&=match;else aggregate|=match;}
          return !aggregate;});result.outputRows=data.rows.size();return result;
     }
@@ -264,11 +307,19 @@ TransformationStepResult ApplyStep(TypedDataset& data,
             {if(cell.HasFiniteValue()){char buffer[64]{};const auto parsed=std::to_chars(
                 buffer,buffer+sizeof(buffer),cell.value,std::chars_format::general,17);
                 converted=DatasetCell::Text(std::string(buffer,parsed.ptr));}
+             else if(cell.IntegerValue())converted=DatasetCell::Text(std::to_string(*cell.IntegerValue()));
+             else if(cell.BooleanValue().has_value())converted=DatasetCell::Text(*cell.BooleanValue()?"true":"false");
              else if(cell.HasTemporalValue())converted=DatasetCell::Text(std::to_string(cell.temporalValue));
              else converted=DatasetCell::Text(cell.textValue);}
             else if(column.valueType==DatasetValueType::Textual&&cell.HasTextValue()&&
                 step.targetType==DatasetValueType::Numeric)
-            {double value=0.0;const auto parsed=std::from_chars(cell.textValue.data(),
+            {std::int64_t exact=0;const auto integer=std::from_chars(cell.textValue.data(),
+                cell.textValue.data()+cell.textValue.size(),exact);
+             if(integer.ptr==cell.textValue.data()+cell.textValue.size() &&
+                (integer.ec==std::errc::result_out_of_range || exact>9007199254740992LL || exact<-9007199254740992LL))
+                return Failure(step,TransformationStatus::EvaluationFailed,
+                    "Use Int64 or retain text: conversion to Float64 may lose integer precision.",data);
+             double value=0.0;const auto parsed=std::from_chars(cell.textValue.data(),
                 cell.textValue.data()+cell.textValue.size(),value);
              if(parsed.ec!=std::errc{}||parsed.ptr!=cell.textValue.data()+cell.textValue.size()||
                 !std::isfinite(value))return Failure(step,TransformationStatus::EvaluationFailed,
@@ -294,11 +345,12 @@ TransformationStepResult ApplyStep(TypedDataset& data,
             return Failure(step,TransformationStatus::InvalidParameter,
                 "Outlier flagging needs one numeric input and a unique output column.",data);
         const auto index=*ColumnIndex(data,step.columnIds.front());
-        if(data.columns[index].valueType!=DatasetValueType::Numeric||
+        if(!IsAnalyticalNumeric(data.columns[index].valueType)||
             !std::isfinite(step.threshold)||step.threshold<=0.0)return Failure(step,
                 TransformationStatus::InvalidParameter,"The outlier rule is invalid.",data);
-        std::vector<double> values;for(const auto& row:data.rows)if(row.cells[index].HasFiniteValue())
-            values.push_back(row.cells[index].value);
+        std::vector<double> values;for(const auto& row:data.rows){const auto& cell=row.cells[index];
+            if(cell.status==DatasetCellStatus::Finite){const auto value=ExactNumericProjection(cell);
+                if(!value)return Failure(step,TransformationStatus::IncompatibleType,"Integer exceeds exact Float64 analytical range.",data);values.push_back(*value);}}
         if(values.size()<2)return Failure(step,TransformationStatus::InvalidParameter,
             "Outlier diagnostics require at least two finite values.",data);
         std::sort(values.begin(),values.end());double low=0,high=0;
@@ -318,8 +370,8 @@ TransformationStepResult ApplyStep(TypedDataset& data,
           return values[l]+(h-l)*(values[u]-values[l]);};const double q1=q(.25),q3=q(.75);
           const double iqr=q3-q1;low=q1-step.threshold*iqr;high=q3+step.threshold*iqr;}
         for(auto& row:data.rows){const auto& cell=row.cells[index];
-            row.cells.push_back(cell.HasFiniteValue()?DatasetCell::Category(
-                cell.value<low||cell.value>high?"true":"false"):DatasetCell::Missing());}
+            const auto projected=ExactNumericProjection(cell);
+            row.cells.push_back(projected?DatasetCell::Category(*projected<low||*projected>high?"true":"false"):CategoryDiagnostic(cell));}
         result.addedColumns=1;return result;
     }
     case TransformationStepKind::ZScore:
@@ -331,10 +383,12 @@ TransformationStepResult ApplyStep(TypedDataset& data,
             return Failure(step,TransformationStatus::InvalidParameter,
                 "The numeric transformation needs one input and a unique output.",data);
         const auto index=*ColumnIndex(data,step.columnIds.front());
-        if(data.columns[index].valueType!=DatasetValueType::Numeric)return Failure(step,
+        if(!IsAnalyticalNumeric(data.columns[index].valueType))return Failure(step,
             TransformationStatus::IncompatibleType,"The input column must be numeric.",data);
-        std::vector<double> values;for(const auto& row:data.rows)if(row.cells[index].HasFiniteValue())
-            values.push_back(row.cells[index].value);
+        std::vector<double> values;for(const auto& row:data.rows){const auto& cell=row.cells[index];
+            if(cell.status==DatasetCellStatus::Finite){const auto value=ExactNumericProjection(cell);
+                if(!value)return Failure(step,TransformationStatus::IncompatibleType,"Integer exceeds exact Float64 analytical range.",data);
+                values.push_back(*value);}}
         double mean=0,sd=0,min=0,max=0;
         if(values.empty())return Failure(step,TransformationStatus::InvalidParameter,
             "No finite observations are available.",data);
@@ -355,8 +409,8 @@ TransformationStepResult ApplyStep(TypedDataset& data,
         if(step.kind==TransformationStepKind::ScaleOffset&&
             (!std::isfinite(step.scale)||!std::isfinite(step.offset)))return Failure(step,
                 TransformationStatus::InvalidParameter,"Scale and offset must be finite.",data);
-        for(auto& row:data.rows){const auto& cell=row.cells[index];DatasetCell output=DatasetCell::Missing();
-          if(cell.HasFiniteValue()){double value=cell.value;
+        for(auto& row:data.rows){const auto& cell=row.cells[index];DatasetCell output=cell.status==DatasetCellStatus::Finite?DatasetCell::Missing():cell;
+          if(const auto projected=ExactNumericProjection(cell)){double value=*projected;
             if(step.kind==TransformationStepKind::ZScore)value=(value-mean)/sd;
             else if(step.kind==TransformationStepKind::MinMax)value=step.outputMinimum+
                 (value-min)/(max-min)*(step.outputMaximum-step.outputMinimum);
@@ -391,19 +445,67 @@ TransformationStepResult ApplyStep(TypedDataset& data,
             !AppendColumn(data,step,DatasetValueType::Categorical))return Failure(step,
                 TransformationStatus::InvalidParameter,"Binning needs strictly increasing edges.",data);
         const auto index=*ColumnIndex(data,step.columnIds.front());
-        if(data.columns[index].valueType!=DatasetValueType::Numeric)return Failure(step,
+        if(!IsAnalyticalNumeric(data.columns[index].valueType))return Failure(step,
             TransformationStatus::IncompatibleType,"Binning requires a numeric column.",data);
         auto& output=data.columns.back();output.categories.clear();
         for(std::size_t i=0;i+1<step.binEdges.size();++i)output.categories.push_back({
             "bin."+std::to_string(i),std::to_string(step.binEdges[i])+" - "+
                 std::to_string(step.binEdges[i+1])});
-        for(auto& row:data.rows){const auto& cell=row.cells[index];DatasetCell binned=DatasetCell::Missing();
-          if(cell.HasFiniteValue()){const auto found=std::upper_bound(step.binEdges.begin(),
-             step.binEdges.end(),cell.value);if(cell.value>=step.binEdges.front()&&
-             cell.value<=step.binEdges.back()){std::size_t bin=found==step.binEdges.end()?
+        for(auto& row:data.rows){const auto& cell=row.cells[index];DatasetCell binned=cell.status==DatasetCellStatus::Finite?DatasetCell::Missing():CategoryDiagnostic(cell);
+          if(cell.status==DatasetCellStatus::Finite&&!ExactNumericProjection(cell))return Failure(step,TransformationStatus::IncompatibleType,"Integer exceeds exact Float64 analytical range.",data);
+          if(const auto projected=ExactNumericProjection(cell)){const auto found=std::upper_bound(step.binEdges.begin(),
+             step.binEdges.end(),*projected);if(*projected>=step.binEdges.front()&&
+             *projected<=step.binEdges.back()){std::size_t bin=found==step.binEdges.end()?
              step.binEdges.size()-2:static_cast<std::size_t>(found-step.binEdges.begin()-1);
              binned=DatasetCell::Category("bin."+std::to_string(bin));++result.modifiedCells;}}
           row.cells.push_back(std::move(binned));}result.addedColumns=1;return result;
+    }
+    case TransformationStepKind::JoinDatasets:
+    {
+        if(!secondary)return Failure(step,TransformationStatus::MissingSource,
+            "The Join step requires a second Dataset input.",data);
+        auto joined=JoinDatasets(data,*secondary,step.join,
+            pipeline.outputDatasetId.value+"."+step.stableId,step.stableId);
+        if(!joined.IsReady())return Failure(step,
+            joined.status==DatasetRelationalStatus::MissingColumn?
+                TransformationStatus::MissingColumn:
+            joined.status==DatasetRelationalStatus::IncompatibleType?
+                TransformationStatus::IncompatibleType:
+                TransformationStatus::EvaluationFailed,
+            joined.diagnostic,data);
+        result.outputRows=joined.dataset.rows.size();
+        result.addedColumns=joined.dataset.columns.size()>data.columns.size()?
+            joined.dataset.columns.size()-data.columns.size():0;
+        data=std::move(joined.dataset);return result;
+    }
+    case TransformationStepKind::GroupAggregate:
+    {
+        auto grouped=AggregateDatasetGroups(data,step.grouping,
+            pipeline.outputDatasetId.value+"."+step.stableId,step.stableId);
+        if(!grouped.IsReady())return Failure(step,
+            grouped.status==DatasetRelationalStatus::MissingColumn?
+                TransformationStatus::MissingColumn:
+            grouped.status==DatasetRelationalStatus::IncompatibleType?
+                TransformationStatus::IncompatibleType:
+                TransformationStatus::EvaluationFailed,
+            grouped.diagnostic,data);
+        result.outputRows=grouped.dataset.rows.size();
+        result.addedColumns=grouped.dataset.columns.size();
+        data=std::move(grouped.dataset);return result;
+    }
+    case TransformationStepKind::ParseTemporal:
+    {
+        auto temporal=ParseDatasetTemporalColumn(data,step.temporal,
+            pipeline.outputDatasetId.value+"."+step.stableId,step.stableId);
+        if(!temporal.IsReady())return Failure(step,
+            temporal.status==DatasetRelationalStatus::MissingColumn?
+                TransformationStatus::MissingColumn:
+            temporal.status==DatasetRelationalStatus::IncompatibleType?
+                TransformationStatus::IncompatibleType:
+                TransformationStatus::EvaluationFailed,
+            temporal.diagnostic,data);
+        result.outputRows=temporal.dataset.rows.size();result.addedColumns=1;
+        data=std::move(temporal.dataset);return result;
     }
     }
     return Failure(step,TransformationStatus::InvalidParameter,
@@ -428,6 +530,12 @@ bool ValidateTransformationPipeline(const TransformationPipeline& pipeline,
 TransformationResult EvaluateTransformationPipeline(const TypedDataset& source,
     const TransformationPipeline& pipeline)
 {
+    return EvaluateTransformationPipeline(source,nullptr,pipeline);
+}
+
+TransformationResult EvaluateTransformationPipeline(const TypedDataset& source,
+    const TypedDataset* secondary,const TransformationPipeline& pipeline)
+{
     TransformationResult result;result.inputRows=source.rows.size();
     result.inputColumns=source.columns.size();std::string diagnostic;
     if(!source.IsValid()){result.status=TransformationStatus::MissingSource;
@@ -437,21 +545,42 @@ TransformationResult EvaluateTransformationPipeline(const TypedDataset& source,
         result.diagnostics.push_back(std::move(diagnostic));return result;}
     result.dataset=source;
     for(const auto& step:pipeline.steps)
-    {auto stepResult=ApplyStep(result.dataset,step);result.steps.push_back(stepResult);
+    {auto stepResult=ApplyStep(result.dataset,secondary,step,pipeline);result.steps.push_back(stepResult);
      if(stepResult.status!=TransformationStatus::Ready)
      {result.status=stepResult.status;result.diagnostics.push_back(stepResult.diagnostic);
       result.dataset={};return result;}}
     result.dataset.schemaVersion=kTypedDatasetSchemaVersion;
     result.dataset.origin=DatasetOrigin::Derived;
     result.dataset.sourceId=pipeline.outputDatasetId.value;
-    result.dataset.lineage=source.lineage;
-    result.dataset.lineage.push_back({pipeline.sourceDatasetId.value,pipeline.stableId});
+    for(const auto& entry:source.lineage)
+        if(std::find(result.dataset.lineage.begin(),result.dataset.lineage.end(),entry)==
+            result.dataset.lineage.end())result.dataset.lineage.push_back(entry);
+    const DatasetLineageEntry direct{pipeline.sourceDatasetId.value,pipeline.stableId};
+    if(std::find(result.dataset.lineage.begin(),result.dataset.lineage.end(),direct)==
+        result.dataset.lineage.end())result.dataset.lineage.push_back(direct);
     result.dataset.originalObservationCount=source.originalObservationCount;
     if(!result.dataset.IsValid()){result.status=TransformationStatus::EvaluationFailed;
         result.diagnostics.push_back("The transformed Dataset failed validation.");
         result.dataset={};return result;}
     result.outputRows=result.dataset.rows.size();result.outputColumns=result.dataset.columns.size();
     result.status=TransformationStatus::Ready;return result;
+}
+
+TransformationResult EvaluateTransformationPipelinePrefix(
+    const TypedDataset& source,const TypedDataset* secondary,
+    const TransformationPipeline& pipeline,std::size_t stepCount)
+{
+    if(stepCount>pipeline.steps.size())
+    {
+        TransformationResult result;
+        result.status=TransformationStatus::InvalidPipeline;
+        result.diagnostics.push_back(
+            "The requested transformation prefix exceeds the pipeline length.");
+        return result;
+    }
+    auto prefix=pipeline;
+    prefix.steps.resize(stepCount);
+    return EvaluateTransformationPipeline(source,secondary,prefix);
 }
 
 bool HasTransformationDependencyCycle(
@@ -466,6 +595,9 @@ bool HasTransformationDependencyCycle(
     {if(marks[index]==Mark::Visiting)return true;if(marks[index]==Mark::Done)return false;
      marks[index]=Mark::Visiting;const auto upstream=producers.find(pipelines[index].sourceDatasetId);
      if(upstream!=producers.end()&&visit(upstream->second))return true;
+     if(pipelines[index].secondarySourceDatasetId)
+     {const auto secondary=producers.find(*pipelines[index].secondarySourceDatasetId);
+      if(secondary!=producers.end()&&visit(secondary->second))return true;}
      marks[index]=Mark::Done;return false;};
     for(std::size_t i=0;i<pipelines.size();++i)if(visit(i))
     {if(diagnostic)*diagnostic="Transformation pipeline dependencies contain a cycle.";return true;}

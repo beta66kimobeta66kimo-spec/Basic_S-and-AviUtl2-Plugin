@@ -1,4 +1,5 @@
 #include "DatasetChartRecommendation.h"
+#include "DatasetInspection.h"
 
 #include <algorithm>
 #include <limits>
@@ -96,6 +97,7 @@ const std::vector<ChartRequirement>& Requirements()
 bool Accepts(const ChartVariableRequirement& requirement,
     DatasetValueType value)
 {
+    if(value==DatasetValueType::Int64)value=DatasetValueType::Numeric;
     return std::find(requirement.acceptedTypes.begin(),
         requirement.acceptedTypes.end(), value) != requirement.acceptedTypes.end();
 }
@@ -121,7 +123,7 @@ std::size_t FiniteCount(const TypedDataset& dataset, std::size_t column)
 {
     return static_cast<std::size_t>(std::count_if(dataset.rows.begin(),
         dataset.rows.end(), [&](const DatasetRow& row)
-        { return row.cells[column].HasFiniteValue(); }));
+        { return ExactNumericProjection(row.cells[column]).has_value(); }));
 }
 
 void AddReason(ChartRecommendation& result, Reason reason)
@@ -223,7 +225,7 @@ ChartRecommendation Evaluate(const TypedDataset& dataset,
             ambiguous = true;
         if (variable.role == Role::Value || variable.role == Role::Y ||
             variable.role == Role::MatrixValue)
-            if (dataset.columns[selected].valueType == DatasetValueType::Numeric &&
+            if (IsAnalyticalNumeric(dataset.columns[selected].valueType) &&
                 FiniteCount(dataset, selected) < requirement.minimumRows)
             {
                 missingRequired = true;
@@ -321,6 +323,8 @@ DatasetRecognitionProfile RecognizeDataset(const TypedDataset& dataset)
     {
         switch (column.valueType)
         {
+        case DatasetValueType::Boolean: break; // Not a continuous measure.
+        case DatasetValueType::Int64:
         case DatasetValueType::Numeric:
             ++result.numericColumnCount;
             result.numericColumnIds.push_back(column.id); break;
@@ -353,8 +357,8 @@ DatasetRecognitionProfile RecognizeDataset(const TypedDataset& dataset)
                 cell.status == DatasetCellStatus::PositiveInfinity ||
                 cell.status == DatasetCellStatus::NegativeInfinity)
                 ++result.nonFiniteCellCount;
-            if (dataset.columns[index].valueType == DatasetValueType::Numeric &&
-                cell.HasFiniteValue()) ++result.finiteNumericCellCount;
+            if (IsAnalyticalNumeric(dataset.columns[index].valueType) &&
+                ExactNumericProjection(cell)) ++result.finiteNumericCellCount;
         }
     }
     result.hasGroupingOpportunity = !result.categoryColumnIds.empty() ||

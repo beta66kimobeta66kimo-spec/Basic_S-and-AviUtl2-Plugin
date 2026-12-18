@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneInferenceDialog.h"
 
+#include "DatasetInspection.h"
 #include "ResolvedAnalysisData.h"
 #include "ExploratoryStatistics.h"
 #include "StatisticalInference.h"
@@ -28,10 +30,7 @@ enum : int { IdMethod=10,IdDataset,IdSource,IdFirst,IdSecond,IdAlternative,
     IdPredictors,IdLevel,IdNull,IdParameterA,IdParameterB,IdOperation,IdRun,IdReport,
     IdStatus,IdCopy,IdExport,IdClose,IdFirstLabel=100 };
 
-enum class Method : int { Normal,StudentT,ChiSquare,FisherF,
-    OneMeanInterval,WelchInterval,PairedInterval,WilsonInterval,
-    OneSampleTest,WelchTest,PairedTest,PooledTest,Descriptive,Pearson,
-    Spearman,LinearRegression,ChiGoodness,ChiIndependence };
+using Method=StandaloneInferenceUI::Method;
 enum class ProbabilityOperation : int { Pdf,Cdf,Survival,Quantile };
 
 const wchar_t* Tr(const wchar_t* en,const wchar_t* zh) noexcept
@@ -72,9 +71,8 @@ HWND Add(HWND parent,const wchar_t* kind,const wchar_t* text,DWORD style,int id)
     HWND result=CreateWindowExW(0,kind,text,WS_CHILD|WS_VISIBLE|tab|style,
         0,0,1,1,parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         GetModuleHandleW(nullptr),nullptr);
-    SendMessageW(result,WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
-    SetWindowTheme(result,L"DarkMode_Explorer",nullptr);return result;
+    Workflow::WorkspaceUI::Native::ApplyControl(result);
+    SetWindowTheme(result,Workflow::WorkspaceUI::Native::ThemeName(),nullptr);return result;
 }
 
 void AddCombo(HWND combo,const wchar_t* text,LPARAM value)
@@ -104,16 +102,8 @@ struct Session
 Session* State(HWND window) noexcept
 {return reinterpret_cast<Session*>(GetWindowLongPtrW(window,GWLP_USERDATA));}
 
-bool IsProbability(Method method) noexcept
-{return method<=Method::FisherF;}
-bool NeedsSecond(Method method) noexcept
-{return method==Method::WelchInterval||method==Method::PairedInterval||
-    method==Method::WelchTest||method==Method::PairedTest||
-    method==Method::PooledTest||method==Method::Pearson||
-    method==Method::Spearman||method==Method::ChiIndependence;}
-bool IsTest(Method method) noexcept
-{return method==Method::OneSampleTest||method==Method::WelchTest||
-    method==Method::PairedTest||method==Method::PooledTest;}
+using StandaloneInferenceUI::IsProbability;
+using StandaloneInferenceUI::IsTest;
 
 std::optional<std::string> ColumnId(const Session& state,HWND combo)
 {
@@ -138,6 +128,8 @@ std::optional<std::size_t> ColumnIndex(const Session& state,const std::string& i
 std::optional<std::string> CategoryKey(const DataModel::DatasetCell& cell)
 {
  if(cell.HasCategoryValue()||cell.HasTextValue())return cell.textValue;
+ if(auto n=cell.IntegerValue())return std::to_string(*n);
+ if(auto b=cell.BooleanValue())return *b?"true":"false";
  if(cell.HasTemporalValue())return std::to_string(cell.temporalValue);
  if(cell.HasFiniteValue()){std::ostringstream out;out.precision(17);out<<cell.value;return out.str();}
  return {};
@@ -149,25 +141,41 @@ void PopulateColumns(Session& state)
     SendMessageW(state.first,CB_RESETCONTENT,0,0);
     SendMessageW(state.second,CB_RESETCONTENT,0,0);
     SendMessageW(state.predictors,LB_RESETCONTENT,0,0);
-    int firstSelection=-1,secondSelection=-1,item=0;
+    int firstSelection=-1,secondSelection=-1,item=0,primary=-1,secondary=-1;
+    const auto& map=state.source.mapping;
+    constexpr const wchar_t* roles[]{L"Unknown",L"Identifier?",L"Quantitative?",L"Nominal",L"Ordinal",L"Binary",L"Temporal"};
+    constexpr const wchar_t* zh[]{L"未定",L"識別碼？",L"量化？",L"名目",L"次序",L"二元",L"時間"};
     for(std::size_t index=0;index<state.resolved.columns.size();++index)
     {
         const auto& column=state.resolved.columns[index];
-        const auto label=Wide(column.displayName.empty()?column.id:column.displayName);
+        const auto role=DataModel::SuggestRole(column);
+        const auto k=static_cast<unsigned>(role);
+        const bool mapped=map.xColumnId==column.id||map.yColumnId==column.id||
+            map.categoryColumnId==column.id||map.seriesColumnId==column.id||
+            map.groupColumnId==column.id||std::find(map.additionalValueColumnIds.begin(),
+                map.additionalValueColumnIds.end(),column.id)!=map.additionalValueColumnIds.end();
+        auto label=Wide(column.displayName.empty()?column.id:column.displayName);
+        label+=L" · "+Wide(column.valueType==DataModel::DatasetValueType::Numeric?
+            "Float64":DataModel::DatasetValueTypeName(column.valueType))+L" · "+Tr(roles[k],zh[k]);
+        if(mapped)label+=Tr(L" · Chart",L" · 圖表");
+        if(role==DataModel::SuggestedRole::Quantitative)
+        {
+            if(primary<0)primary=item;
+            else if(secondary<0)secondary=item;
+        }
         AddCombo(state.first,label.c_str(),static_cast<LPARAM>(index));
         AddCombo(state.second,label.c_str(),static_cast<LPARAM>(index));
         if(firstId&&*firstId==column.id)firstSelection=item;
         if(secondId&&*secondId==column.id)secondSelection=item;
-        if(column.valueType==DataModel::DatasetValueType::Numeric)
+        if(role==DataModel::SuggestedRole::Quantitative)
         {const auto predictor=SendMessageW(state.predictors,LB_ADDSTRING,0,
              reinterpret_cast<LPARAM>(label.c_str()));
          if(predictor>=0)SendMessageW(state.predictors,LB_SETITEMDATA,predictor,
              static_cast<LPARAM>(index));}
         ++item;
     }
-    SendMessageW(state.first,CB_SETCURSEL,firstSelection>=0?firstSelection:0,0);
-    SendMessageW(state.second,CB_SETCURSEL,secondSelection>=0?secondSelection:
-        item>1?1:0,0);
+    SendMessageW(state.first,CB_SETCURSEL,firstSelection>=0?firstSelection:primary,0);
+    SendMessageW(state.second,CB_SETCURSEL,secondSelection>=0?secondSelection:secondary,0);
 }
 
 void ResolveSource(Session& state)
@@ -192,14 +200,22 @@ void SelectDataset(Session& state)
     const auto id=ids[static_cast<std::size_t>(index)];
     const auto* record=state.document->Datasets().Resolve(id);
     if(!record){state.source={};state.resolved={};PopulateColumns(state);return;}
+    SendMessageW(state.first,CB_RESETCONTENT,0,0);
+    SendMessageW(state.second,CB_RESETCONTENT,0,0);
     state.source={};state.source.dataset=record->dataset;
     const auto& bindings=state.document->DatasetBindings();
-    if(bindings.mainAnalysis&&*bindings.mainAnalysis==id&&
+    if(bindings.mainChart&&*bindings.mainChart==id&&
         state.document->DatasetChart())
     {
         const auto& main=*state.document->DatasetChart();
-        state.source.mapping=main.mapping;state.source.filter=main.filter;
-        state.source.grouping=main.grouping;state.source.operations=main.operations;
+        state.source.mapping=main.mapping;
+        if(bindings.mainAnalysis==id)
+        {
+            state.source.filter=main.filter;
+            state.source.grouping=main.grouping;
+            state.source.operations=main.operations;
+        }
+        else state.source.mapping.source=DataModel::DatasetChartSource::Original;
     }
     else state.source.mapping.source=DataModel::DatasetChartSource::Original;
     SendMessageW(state.sourceStage,CB_SETCURSEL,
@@ -208,7 +224,19 @@ void SelectDataset(Session& state)
 }
 
 std::wstring NumberText(double value)
-{std::wostringstream out;out<<std::setprecision(12)<<value;return out.str();}
+{return StandaloneInferenceUI::FormatNumber(value);}
+
+std::wstring PValueText(double value)
+{return StandaloneInferenceUI::FormatNumber(value,true);}
+
+std::wstring ProbabilityDiagnosticText(std::string_view diagnostic)
+{
+    if(diagnostic=="Distribution parameters are outside their mathematical domain.")
+        return std::wstring(GetString(UIStringKey::DistributionDomainError));
+    if(diagnostic=="Probability must be from 0 to 1.")
+        return std::wstring(GetString(UIStringKey::ProbabilityRangeError));
+    return Wide(diagnostic);
+}
 
 void CopyReport(const Session& state)
 {
@@ -273,7 +301,7 @@ std::wstring Report(const Statistics::StatisticalResult& value)
         value.method==Statistics::InferenceMethod::ChiSquareIndependence?L"chi-square: ":L"t: ")
         <<NumberText(*value.testStatistic)<<L"\r\n";
     if(value.degreesOfFreedom)out<<L"df: "<<NumberText(*value.degreesOfFreedom)<<L"\r\n";
-    if(value.pValue)out<<L"p: "<<NumberText(*value.pValue)<<L"\r\n";
+    if(value.pValue)out<<L"p: "<<PValueText(*value.pValue)<<L"\r\n";
     if(value.testStatistic)out<<Tr(L"Null value: ",L"虛無值：")
         <<NumberText(value.nullValue)<<L"\r\n";
     if(value.effectSize)out<<Tr(L"Effect size: ",L"效果量：")
@@ -293,24 +321,21 @@ std::wstring Report(const Statistics::StatisticalResult& value)
 void UpdateAvailability(Session& state)
 {
     const auto method=static_cast<Method>(Combo(state.method));
-    const bool probability=IsProbability(method),second=NeedsSecond(method),test=IsTest(method);
-    for(HWND control:{state.first,state.firstLabel})ShowWindow(control,probability?SW_HIDE:SW_SHOW);
-    for(HWND control:{state.second,state.secondLabel})ShowWindow(control,second?SW_SHOW:SW_HIDE);
-    const bool regression=method==Method::LinearRegression;
-    for(HWND control:{state.predictors,state.predictorsLabel})ShowWindow(control,regression?SW_SHOW:SW_HIDE);
-    for(HWND control:{state.alternative,state.alternativeLabel})
-        ShowWindow(control,test?SW_SHOW:SW_HIDE);
-    for(HWND control:{state.nullValue,state.nullLabel})
-        ShowWindow(control,(test||probability)?SW_SHOW:SW_HIDE);
+    const bool probability=IsProbability(method);
     const bool expectedCounts=method==Method::ChiGoodness;
-    for(HWND control:{state.parameterA,state.parameterALabel})
-        ShowWindow(control,(probability||expectedCounts)?SW_SHOW:SW_HIDE);
-    for(HWND control:{state.operation,state.operationLabel})
-        ShowWindow(control,probability?SW_SHOW:SW_HIDE);
-    const bool needsB=method==Method::Normal||method==Method::FisherF;
-    for(HWND control:{state.parameterB,state.parameterBLabel})
-        ShowWindow(control,needsB?SW_SHOW:SW_HIDE);
-    for(HWND control:{state.level,state.levelLabel})ShowWindow(control,probability?SW_HIDE:SW_SHOW);
+    const auto visible=StandaloneInferenceUI::VisibleFields(method);
+    const std::array labels{state.methodLabel,state.datasetLabel,state.sourceLabel,
+        state.firstLabel,state.secondLabel,state.predictorsLabel,
+        state.alternativeLabel,state.levelLabel,state.nullLabel,
+        state.operationLabel,state.parameterALabel,state.parameterBLabel};
+    const std::array controls{state.method,state.dataset,state.sourceStage,
+        state.first,state.second,state.predictors,state.alternative,state.level,
+        state.nullValue,state.operation,state.parameterA,state.parameterB};
+    for(std::size_t index=0;index<visible.size();++index)
+    {
+        const int command=visible[index]?SW_SHOW:SW_HIDE;
+        ShowWindow(labels[index],command);ShowWindow(controls[index],command);
+    }
     SetWindowTextW(state.nullLabel,probability?Tr(L"Evaluation x / probability p",L"評估 x／機率 p"):
         Tr(L"Null value",L"虛無值"));
     SetWindowTextW(state.parameterALabel,method==Method::Normal?
@@ -346,7 +371,8 @@ void Run(Session& state)
         else result=Statistics::Quantile(parameters,nullValue);
         const std::wstring report=result.valid?
             std::wstring(Tr(L"Probability result\r\n\r\nValue: ",L"機率分佈結果\r\n\r\n數值："))+NumberText(result.value):
-            std::wstring(Tr(L"Invalid request: ",L"無效請求："))+Wide(result.diagnostic);
+            std::wstring(GetString(UIStringKey::InvalidDistributionRequest))+
+                ProbabilityDiagnosticText(result.diagnostic);
         SetWindowTextW(state.report,report.c_str());
         SetWindowTextW(state.status,result.valid?Tr(L"Analysis complete.",L"分析完成。"):
             Tr(L"Analysis failed validation.",L"分析驗證失敗。"));return;
@@ -415,7 +441,7 @@ void Run(Session& state)
             if(value.IsReady()){text<<L"n = "<<value.observationCount<<L", df = "<<value.degreesOfFreedom
               <<L"\r\nR2 = "<<NumberText(value.rSquared)<<L", adjusted R2 = "<<NumberText(value.adjustedRSquared)
               <<L"\r\nresidual SE = "<<NumberText(value.residualStandardError)<<L"\r\n";
-              for(const auto& coefficient:value.coefficients)text<<Wide(coefficient.columnId)<<L": beta="<<NumberText(coefficient.estimate)<<L", SE="<<NumberText(coefficient.standardError)<<L", t="<<NumberText(coefficient.tStatistic)<<L", p="<<NumberText(coefficient.pValue)<<L"\r\n";}
+              for(const auto& coefficient:value.coefficients)text<<Wide(coefficient.columnId)<<L": beta="<<NumberText(coefficient.estimate)<<L", SE="<<NumberText(coefficient.standardError)<<L", t="<<NumberText(coefficient.tStatistic)<<L", p="<<PValueText(coefficient.pValue)<<L"\r\n";}
             else for(const auto& diagnostic:value.diagnostics)text<<Wide(diagnostic)<<L"\r\n";
         }
         SetWindowTextW(state.report,text.str().c_str());SetWindowTextW(state.status,
@@ -476,31 +502,34 @@ void Run(Session& state)
 
 void Layout(Session& state)
 {
-    RECT c{};GetClientRect(state.window,&c);const int m=Scale(state.window,16),
-        gap=Scale(state.window,8),row=Scale(state.window,26),label=Scale(state.window,145);
-    const bool wide=c.right>=Scale(state.window,820);const int footer=Scale(state.window,48);
-    const int panelWidth=wide?(std::min)(Scale(state.window,430),static_cast<int>(c.right)*45/100):c.right-m*2;
-    int y=m;const int controlWidth=panelWidth-label;
-    const auto place=[&](HWND labelControl,HWND control){MoveWindow(labelControl,m,y,label-gap,row,FALSE);MoveWindow(control,m+label,y,controlWidth,row+Scale(state.window,100),FALSE);y+=row+gap;};
-    place(state.methodLabel,state.method);place(state.datasetLabel,state.dataset);
-    place(state.sourceLabel,state.sourceStage);
-    place(state.firstLabel,state.first);place(state.secondLabel,state.second);
-    if(static_cast<Method>(Combo(state.method))==Method::LinearRegression)
-    {const int listHeight=Scale(state.window,86);MoveWindow(state.predictorsLabel,m,y,label-gap,row,FALSE);
-     MoveWindow(state.predictors,m+label,y,controlWidth,listHeight,FALSE);y+=listHeight+gap;}
-    place(state.alternativeLabel,state.alternative);place(state.levelLabel,state.level);
-    place(state.nullLabel,state.nullValue);place(state.operationLabel,state.operation);
-    place(state.parameterALabel,state.parameterA);place(state.parameterBLabel,state.parameterB);
-    MoveWindow(state.run,m,y,Scale(state.window,120),row,FALSE);y+=row+gap;
-    const int reportX=wide?m+panelWidth+gap:m;
-    const int reportTop=wide?m:y;const int reportWidth=wide?c.right-reportX-m:c.right-m*2;
-    MoveWindow(state.report,reportX,reportTop,reportWidth,
-        (std::max)(Scale(state.window,120),static_cast<int>(c.bottom)-reportTop-footer),FALSE);
-    MoveWindow(state.status,m,c.bottom-footer,panelWidth,Scale(state.window,36),FALSE);
-    MoveWindow(state.copy,c.right-m-Scale(state.window,320),c.bottom-m-row,Scale(state.window,100),row,FALSE);
-    MoveWindow(state.exportCsv,c.right-m-Scale(state.window,212),c.bottom-m-row,Scale(state.window,100),row,FALSE);
-    MoveWindow(state.close,c.right-m-Scale(state.window,100),c.bottom-m-row,Scale(state.window,100),row,FALSE);
-    RedrawWindow(state.window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+    RECT client{};GetClientRect(state.window,&client);
+    const int dpi=static_cast<int>(GetDpiForWindow(state.window));
+    const auto layout=StandaloneInferenceUI::CalculateWorkspaceLayout(
+        static_cast<int>(client.right-client.left),
+        static_cast<int>(client.bottom-client.top),dpi*100/96,
+        static_cast<Method>(Combo(state.method)));
+    const std::array labels{state.methodLabel,state.datasetLabel,state.sourceLabel,
+        state.firstLabel,state.secondLabel,state.predictorsLabel,
+        state.alternativeLabel,state.levelLabel,state.nullLabel,
+        state.operationLabel,state.parameterALabel,state.parameterBLabel};
+    const std::array controls{state.method,state.dataset,state.sourceStage,
+        state.first,state.second,state.predictors,state.alternative,state.level,
+        state.nullValue,state.operation,state.parameterA,state.parameterB};
+    for(std::size_t index=0;index<layout.fields.size();++index)
+    {
+        if(!layout.fields[index].visible)continue;
+        const auto& label=layout.fields[index].label;
+        const auto& control=layout.fields[index].windowControl;
+        MoveWindow(labels[index],label.x,label.y,label.width,label.height,FALSE);
+        MoveWindow(controls[index],control.x,control.y,control.width,
+            control.height,FALSE);
+    }
+    const auto move=[](HWND control,const StandaloneInferenceUI::Rect& value)
+        {MoveWindow(control,value.x,value.y,value.width,value.height,FALSE);};
+    move(state.run,layout.run);move(state.report,layout.report);
+    move(state.status,layout.status);move(state.copy,layout.copy);
+    move(state.exportCsv,layout.exportCsv);move(state.close,layout.close);
+    RedrawWindow(state.window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 
 void Initialize(Session& state)
@@ -586,10 +615,19 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
     {
     case WM_CREATE:state=static_cast<Session*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);state->window=window;SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));Initialize(*state);return 0;
     case WM_SIZE:if(state)Layout(*state);return 0;
+    case WM_DPICHANGED:
+        if(const RECT* suggested=reinterpret_cast<const RECT*>(lParam))
+            SetWindowPos(window,nullptr,suggested->left,suggested->top,
+                suggested->right-suggested->left,
+                suggested->bottom-suggested->top,SWP_NOACTIVATE|SWP_NOZORDER);
+        if(state)Layout(*state);return 0;
+    case WM_GETMINMAXINFO:
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize={
+            Scale(window,700),Scale(window,560)};return 0;
     case WM_COMMAND:if(state){if(LOWORD(wParam)==IdClose){state->done=true;DestroyWindow(window);return 0;}if(LOWORD(wParam)==IdCopy){CopyReport(*state);return 0;}if(LOWORD(wParam)==IdExport){ExportReport(*state);return 0;}if(LOWORD(wParam)==IdRun){Run(*state);return 0;}if(LOWORD(wParam)==IdMethod&&HIWORD(wParam)==CBN_SELCHANGE){SetWindowTextW(state->report,L"");UpdateAvailability(*state);Layout(*state);return 0;}if(LOWORD(wParam)==IdDataset&&HIWORD(wParam)==CBN_SELCHANGE){SelectDataset(*state);return 0;}if(LOWORD(wParam)==IdSource&&HIWORD(wParam)==CBN_SELCHANGE){ResolveSource(*state);return 0;}}break;
-    case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:{HDC dc=reinterpret_cast<HDC>(wParam);SetTextColor(dc,Workflow::WorkspaceUI::Text);SetBkColor(dc,Workflow::WorkspaceUI::Panel);SetDCBrushColor(dc,Workflow::WorkspaceUI::Panel);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}
-    case WM_CTLCOLOREDIT:{HDC dc=reinterpret_cast<HDC>(wParam);SetTextColor(dc,Workflow::WorkspaceUI::Text);SetBkColor(dc,Workflow::WorkspaceUI::Input);SetDCBrushColor(dc,Workflow::WorkspaceUI::Input);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}
-    case WM_ERASEBKGND:{RECT c{};GetClientRect(window,&c);HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::Panel);FillRect(reinterpret_cast<HDC>(wParam),&c,brush);DeleteObject(brush);return 1;}
+    case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:{HDC dc=reinterpret_cast<HDC>(wParam);SetTextColor(dc,Workflow::WorkspaceUI::Current::Text);SetBkColor(dc,Workflow::WorkspaceUI::Current::Panel);SetDCBrushColor(dc,Workflow::WorkspaceUI::Current::Panel);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}
+    case WM_CTLCOLOREDIT:{HDC dc=reinterpret_cast<HDC>(wParam);SetTextColor(dc,Workflow::WorkspaceUI::Current::Text);SetBkColor(dc,Workflow::WorkspaceUI::Current::Input);SetDCBrushColor(dc,Workflow::WorkspaceUI::Current::Input);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}
+    case WM_ERASEBKGND:{RECT c{};GetClientRect(window,&c);HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::Current::Panel);FillRect(reinterpret_cast<HDC>(wParam),&c,brush);DeleteObject(brush);return 1;}
     case WM_CLOSE:if(state)state->done=true;DestroyWindow(window);return 0;
     case WM_DESTROY:if(state)state->window=nullptr;return 0;
     }return DefWindowProcW(window,message,wParam,lParam);

@@ -1,4 +1,5 @@
 #pragma once
+#include "DatasetRowStorage.h"
 
 #include <compare>
 #include <cstddef>
@@ -14,7 +15,8 @@
 namespace DataModel
 {
 inline constexpr std::uint32_t kTypedDatasetSchemaVersionV1 = 1;
-inline constexpr std::uint32_t kTypedDatasetSchemaVersion = 2;
+inline constexpr std::uint32_t kTypedDatasetSchemaVersionV2 = 2;
+inline constexpr std::uint32_t kTypedDatasetSchemaVersion = 3;
 
 enum class DatasetCellStatus
 {
@@ -26,7 +28,8 @@ enum class DatasetCellStatus
     NegativeInfinity,
     DoesNotExist,
     Unsupported,
-    Indeterminate
+    Indeterminate,
+    Invalid
 };
 
 enum class DatasetColumnRole
@@ -45,7 +48,9 @@ enum class DatasetValueType
     Categorical,
     Ordinal,
     Temporal,
-    Textual
+    Textual,
+    Int64,
+    Boolean
 };
 
 // Temporal storage is a signed integer in the unit declared by the column.
@@ -55,7 +60,11 @@ enum class DatasetTemporalKind
 {
     InstantUnixNanoseconds,
     DateDaysSinceUnixEpoch,
-    DurationNanoseconds
+    DurationNanoseconds,
+    // Wall-clock civil time with no timezone or UTC-offset semantics.  It is
+    // stored on the Unix civil epoch only to retain nanosecond precision and
+    // deterministic ordering; it must never be interpreted as an instant.
+    LocalDateTimeNanoseconds
 };
 
 struct DatasetCategory
@@ -91,7 +100,9 @@ enum class DatasetCellPayloadKind
     Numeric,
     Category,
     Temporal,
-    Textual
+    Textual,
+    Int64,
+    Boolean
 };
 
 struct DatasetCell
@@ -104,6 +115,42 @@ struct DatasetCell
     DatasetCellPayloadKind payloadKind = DatasetCellPayloadKind::Numeric;
     std::string textValue;
     std::int64_t temporalValue = 0;
+
+    // The existing serialized signed slot also carries exact Int64/Boolean
+    // payloads in schema 3. Read it through the typed accessors below.
+    [[nodiscard]] static DatasetCell Integer(std::int64_t input) noexcept
+    {
+        DatasetCell result;
+        result.status=DatasetCellStatus::Finite;
+        result.payloadKind=DatasetCellPayloadKind::Int64;
+        result.temporalValue=input;
+        return result;
+    }
+    [[nodiscard]] static DatasetCell Boolean(bool input) noexcept
+    {
+        auto result=Integer(input?1:0);
+        result.payloadKind=DatasetCellPayloadKind::Boolean;
+        return result;
+    }
+    [[nodiscard]] static DatasetCell Invalid(std::string raw)
+    {
+        DatasetCell result;
+        result.status=DatasetCellStatus::Invalid;
+        result.textValue=std::move(raw);
+        return result;
+    }
+    [[nodiscard]] std::optional<std::int64_t> IntegerValue() const noexcept
+    {
+        if(status!=DatasetCellStatus::Finite || payloadKind!=DatasetCellPayloadKind::Int64)
+            return std::nullopt;
+        return temporalValue;
+    }
+    [[nodiscard]] std::optional<bool> BooleanValue() const noexcept
+    {
+        if(status!=DatasetCellStatus::Finite || payloadKind!=DatasetCellPayloadKind::Boolean ||
+            (temporalValue!=0 && temporalValue!=1)) return std::nullopt;
+        return temporalValue==1;
+    }
 
     [[nodiscard]] static DatasetCell Finite(double input) noexcept;
     [[nodiscard]] static DatasetCell Category(std::string categoryId);
@@ -164,7 +211,7 @@ struct TypedDataset
 {
     std::uint32_t schemaVersion = kTypedDatasetSchemaVersion;
     std::vector<DatasetColumn> columns;
-    std::vector<DatasetRow> rows;
+    DatasetRowStorage<DatasetRow> rows;
     std::string sourceId;
 
     DatasetOrigin origin = DatasetOrigin::Raw;
@@ -272,7 +319,9 @@ inline bool IsKnown(DatasetValueType value) noexcept
     case DatasetValueType::Categorical:
     case DatasetValueType::Ordinal:
     case DatasetValueType::Temporal:
-    case DatasetValueType::Textual: return true;
+    case DatasetValueType::Textual:
+    case DatasetValueType::Int64:
+    case DatasetValueType::Boolean: return true;
     }
     return false;
 }
@@ -283,7 +332,8 @@ inline bool IsKnown(DatasetTemporalKind value) noexcept
     {
     case DatasetTemporalKind::InstantUnixNanoseconds:
     case DatasetTemporalKind::DateDaysSinceUnixEpoch:
-    case DatasetTemporalKind::DurationNanoseconds: return true;
+    case DatasetTemporalKind::DurationNanoseconds:
+    case DatasetTemporalKind::LocalDateTimeNanoseconds: return true;
     }
     return false;
 }
@@ -307,6 +357,9 @@ inline bool IsCellValidForColumn(const DatasetCell& cell,
     const DatasetColumn& column, const std::set<std::string>& categoryIds)
 {
     if (!std::isfinite(cell.value)) return false;
+    if(cell.status==DatasetCellStatus::Invalid)
+        return cell.payloadKind==DatasetCellPayloadKind::Numeric &&
+            cell.value==0.0 && cell.temporalValue==0;
     if (IsDiagnosticStatus(cell.status)) return HasCleanInactivePayload(cell);
     if (cell.status == DatasetCellStatus::Undefined ||
         cell.status == DatasetCellStatus::PositiveInfinity ||
@@ -318,6 +371,13 @@ inline bool IsCellValidForColumn(const DatasetCell& cell,
 
     switch (column.valueType)
     {
+    case DatasetValueType::Int64:
+        return cell.payloadKind==DatasetCellPayloadKind::Int64 &&
+            cell.value==0.0 && cell.textValue.empty();
+    case DatasetValueType::Boolean:
+        return cell.payloadKind==DatasetCellPayloadKind::Boolean &&
+            cell.value==0.0 && cell.textValue.empty() &&
+            (cell.temporalValue==0 || cell.temporalValue==1);
     case DatasetValueType::Numeric:
         return cell.payloadKind == DatasetCellPayloadKind::Numeric &&
             cell.textValue.empty() && cell.temporalValue == 0;
@@ -340,6 +400,7 @@ inline bool IsCellValidForColumn(const DatasetCell& cell,
 inline bool TypedDataset::IsValid() const noexcept
 {
     if ((schemaVersion != kTypedDatasetSchemaVersionV1 &&
+         schemaVersion != kTypedDatasetSchemaVersionV2 &&
          schemaVersion != kTypedDatasetSchemaVersion) || columns.empty())
         return false;
     if (schemaVersion == kTypedDatasetSchemaVersionV1 &&
@@ -351,6 +412,8 @@ inline bool TypedDataset::IsValid() const noexcept
     for (std::size_t index = 0; index < columns.size(); ++index)
     {
         const DatasetColumn& column = columns[index];
+        if(schemaVersion<3 && (column.valueType==DatasetValueType::Int64 ||
+            column.valueType==DatasetValueType::Boolean)) return false;
         if (column.id.empty() || column.displayName.empty() ||
             !DatasetDetail::IsKnown(column.role) ||
             !DatasetDetail::IsKnown(column.valueType) ||
@@ -383,7 +446,8 @@ inline bool TypedDataset::IsValid() const noexcept
         if (row.stableId == 0 || !rowIds.insert(row.stableId).second ||
             row.cells.size() != columns.size()) return false;
         for (std::size_t index = 0; index < row.cells.size(); ++index)
-            if (!DatasetDetail::IsCellValidForColumn(
+            if ((schemaVersion<3 && row.cells[index].status==DatasetCellStatus::Invalid) ||
+                !DatasetDetail::IsCellValidForColumn(
                     row.cells[index], columns[index], categoryIds[index]))
                 return false;
     }

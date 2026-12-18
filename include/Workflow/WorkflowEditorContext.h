@@ -25,7 +25,9 @@ enum class NodeKind
     Composite,
     Statistics,
     RelationSampling,
-    Transition
+    Transition,
+    DatasetTransformation,
+    DatasetStatistics
 };
 
 enum class EditorTarget

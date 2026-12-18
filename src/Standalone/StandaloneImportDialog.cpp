@@ -1,8 +1,13 @@
 #define WIN32_LEAN_AND_MEAN
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneImportDialog.h"
+#include "Standalone/ImportDiagnostics.h"
+#include "Standalone/DatasetManagerPresentation.h"
 
 #include "DataImportWorkflow.h"
+#include "Application/DataTaskExecutor.h"
 #include "DelimitedTextParser.h"
+#include "DatasetInspection.h"
 #include "UIStrings.h"
 #include "XDataStorage.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
@@ -13,6 +18,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <share.h>
 #include <string>
 #include <vector>
 
@@ -35,10 +41,28 @@ std::wstring Utf8ToWide(std::string_view text)
     return result;
 }
 
+struct ImportJob {
+    DataImport::TypedImportResult result;
+    std::atomic<bool> done=false;
+    std::atomic<unsigned> progress=0;
+    std::stop_source stop;
+    std::string error;
+};
+struct LoadJob {
+    std::shared_ptr<const DataImport::ParsedTable> table;
+    std::atomic<bool> done=false;
+    std::atomic<unsigned> progress=0;
+    std::stop_source stop;
+    std::string error;
+};
 struct Session
 {
     StandaloneImportMode mode = StandaloneImportMode::LegacySingleSeries;
-    DataImport::ParsedTable table;
+    std::shared_ptr<const DataImport::ParsedTable> table;
+    std::shared_ptr<ImportJob> job;
+    std::shared_ptr<LoadJob> load;
+    std::wstring path;
+    bool pendingValidation=false;
     DataImport::ImportResult candidate;
     DataImport::TypedImportResult typedCandidate;
     DataImport::ImportColumnSelection selection;
@@ -70,7 +94,9 @@ std::string FormatTypedPreview(const DataModel::TypedDataset& dataset,
     const auto typeName = [](DataModel::DatasetValueType type) {
         switch (type)
         {
-        case DataModel::DatasetValueType::Numeric: return "numeric";
+        case DataModel::DatasetValueType::Numeric: return "Float64";
+        case DataModel::DatasetValueType::Int64: return "Int64";
+        case DataModel::DatasetValueType::Boolean: return "Boolean";
         case DataModel::DatasetValueType::Categorical: return "category";
         case DataModel::DatasetValueType::Ordinal: return "ordinal";
         case DataModel::DatasetValueType::Temporal: return "temporal";
@@ -114,7 +140,7 @@ std::string FormatTypedPreview(const DataModel::TypedDataset& dataset,
                 result += found == categories.end() ? cell.textValue
                     : found->displayName;
             }
-            else result += "?";
+            else result += DataModel::FormatDatasetCell(dataset.columns[column],cell);
         }
         result += "\r\n";
     }
@@ -158,9 +184,8 @@ HWND CreateControl(HWND parent, const wchar_t* kind, const wchar_t* text,
         0, 0, 1, 1, parent,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         GetModuleHandleW(nullptr), nullptr);
-    if (control) SendMessageW(control, WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    if (control) SetWindowTheme(control, L"DarkMode_Explorer", nullptr);
+    if (control) Workflow::WorkspaceUI::Native::ApplyControl(control);
+    if (control) SetWindowTheme(control, Workflow::WorkspaceUI::Native::ThemeName(), nullptr);
     return control;
 }
 
@@ -173,7 +198,7 @@ void PopulateColumns(Session& state)
     probe.headerMode = ComboData(state.header, 0) == 1
         ? DataImport::HeaderMode::FirstRowHeader
         : DataImport::HeaderMode::NoHeader;
-    const auto names = DataImport::BuildColumnDisplayNames(state.table,
+    const auto names = DataImport::BuildColumnDisplayNames(*state.table,
         probe.headerMode, "Column");
     for (std::size_t index = 0; index < names.size(); ++index)
     {
@@ -186,13 +211,13 @@ void PopulateColumns(Session& state)
     if (state.mode == StandaloneImportMode::LegacySingleSeries)
     {
         SendMessageW(state.x, CB_SETCURSEL,
-            state.table.columnCount >= 2 ? 1 : 0, 0);
+            state.table->columnCount >= 2 ? 1 : 0, 0);
         SendMessageW(state.y, CB_SETCURSEL,
-            state.table.columnCount >= 2 ? 2 : 0, 0);
+            state.table->columnCount >= 2 ? 2 : 0, 0);
     }
 
-    if (state.columnTypes.size() != state.table.columnCount)
-        state.columnTypes.assign(state.table.columnCount,
+    if (state.columnTypes.size() != state.table->columnCount)
+        state.columnTypes.assign(state.table->columnCount,
             DataImport::ImportColumnType::Auto);
     if (state.typeColumn)
     {
@@ -207,43 +232,44 @@ void PopulateColumns(Session& state)
 
 void SelectSuggestedNumericMapping(Session& state)
 {
-    DataImport::TypedImportOptions options;
-    options.headerMode = ComboData(state.header, 0) == 1
-        ? DataImport::HeaderMode::FirstRowHeader
-        : DataImport::HeaderMode::NoHeader;
-    options.columnTypes = state.columnTypes;
-    const auto typed = DataImport::BuildTypedDataset(state.table, options);
-    if (!typed.Succeeded()) return;
-    std::vector<std::size_t> numeric;
-    for (std::size_t index = 0; index < typed.dataset.columns.size(); ++index)
-        if (typed.dataset.columns[index].valueType ==
-            DataModel::DatasetValueType::Numeric) numeric.push_back(index);
-    SendMessageW(state.x, CB_SETCURSEL, 0, 0); // ordinal unless requested
-    if (!numeric.empty())
-        SendMessageW(state.y, CB_SETCURSEL,
-            static_cast<WPARAM>(numeric.front()), 0);
+    // Mapping is presentation only. Build the full typed candidate once in Validate.
+    SendMessageW(state.x,CB_SETCURSEL,0,0);
+    SendMessageW(state.y,CB_SETCURSEL,0,0);
 }
-
+void PresentValidation(Session& state);
 void Validate(Session& state)
 {
+    EnableWindow(state.importButton,FALSE);
+    if(!state.table)return;
+    if(state.job) {state.job->stop.request_stop();state.pendingValidation=true;return;}
     DataImport::ImportColumnSelection selection;
-    selection.headerMode = ComboData(state.header, 0) == 1
-        ? DataImport::HeaderMode::FirstRowHeader
-        : DataImport::HeaderMode::NoHeader;
-    const int x = ComboData(state.x, -1);
-    if (x >= 0) selection.xColumn = static_cast<std::size_t>(x);
-    selection.yColumn = static_cast<std::size_t>((std::max)(0,
-        ComboData(state.y, 0)));
-    state.candidate = DataImport::BuildNumericImportDataset(state.table,
-        selection, XData::kCapacity);
-    DataImport::TypedImportOptions typedOptions;
-    typedOptions.headerMode = selection.headerMode;
-    typedOptions.xColumn = selection.xColumn;
-    typedOptions.yColumn = selection.yColumn;
-    typedOptions.columnTypes = state.columnTypes;
-    state.typedCandidate = DataImport::BuildTypedDataset(state.table,
-        typedOptions);
-    state.selection = selection;
+    selection.headerMode=ComboData(state.header,0)==1?DataImport::HeaderMode::FirstRowHeader:DataImport::HeaderMode::NoHeader;
+    const int x=ComboData(state.x,-1);if(x>=0)selection.xColumn=std::size_t(x);
+    selection.yColumn=std::size_t((std::max)(0,ComboData(state.y,0)));state.selection=selection;
+    if(state.mode==StandaloneImportMode::LegacySingleSeries)
+        state.candidate=DataImport::BuildNumericImportDataset(*state.table,selection,XData::kCapacity);
+    DataImport::TypedImportOptions options;options.headerMode=selection.headerMode;
+    options.xColumn=selection.xColumn;options.yColumn=selection.yColumn;options.columnTypes=state.columnTypes;
+    auto job=std::make_shared<ImportJob>();auto table=state.table;
+    const bool submitted=Application::SharedDataTaskExecutor().Submit([job,table,options=std::move(options)](std::stop_token shuttingDown)mutable {
+        try {
+            options.cancelled=[&]{return shuttingDown.stop_requested() || job->stop.stop_requested();};
+            options.progress=[&](std::size_t done,std::size_t total){job->progress.store(total?unsigned(done*100/total):100);};
+            DataImport::ImportProfile profile;options.profile=&profile;
+            job->result=DataImport::BuildTypedDataset(*table,options);
+            Standalone::ImportDiagnostics::Record("type_inference",profile.inferenceMs);
+            Standalone::ImportDiagnostics::Record("category_domain",profile.categoryMs);
+            Standalone::ImportDiagnostics::Record("cells_and_storage",profile.cellsAndStorageMs);
+            Standalone::ImportDiagnostics::Record("dataset_validation",profile.validationMs);
+        }catch(const std::exception& error){job->error=error.what();}catch(...){job->error="Import failed";}
+        job->done.store(true,std::memory_order_release);
+    },512ULL*1024*1024,Application::DataTaskExecutor::Priority::Interactive);
+    if(!submitted){state.pendingValidation=true;SetTimer(state.window,2,50,nullptr);SetWindowTextW(state.status,Tr(L"Import queue or memory budget is full. Retry after the current task finishes.",L"\u532f\u5165\u4f47\u5217\u6216\u8a18\u61b6\u9ad4\u9810\u7b97\u5df2\u6eff\u3002").c_str());return;}
+    state.pendingValidation=false;state.job=std::move(job);SetTimer(state.window,2,50,nullptr);
+    SetWindowTextW(state.status,Tr(L"Preparing typed import... Cancel keeps the project unchanged.",L"\u6b63\u5728\u6e96\u5099\u532f\u5165\uff0c\u53d6\u6d88\u4e0d\u6703\u8b8a\u66f4\u5c08\u6848\u3002").c_str());
+}
+void PresentValidation(Session& state)
+{
     const bool valid = state.typedCandidate.Succeeded() &&
         (state.mode != StandaloneImportMode::LegacySingleSeries ||
             state.candidate.Succeeded());
@@ -254,7 +280,9 @@ void Validate(Session& state)
             ? DataImport::FormatImportPreview(state.candidate.dataset)
             : FormatTypedPreview(state.typedCandidate.dataset,
                 state.typedCandidate.missingValueCounts);
+        const auto previewBegin=Standalone::ImportDiagnostics::Clock::now();
         const std::wstring text = Utf8ToWide(previewText);
+        Standalone::ImportDiagnostics::Record("preview_utf8_to_utf16",previewBegin);
         SetWindowTextW(state.preview, text.c_str());
         std::wstring status;
         if (state.mode != StandaloneImportMode::LegacySingleSeries)
@@ -265,7 +293,7 @@ void Validate(Session& state)
             status += Tr(L", columns: ", L"\uff0c\u6b04\u6578\uff1a");
             status += std::to_wstring(state.typedCandidate.dataset.columns.size());
         }
-        else if (state.table.columnCount > 2)
+        else if (state.table->columnCount > 2)
         {
             status = Tr(
                 L"Legacy chart import applies selected X/Y only. Use Workflow Dataset to retain all columns.",
@@ -307,6 +335,69 @@ void Validate(Session& state)
         SetWindowTextW(state.status, error.c_str());
         EnableWindow(state.importButton, FALSE);
     }
+}
+
+void PrepareLoadedTable(Session& state)
+{
+        DataImport::ImportColumnSelection suggestion;
+        suggestion.xColumn = state.table->columnCount >= 2
+            ? std::optional<std::size_t>{0} : std::nullopt;
+        suggestion.yColumn = state.table->columnCount >= 2 ? 1 : 0;
+        const bool header = state.mode == StandaloneImportMode::LegacySingleSeries
+            ? DataImport::LooksLikeHeader(*state.table, suggestion)
+            : DataImport::LooksLikeTypedHeader(*state.table);
+        SendMessageW(state.header, CB_SETCURSEL, header ? 1 : 0, 0);
+        PopulateColumns(state);
+        if (state.mode != StandaloneImportMode::LegacySingleSeries)
+            SelectSuggestedNumericMapping(state);
+        Validate(state);
+}
+void StartLoad(Session& state)
+{
+    for(HWND control:{state.header,state.x,state.y,state.type,state.typeColumn,state.importButton})EnableWindow(control,FALSE);
+    auto job=std::make_shared<LoadJob>();auto path=state.path;
+    const bool submitted=Application::SharedDataTaskExecutor().Submit([job,path,legacy=state.mode==StandaloneImportMode::LegacySingleSeries](std::stop_token stopping){
+        try {
+            if(!legacy){
+                DataImport::ParseControl control;
+                control.cancelled=[&]{return stopping.stop_requested()||job->stop.stop_requested();};
+                control.progress=[&](size_t done,size_t total){job->progress.store(unsigned(done*100/total));};
+                std::ifstream in(path.c_str(),std::ios::binary|std::ios::ate,_SH_DENYWR);
+                if(!in||in.tellg()<0)throw std::runtime_error("Cannot open dataset for stable reading");
+                const auto length=static_cast<size_t>(in.tellg());
+                in.seekg(0);
+                DataImport::StreamProfile profile;
+                auto parsed=DataImport::ParseDatasetStream(in,length,DataImport::DelimiterMode::Auto,&control,&profile);
+                Standalone::ImportDiagnostics::Record("file_io",profile.readMs);
+                Standalone::ImportDiagnostics::Record("parse_and_utf8_validation",profile.parseMs);
+                if(parsed.Succeeded())job->table=std::make_shared<const DataImport::ParsedTable>(std::move(parsed.table));
+                else {
+                    job->error=DataImport::FormatParseErrorEnglish(parsed.error);
+                    if(parsed.error.code==DataImport::ParseErrorCode::TooManyFields)job->error+=" Limit 4,000,000 fields including headers.";
+                    if(parsed.error.code==DataImport::ParseErrorCode::TooManyRows)job->error+=" Limit 1,000,000 records including header.";
+                    if(parsed.error.code==DataImport::ParseErrorCode::FieldTooLong)job->error+=" Limit 1 MiB per field.";
+                }
+            }else{
+            const auto ioBegin=Standalone::ImportDiagnostics::Clock::now();
+            const auto bytes=DataImport::ReadRawFileBytes(path);
+            Standalone::ImportDiagnostics::Record("file_io",ioBegin);
+            if(!bytes.Succeeded())job->error="Unable to read file";
+            else {
+                DataImport::ParseControl control;
+                control.cancelled=[&]{return stopping.stop_requested() || job->stop.stop_requested();};
+                control.progress=[&](std::size_t done,std::size_t total){job->progress.store(total?unsigned(done*100/total):100);};
+                const auto parseBegin=Standalone::ImportDiagnostics::Clock::now();
+                auto parsed=DataImport::ParseDelimitedText(bytes.bytes,DataImport::DelimiterMode::Auto,{},&control);
+                Standalone::ImportDiagnostics::Record("parse_and_utf8_validation",parseBegin);
+                if(parsed.Succeeded())job->table=std::make_shared<const DataImport::ParsedTable>(std::move(parsed.table));
+                else job->error=DataImport::FormatParseErrorEnglish(parsed.error);
+            }
+            }
+        }catch(const std::exception& e){job->error=e.what();}catch(...){job->error="Import read/parse failed";}
+        job->done.store(true,std::memory_order_release);
+    },512ULL*1024*1024,Application::DataTaskExecutor::Priority::Interactive);
+    if(!submitted){SetWindowTextW(state.status,L"Import queue or memory budget is full.");return;}
+    state.load=std::move(job);SetTimer(state.window,1,50,nullptr);
 }
 
 void Layout(Session& state)
@@ -410,12 +501,16 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             state->type = CreateControl(window, WC_COMBOBOXW, L"", combo, IdType);
             AddComboItem(state->type, Tr(L"Auto", L"\u81ea\u52d5"),
                 static_cast<LPARAM>(DataImport::ImportColumnType::Auto));
-            AddComboItem(state->type, Tr(L"Numeric", L"\u6578\u503c"),
+            AddComboItem(state->type, Tr(L"Float64", L"Float64"),
                 static_cast<LPARAM>(DataImport::ImportColumnType::Numeric));
             AddComboItem(state->type, Tr(L"Category", L"\u985e\u5225"),
                 static_cast<LPARAM>(DataImport::ImportColumnType::Categorical));
             AddComboItem(state->type, Tr(L"Text", L"\u6587\u5b57"),
                 static_cast<LPARAM>(DataImport::ImportColumnType::Textual));
+              AddComboItem(state->type, L"Int64",
+                  static_cast<LPARAM>(DataImport::ImportColumnType::Int64));
+              AddComboItem(state->type, Tr(L"Boolean", L"\u5e03\u6797\u503c"),
+                  static_cast<LPARAM>(DataImport::ImportColumnType::Boolean));
         }
         if (state->mode == StandaloneImportMode::WorkflowDataset)
         {
@@ -464,21 +559,39 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             BS_PUSHBUTTON, IdCancel);
         AddComboItem(state->header, GetString(UIStringKey::NoHeader), 0);
         AddComboItem(state->header, GetString(UIStringKey::FirstRowIsHeader), 1);
-        DataImport::ImportColumnSelection suggestion;
-        suggestion.xColumn = state->table.columnCount >= 2
-            ? std::optional<std::size_t>{0} : std::nullopt;
-        suggestion.yColumn = state->table.columnCount >= 2 ? 1 : 0;
-        const bool header = state->mode == StandaloneImportMode::LegacySingleSeries
-            ? DataImport::LooksLikeHeader(state->table, suggestion)
-            : DataImport::LooksLikeTypedHeader(state->table);
-        SendMessageW(state->header, CB_SETCURSEL, header ? 1 : 0, 0);
-        PopulateColumns(*state);
-        if (state->mode != StandaloneImportMode::LegacySingleSeries)
-            SelectSuggestedNumericMapping(*state);
-        Validate(*state);
+        StartLoad(*state);
         Layout(*state);
         return 0;
     }
+    case WM_TIMER:
+        if(state && wParam==1 && state->load) {
+            const auto job=state->load;
+            if(!job->done.load(std::memory_order_acquire)) {
+                const auto text=Tr(L"Reading / parsing: ",L"\u8b80\u53d6\uff0f\u89e3\u6790\uff1a")+std::to_wstring(job->progress.load())+L"%";
+                SetWindowTextW(state->status,text.c_str());return 0;
+            }
+            KillTimer(window,1);state->load.reset();
+            if(job->stop.stop_requested())return 0;
+            if(!job->table){SetWindowTextW(state->status,Utf8ToWide(job->error).c_str());return 0;}
+            state->table=job->table;
+            for(HWND control:{state->header,state->x,state->y,state->type,state->typeColumn})EnableWindow(control,TRUE);
+            PrepareLoadedTable(*state);return 0;
+        }
+        if(state && wParam==2 && !state->job && state->pendingValidation){Validate(*state);return 0;}
+        if(state && wParam==2 && state->job) {
+            const auto job=state->job;
+            if(!job->done.load(std::memory_order_acquire)) {
+                const auto text=Tr(L"Import: ",L"\u532f\u5165\uff1a")+std::to_wstring(job->progress.load())+L"%";
+                SetWindowTextW(state->status,text.c_str());return 0;
+            }
+            KillTimer(window,2);state->job.reset();
+            if(state->pendingValidation){state->pendingValidation=false;Validate(*state);return 0;}
+            if(job->stop.stop_requested())return 0;
+            if(!job->error.empty()){SetWindowTextW(state->status,Utf8ToWide(job->error).c_str());return 0;}
+            state->typedCandidate=std::move(job->result);PresentValidation(*state);return 0;
+        }
+        break;
+    case WM_DESTROY:if(state){KillTimer(window,1);KillTimer(window,2);if(state->load)state->load->stop.request_stop();if(state->job)state->job->stop.request_stop();}break;
     case WM_SIZE: if (state) Layout(*state); return 0;
     case WM_COMMAND:
         if (!state) break;
@@ -512,7 +625,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             Validate(*state); return 0;
         }
         if (LOWORD(wParam) == IdImport && HIWORD(wParam) == BN_CLICKED &&
-            state->typedCandidate.Succeeded() &&
+            !state->job && !state->pendingValidation && state->typedCandidate.Succeeded() &&
             (state->mode != StandaloneImportMode::LegacySingleSeries ||
                 state->candidate.Succeeded()))
         {
@@ -521,8 +634,8 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
                     state->destination, static_cast<int>(StandaloneImportDestination::
                         ReplaceSelectedWorkflowDataNode)))
                 : StandaloneImportDestination::MainDataset;
-            state->accepted = StandaloneImportResult{state->candidate.dataset,
-                state->typedCandidate.dataset, state->selection, destination};
+            state->accepted = StandaloneImportResult{std::move(state->candidate.dataset),
+                std::move(state->typedCandidate.dataset), state->selection, destination};
             state->done = true;
             DestroyWindow(window); return 0; }
         if (LOWORD(wParam) == IdCancel && HIWORD(wParam) == BN_CLICKED)
@@ -535,21 +648,21 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         if (state)
         {
             RECT client{}; GetClientRect(window, &client);
-            HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::Panel);
+            HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::Current::Panel);
             FillRect(reinterpret_cast<HDC>(wParam),&client,brush);
             DeleteObject(brush); return 1;
         }break;
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
-        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Text);
-        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Panel);
-        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Panel);
+        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Panel);
+        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Panel);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
-        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Text);
-        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Input);
-        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Input);
+        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Input);
+        SetDCBrushColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     return DefWindowProcW(window, message, wParam, lParam);
@@ -579,26 +692,11 @@ std::optional<StandaloneImportResult> ShowStandaloneImportDialog(HWND owner,
     file.lpstrFile = path;
     file.nMaxFile = MAX_PATH;
     file.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+#ifdef BASIC_S_NATIVE_PROBE
+    if (!GetFullPathNameW(L"Basic_S_Test_100000.csv",MAX_PATH,path,nullptr)) return std::nullopt;
+#else
     if (!GetOpenFileNameW(&file)) return std::nullopt;
-    const auto bytes = DataImport::ReadRawFileBytes(path);
-    if (!bytes.Succeeded())
-    {
-        MessageBoxW(owner, GetString(UIStringKey::FileReadFailed).data(),
-            GetString(UIStringKey::ImportDataTitle).data(), MB_OK | MB_ICONERROR);
-        return std::nullopt;
-    }
-    const auto parsed = DataImport::ParseDelimitedText(bytes.bytes,
-        DataImport::DelimiterMode::Auto);
-    if (!parsed.Succeeded())
-    {
-        std::wstring message(GetString(UIStringKey::InvalidImportData));
-        message += L"\n" + Utf8ToWide(
-            DataImport::FormatParseErrorEnglish(parsed.error));
-        MessageBoxW(owner, message.c_str(),
-            GetString(UIStringKey::ImportDataTitle).data(), MB_OK | MB_ICONERROR);
-        return std::nullopt;
-    }
-
+#endif
     WNDCLASSW windowClass{};
     windowClass.lpfnWndProc = Procedure;
     windowClass.hInstance = GetModuleHandleW(nullptr);
@@ -608,7 +706,7 @@ std::optional<StandaloneImportResult> ShowStandaloneImportDialog(HWND owner,
     RegisterClassW(&windowClass);
     Session session;
     session.mode = mode;
-    session.table = parsed.table;
+    session.path=path;
     HWND window = CreateWindowExW(WS_EX_DLGMODALFRAME, kClassName,
         mode == StandaloneImportMode::WorkflowDataset
             ? Tr(L"Import Complete Dataset", L"\u532f\u5165\u5b8c\u6574 Dataset").c_str()
@@ -627,5 +725,8 @@ std::optional<StandaloneImportResult> ShowStandaloneImportDialog(HWND owner,
     }
     EnableWindow(owner, TRUE);
     SetForegroundWindow(owner);
+    if (session.accepted)
+        session.accepted->suggestedDisplayName =
+            Standalone::DatasetManagerPresentation::SuggestedDisplayName(path);
     return session.accepted;
 }

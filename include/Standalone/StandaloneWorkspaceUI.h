@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorState.h"
+#include "InspectorLayoutState.h"
 #include "UIStrings.h"
 #include "Workflow/WorkflowControlLayout.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
@@ -30,13 +31,13 @@ enum class StandaloneDarkTextRole
 // All Standalone Win32 controls consume the existing WorkspaceUI palette.
 // The role is explicit so native-control additions cannot silently fall back
 // to the operating-system light-theme text color.
-[[nodiscard]] inline constexpr Workflow::WorkspaceUI::Color
+[[nodiscard]] inline Workflow::WorkspaceUI::Color
 ResolveStandaloneDarkTextColor(StandaloneDarkTextRole,
     bool enabled = true, bool error = false) noexcept
 {
-    if (error) return Workflow::WorkspaceUI::Error;
-    return enabled ? Workflow::WorkspaceUI::Text :
-        Workflow::WorkspaceUI::DisabledText;
+    if (error) return Workflow::WorkspaceUI::Current::Error;
+    return enabled ? Workflow::WorkspaceUI::Current::Text :
+        Workflow::WorkspaceUI::Current::DisabledText;
 }
 
 // Common Controls v6 themed checkboxes may paint their own system-theme text
@@ -145,6 +146,107 @@ struct StandaloneRect
     [[nodiscard]] constexpr int Width() const noexcept { return right - left; }
     [[nodiscard]] constexpr int Height() const noexcept { return bottom - top; }
 };
+
+struct MindMapWorkspaceLayout
+{
+    StandaloneRect toolbar;
+    StandaloneRect canvasViewport;
+    StandaloneRect inspectorPanel;
+    StandaloneRect inspectorContentViewport;
+};
+
+// One geometry authority for Mind Map paint, child HWND layout, scrolling and
+// hit testing.  On narrow windows the Inspector yields width to a bounded
+// canvas instead of extending controls beyond its painted surface.
+[[nodiscard]] inline constexpr MindMapWorkspaceLayout
+CalculateMindMapWorkspaceLayout(StandaloneRect client, int toolbarHeight,
+    double inspectorReveal, int dpi = 96) noexcept
+{
+    const int safeDpi = dpi > 0 ? dpi : 96;
+    const auto scaled = [safeDpi](int value) noexcept
+        { return (value * safeDpi + 48) / 96; };
+    const int contentTop = (std::clamp)(toolbarHeight, client.top, client.bottom);
+    const int availableWidth = (std::max)(0, client.Width());
+    const int minimumCanvas = scaled(240);
+    const int desiredPanel = scaled(320);
+    const int fullPanel=(std::min)(desiredPanel,
+        (std::max)(0,availableWidth-minimumCanvas));
+    const int panelWidth=static_cast<int>(fullPanel*
+        std::clamp(inspectorReveal,0.0,1.0)+0.5);
+    MindMapWorkspaceLayout result;
+    result.toolbar = {client.left, client.top, client.right, contentTop};
+    result.canvasViewport = {client.left, contentTop,
+        client.right - panelWidth, client.bottom};
+    result.inspectorPanel = {client.right - panelWidth, contentTop,
+        client.right, client.bottom};
+    const int padding = (std::min)(scaled(12), panelWidth / 4);
+    result.inspectorContentViewport = {
+        result.inspectorPanel.left + padding,
+        (std::min)(result.inspectorPanel.bottom,
+            result.inspectorPanel.top + padding),
+        (std::max)(result.inspectorPanel.left + padding,
+            result.inspectorPanel.right - padding),
+        (std::max)(result.inspectorPanel.top + padding,
+            result.inspectorPanel.bottom - padding)};
+    return result;
+}
+
+[[nodiscard]] inline constexpr bool IsMindMapRectContained(
+    StandaloneRect inner, StandaloneRect outer) noexcept
+{
+    return inner.left >= outer.left && inner.top >= outer.top &&
+        inner.right <= outer.right && inner.bottom <= outer.bottom;
+}
+
+struct StandaloneInspectorChromeLayout
+{
+    StandaloneRect header;
+    StandaloneRect contentViewport;
+    StandaloneRect status;
+    StandaloneRect footer;
+};
+
+// Main Inspector contract: the title/header and Apply footer remain fixed;
+// only page content scrolls. Status is fixed immediately above the footer so
+// content can never occupy either reserved region.
+[[nodiscard]] inline StandaloneInspectorChromeLayout
+CalculateStandaloneInspectorChromeLayout(StandaloneRect inspector,
+    StandaloneRect footer, int scalePercent = 100) noexcept
+{
+    const auto scaled = [scalePercent](int value) noexcept
+        { return value * scalePercent / 100; };
+    StandaloneInspectorChromeLayout result;
+    result.header = {inspector.left, inspector.top, inspector.right,
+        (std::min)(inspector.bottom, inspector.top + scaled(46))};
+    result.footer = footer;
+    const int statusBottom = (std::max)(result.header.bottom,
+        footer.top - scaled(8));
+    result.status = {inspector.left + scaled(14),
+        (std::max)(result.header.bottom, statusBottom - scaled(44)),
+        inspector.right - scaled(14), statusBottom};
+    result.contentViewport = {inspector.left + scaled(8),
+        (std::min)(inspector.bottom, inspector.top + scaled(50)),
+        inspector.right - scaled(8),
+        (std::max)(inspector.top + scaled(50),
+            result.status.top - scaled(8))};
+    return result;
+}
+
+[[nodiscard]] inline InspectorScrollState ResolveStandaloneInspectorScroll(
+    int contentTop, int contentBottom, const StandaloneRect& viewport,
+    int requestedPosition) noexcept
+{
+    return ResolveInspectorScrollState(
+        (std::max)(contentBottom - contentTop, 0), viewport.Height(),
+        requestedPosition);
+}
+
+[[nodiscard]] inline constexpr bool IsFullyInside(
+    const StandaloneRect& inner, const StandaloneRect& outer) noexcept
+{
+    return inner.left >= outer.left && inner.right <= outer.right &&
+        inner.top >= outer.top && inner.bottom <= outer.bottom;
+}
 
 struct StandaloneDataPageLayout
 {

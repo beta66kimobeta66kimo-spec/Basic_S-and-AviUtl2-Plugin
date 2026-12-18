@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>Basic_S · Statistics review H01</title>
+<style>
+*{box-sizing:border-box}body{--bg:#1c1b24;--panel:#262530;--raised:#302e3c;--line:#454252;--ink:#f3f0fa;--mut:#bdb7cb;--hi:#d0b2f4;--sel:#514164;--green:#91d9be;--gap:16px;--row:42px;margin:0;font:15px 'Segoe UI','Microsoft JhengHei',sans-serif;color:var(--ink);background:var(--bg);min-width:1080px}
+body.light{--bg:#edeaf2;--panel:#faf9fd;--raised:#f1edf6;--line:#d5d0dd;--ink:#302b3a;--mut:#665f77;--hi:#704190;--sel:#e7dbf4;--green:#22694e}
+body.small{--gap:10px;--row:33px;font-size:14px}
+header,nav,footer,.line,.tabs{display:flex;align-items:center;gap:8px}header,footer{padding:9px 18px;background:var(--panel);border-bottom:1px solid var(--line)}header b{font-size:17px}i{flex:1}small,.mut,label{color:var(--mut);font-size:.9em}button,select{background:var(--raised);color:inherit;border:1px solid var(--line);border-radius:7px;padding:7px 13px;font:inherit;cursor:pointer}button:hover:enabled,select:hover{border-color:var(--hi)}button:focus-visible,select:focus-visible{outline:2px solid var(--hi)}button:disabled{opacity:.58;cursor:default}button:active:enabled{transform:translateY(1px)}
+nav{padding:12px 16px}nav button{min-width:11%;height:var(--row)}nav button:disabled{opacity:.84}button.on,.on{background:var(--sel);border-color:var(--hi)}nav .on{box-shadow:inset 0 -3px var(--hi)}strong,.accent{color:var(--hi)}main{display:grid;grid-template-columns:19% minmax(0,1fr) 23%;gap:10px;padding:0 12px 12px;min-height:calc(100vh - 165px)}
+aside,article,section{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-width:0}aside,article{padding:var(--gap)}h2,h3,h4,p{margin:0}h2{font-size:1.45em}h3{font-size:1.1em}h4{margin:22px 0 10px;color:var(--mut);font-weight:500}hr{border:0;border-top:1px solid var(--line);margin:var(--gap) 0}aside button,select{width:100%;text-align:left;margin:4px 0;padding:9px}aside button small{display:block;margin:5px 0 0 24px}label{display:block;margin:13px 0 4px}input{accent-color:#9d76bf}section{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{height:var(--row);text-align:right;padding:0 11px}td{border-top:1px solid var(--line)}th{background:var(--raised);font-weight:500;color:var(--mut)}tr:hover td{background:var(--sel)}td:first-child,th:first-child{text-align:left;padding-left:16px}td:last-child{color:var(--hi);font-weight:600}p{line-height:1.6}.tabs{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:18px}.tabs button{border-color:transparent}.tabs .on{border-color:var(--hi)}.ok{color:var(--green)}.note{border-left:3px solid var(--hi);padding:9px 12px;background:var(--raised);margin:14px 0;border-radius:4px}.primary{background:#cdb1ed;color:#261538;text-align:center;font-weight:600}.plot{padding:14px 18px}svg{width:100%;height:190px;color:var(--mut)}footer{gap:22px;border-top:1px solid var(--line);font-size:14px}.pill{background:var(--raised);border-radius:5px;padding:5px 10px;color:var(--mut)}@media(prefers-reduced-motion:no-preference){button{transition:background .14s,border-color .14s}article{animation:enter .15s ease-out}@keyframes enter{from{opacity:.72}}}
+</style><body><script>
+let en=false, life=true, running=false, stale=false, changed=false,revision=1, timer, status='',fixed=false
+const t=(zh,eng)=>en?eng:zh
+function choose(next){clearTimeout(timer);running=false;life=next;status='';changed=false;revision=1;stale=false;draw()}
+function run(){running=true;draw();timer=setTimeout(()=>{running=false;stale=false;if(!fixed && changed)revision=2;status=t('示範完成','Demo complete');draw()},2400)}
+function cancel(){clearTimeout(timer);running=false;status=t('已取消 · 保留上次結果','Cancelled · previous output kept');draw()}
+function draw(){
+document.documentElement.lang=en?'en':'zh-Hant'
+const a=t('簡略生命表','Abridged life table'),b=t('描述統計','Descriptives'),dataset=life?'Life intervals':'Measures'
+const btn=(label,active,action)=>'<button class="'+(active?'on':'')+'" onclick="'+action+'">'+label+'</button>'
+const data=life?[[0,100,10,'0.10','0.90',475,'1,240','12.40'],[5,90,18,'0.20','0.80',405,765,'8.50'],[10,72,72,'1.00','0.00',360,360,'5.00']]:[['x',4,1,'2.50','2.00','1.732','1.00']]
+const cols=life?[t('年齡','Age'),'lₓ','ₙdₓ','ₙqₓ','ₙpₓ','ₙLₓ','Tₓ','eₓ']:[t('變數','Variable'),t('有效','Valid'),t('缺失','Missing'),t('平均','Mean'),t('中位數','Median'),'SD','IQR']
+const field=(title,value)=>'<label>'+title+'</label><select><option>'+value+'</option></select>'
+document.body.innerHTML=`
+<header><b><strong>▦</strong>　Basic_S</b>　Population study.bspj<i></i><button onclick="if(!running){changed=true;stale=!fixed && revision===1;draw()}">${t('模擬資料變更','Simulate edit')}</button><small>H01 · ${t('設計審查 · 示意資料','Design review · fixture data')}</small>
+<button onclick="document.body.classList.toggle('light')">◐　${t('主題','Theme')}</button><button onclick="document.body.classList.toggle('small')">≡　${t('密度','Density')}</button><button onclick="en=!en;draw()">中 / EN</button></header>
+<nav>${[t('▦　資料','▦　Data'),t('▥　視覺化','▥　Visualization'),t('∑　統計','∑　Statistics'),t('⌘　工作流程','⌘　Workflow'),t('◫　儀表板','◫　Dashboard'),t('◇　心智圖','◇　Mind Map')].map((x,i)=>i===2?'<button class="on">'+x+'</button>':'<button disabled>'+x+'</button>').join('')}</nav>
+<main><aside><h3>${t('資料與分析','Data & methods')}</h3><hr><h4>${t('專案資料集','Project datasets')}</h4>
+${btn('▦　Life intervals<small>3 × 7</small>',life,'choose(true)')}${btn('▦　Measures<small>5 × 3</small>',!life,'choose(false)')}
+<hr><h4>${t('分析方法','Methods')}</h4>${btn('≡　'+b,!life,'choose(false)')}${btn('∿　'+a,life,'choose(true)')}
+<hr><h4>${t('分析紀錄','Analysis history')}</h4><p>01　${b}<br>02　${a}</p></aside>
+<article><div class="tabs">${btn('01　'+b,!life,'choose(false)')}${btn('02　'+a,life,'choose(true)')}<i></i><small>${t('結果','Results')}　2</small></div>
+<div class="line"><h2>${life?a:b}</h2><i></i><span class="pill">${dataset}　·　r${revision}</span><span class="${stale?'accent':'ok'}">${stale?t('需更新','Stale'):fixed?t('固定版本','Fixed'):t('✓ 最新','✓ Current')}</span></div>
+<div class="note"><p>${life?t('封閉區間 · 採均勻死亡假設，aₓ = n / 2。末區間死亡機率為 1。','Closed intervals · uniform deaths, aₓ = n / 2. Final death probability is 1.'):t('排除 1 個缺失值 · 樣本標準差 · Type 7 分位數','One missing excluded · sample SD · type 7 quantiles')}</p></div>
+<section><table><tr>${cols.map(x=>'<th>'+x+'</th>').join('')}</tr>${data.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</table></section>
+<br><section class="plot"><div class="line"><h3>${life?t('存活人數','Survivors'):t('觀測值分布','Observed frequencies')}</h3><i></i><small>${life?'lₓ　/　'+t('年齡（歲）','Age (years)'):'x'}</small></div>
+<svg viewBox="0 0 660 170" fill="currentColor" font-size="13">
+${[20,80,140].map((y,i)=>'<path stroke="var(--line)" d="M52 '+y+'H630"/><text x="10" y="'+(y+4)+'">'+(life?100-i*15:2-i)+'</text>').join('')}
+${life?(()=>{const xs=data.map(r=>r[0]),ys=data.map(r=>r[1]),low=Math.floor(Math.min(...ys)/10)*10,high=Math.max(...ys),points=data.map(([age,l])=>[60+560*(age-xs[0])/(xs.at(-1)-xs[0]||1),140-120*(l-low)/(high-low||1)]);return '<polyline fill="none" stroke="var(--hi)" stroke-width="3" points="'+points.join(' ')+'"/>'+points.map(([x,y])=>'<circle fill="var(--hi)" cx="'+x+'" cy="'+y+'" r="5"/>').join('')})():'<path fill="var(--hi)" d="M52 140v-60h18v60 M331 140v-120h18v120 M611 140v-60h18v60"/>'}
+${[60,340,620].map((x,i)=>'<text text-anchor="middle" x="'+x+'" y="162">'+(life?5*i:[1,2,5][i])+'</text>').join('')}</svg></section>
+<br><div class="line"><small>H-${life?'LIFE':'DESC'}-1　·　v1</small><i></i><button disabled>${t('匯出結果','Export')}</button><button disabled>↗　${t('傳送至視覺化','Visualize')}</button></div></article>
+<aside><h3>${t('變數與參數','Variables & parameters')}</h3><hr>
+${life?field(t('年齡起點','Age start'),'age　·　Float64')+field(t('區間寬度','Width'),'width　·　Float64')+field(t('死亡機率','Death probability'),'q　·　Float64')+field(t('初始存活人數','Radix'),'100'):field(t('分析變數','Measure'),'x　·　Float64')+field(t('缺失值','Missing'),t('排除','Exclude'))+field(t('分位數','Quantile'),'0.80')}
+${life?'<label><input type="checkbox" checked disabled> '+t('確認末區間封閉','Closed terminal interval')+'</label>':''}
+<hr><h4>${t('更新策略','Update policy')}</h4><div class="line">${btn(t('連動','Live'),!fixed,'fixed=false;stale=changed && revision===1;draw()')}${btn(t('固定','Fixed'),fixed,'fixed=true;stale=false;draw()')}</div>
+<button class="primary" onclick="${running?'cancel()':'run()'}">${running?t('取消','Cancel'):t('▷　執行分析','▷　Run analysis')}</button>
+</aside></main>
+<footer>▦　${dataset}　·　${changed?'r2':'r1'} <span class="mut">${t('分析結果獨立於原始資料','Separate analysis output')}</span><i></i>${running?'<progress></progress>':status}<span class="ok">●　${running?t('示範執行中','Simulating'):t('就緒','Ready')}</span></footer>`}
+draw()
+</script></body></html>

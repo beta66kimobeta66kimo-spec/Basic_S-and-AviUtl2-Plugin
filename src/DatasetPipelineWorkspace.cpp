@@ -1,4 +1,6 @@
 #include "DatasetPipelineWorkspace.h"
+#include "DatasetClipboard.h"
+#include <charconv>
 
 #include <algorithm>
 #include <atomic>
@@ -97,11 +99,14 @@ std::string CellText(const DatasetColumn& column, const DatasetCell& cell,
     case Status::NegativeInfinity: return "-inf";
     case Status::Unsupported: return "<unsupported>";
     case Status::Indeterminate: return "<indeterminate>";
+    case Status::Invalid: return "<invalid>"; // rejected by export preflight
     case Status::Finite: break;
     }
     switch (cell.payloadKind)
     {
     case DatasetCellPayloadKind::Numeric: return Number(cell.value);
+    case DatasetCellPayloadKind::Int64: return std::to_string(cell.temporalValue);
+    case DatasetCellPayloadKind::Boolean: return cell.temporalValue?"true":"false";
     case DatasetCellPayloadKind::Category:
         return CategoryText(column, cell.textValue);
     case DatasetCellPayloadKind::Temporal:
@@ -368,14 +373,62 @@ std::vector<DatasetAnalysisOperationEntry> BuildDatasetAnalysisOperations(
     return result;
 }
 
-DatasetDelimitedExportResult SerializeDatasetDelimited(
+DatasetDelimitedExportResult SerializeClipboardRows(const TypedDataset& data,
+    std::span<const size_t> rows,std::string& bytes,size_t firstColumn,size_t columnCount)
+{
+    bytes.clear();
+    constexpr size_t limit=16u*1024*1024;
+    using S=DatasetDelimitedExportStatus;
+    if(columnCount==SIZE_MAX)columnCount=data.columns.size();
+    if(rows.empty()||!columnCount||firstColumn>=data.columns.size()||columnCount>data.columns.size()-firstColumn||
+       rows.size()>1000000||rows.size()>4000000/columnCount)
+        return {S::InvalidOptions,"Select cells within the paste budget."};
+    std::string out;
+    out.reserve((std::min)(limit,rows.size()*columnCount*6));
+    DatasetDelimitedExportOptions options;
+    for(auto i:rows){
+        if(i>=data.rows.size()||data.rows[i].cells.size()!=data.columns.size())
+            return {S::InvalidDataset,"Invalid clipboard row."};
+        for(size_t j=firstColumn;j<firstColumn+columnCount;++j){
+            if(j!=firstColumn)out.push_back('\t');
+            const auto& cell=data.rows[i].cells[j];
+            if(cell.status==DatasetCellStatus::Missing)out+=options.missingToken;
+            else if(cell.status!=DatasetCellStatus::Finite)
+                return {S::InvalidOptions,"Resolve invalid or nonfinite states before clipboard transfer."};
+            else if(cell.payloadKind==DatasetCellPayloadKind::Numeric){
+                char buf[64];
+                auto end=std::to_chars(buf,buf+sizeof(buf),cell.value,std::chars_format::general,
+                    std::numeric_limits<double>::max_digits10);
+                if(end.ec!=std::errc{})return {S::InvalidDataset,"Numeric conversion failed."};
+                out.append(buf,end.ptr);
+            }else{
+                if(cell.textValue.size()>1024*1024||cell.textValue.find('\0')!=std::string::npos)
+                    return {S::InvalidOptions,"Unsupported clipboard field."};
+                bool quote=false;
+                // Draft parsing expects stable category IDs, not translated display labels.
+                auto value=cell.HasCategoryValue()?cell.textValue:CellText(data.columns[j],cell,options,quote);
+                out+=Quote(value,'\t',quote);
+            }
+            if(out.size()+2>limit)return {S::InvalidOptions,"TSV exceeds 16 MiB. Use Export."};
+        }
+        out+="\r\n";
+    }
+    bytes.swap(out);
+    return {S::Success,{}};
+}
+
+static DatasetDelimitedExportResult SerializeWindow(size_t first,size_t end,size_t left,size_t right,
     const TypedDataset& dataset, const DatasetDelimitedExportOptions& options,
     std::string& bytes)
 {
     bytes.clear();
-    if (!dataset.IsValid())
+    if(first>end||end>dataset.rows.size()||left>=right||right>dataset.columns.size()||!dataset.IsValid())
         return {DatasetDelimitedExportStatus::InvalidDataset,
             "Dataset is invalid."};
+    for(size_t i=first;i<end;++i)for(size_t j=left;j<right;++j)
+        if(dataset.rows[i].cells[j].status==DatasetCellStatus::Invalid)
+            return {DatasetDelimitedExportStatus::InvalidOptions,
+                "Invalid cells require typed project storage; resolve them before plain CSV/TSV export."};
     if (options.missingToken.empty() || options.undefinedToken.empty() ||
         options.absentToken.empty() || options.missingToken == options.undefinedToken ||
         options.missingToken == options.absentToken ||
@@ -384,19 +437,20 @@ DatasetDelimitedExportResult SerializeDatasetDelimited(
             "Missing/undefined/absent export tokens must be nonempty and distinct."};
     const char delimiter = options.format == DatasetDelimitedFormat::Csv ? ',' : '\t';
     if (options.includeUtf8Bom) bytes.append("\xEF\xBB\xBF", 3);
-    for (std::size_t column = 0; column < dataset.columns.size(); ++column)
+    if(options.includeHeaders)for (std::size_t column = left; column < right; ++column)
     {
-        if (column) bytes.push_back(delimiter);
+        if (column!=left) bytes.push_back(delimiter);
         const auto& metadata = dataset.columns[column];
         bytes += Quote(metadata.displayName.empty() ? metadata.id :
             metadata.displayName, delimiter, false);
     }
-    bytes += "\r\n";
-    for (const auto& row : dataset.rows)
+    if(options.includeHeaders)bytes += "\r\n";
+    for(size_t i=first;i<end;++i)
     {
-        for (std::size_t column = 0; column < dataset.columns.size(); ++column)
+        const auto& row=dataset.rows[i];
+        for (std::size_t column = left; column < right; ++column)
         {
-            if (column) bytes.push_back(delimiter);
+            if (column!=left) bytes.push_back(delimiter);
             DatasetCell cell = column < row.cells.size() ? row.cells[column] :
                 DatasetCell{DatasetCellStatus::DoesNotExist};
             bool forceQuote = false;
@@ -409,16 +463,16 @@ DatasetDelimitedExportResult SerializeDatasetDelimited(
     return {DatasetDelimitedExportStatus::Success, {}};
 }
 
-DatasetDelimitedExportResult WriteDatasetDelimitedFile(
+DatasetDelimitedExportResult SerializeDatasetDelimited(
     const TypedDataset& dataset, const DatasetDelimitedExportOptions& options,
-    const std::filesystem::path& destination, bool overwrite)
+    std::string& bytes)
 {
-    if (destination.empty())
-        return {DatasetDelimitedExportStatus::IoError,
-            "Export destination is empty."};
-    std::string bytes;
-    const auto serialized = SerializeDatasetDelimited(dataset, options, bytes);
-    if (!serialized.IsSuccess()) return serialized;
+    return SerializeWindow(0,dataset.rows.size(),0,dataset.columns.size(),dataset,options,bytes);
+}
+
+static DatasetDelimitedExportResult SaveDelimitedBytes(const std::filesystem::path& destination,
+    bool overwrite,const std::string& bytes)
+{
     std::error_code error;
     if (std::filesystem::exists(destination, error) && !overwrite)
         return {DatasetDelimitedExportStatus::DestinationExists,
@@ -462,5 +516,29 @@ DatasetDelimitedExportResult WriteDatasetDelimitedFile(
     }
     if (existed) std::filesystem::remove(backup, error);
     return {DatasetDelimitedExportStatus::Success, {}};
+}
+
+DatasetDelimitedExportResult WriteSelectedDelimitedFile(
+    const TypedDataset& dataset, const DatasetDelimitedExportOptions& options,
+    const std::filesystem::path& destination, size_t first,size_t end,size_t left,size_t right)
+{
+    if(destination.empty()||first>=end)return {DatasetDelimitedExportStatus::InvalidOptions,"Empty selection or path."};
+    std::string bytes;
+    auto result=SerializeWindow(first,end,left,right,dataset,options,bytes);
+    if(!result.IsSuccess())return result;
+    return SaveDelimitedBytes(destination,true,bytes);
+}
+
+DatasetDelimitedExportResult WriteDatasetDelimitedFile(
+    const TypedDataset& dataset, const DatasetDelimitedExportOptions& options,
+    const std::filesystem::path& destination, bool overwrite)
+{
+    if (destination.empty())
+        return {DatasetDelimitedExportStatus::IoError,
+            "Export destination is empty."};
+    std::string bytes;
+    const auto serialized = SerializeDatasetDelimited(dataset, options, bytes);
+    if (!serialized.IsSuccess()) return serialized;
+    return SaveDelimitedBytes(destination,overwrite,bytes);
 }
 }

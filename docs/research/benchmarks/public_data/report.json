@@ -1,0 +1,114 @@
+{
+  "source": "https://data.suhwanjan.com/data.js?v=20260621",
+  "sha256": "b17c64f3169ec8e161e96f3a3c339f95ca48f5a73cf37366bf09b5bfa54ed164",
+  "bytes": 933307,
+  "encoding": "UTF-8",
+  "objects": {
+    "SNAP": {
+      "type": "dict",
+      "entries": 4,
+      "keys": [
+        "slowscript",
+        "nurse",
+        "beds",
+        "diffrate"
+      ]
+    },
+    "KPI": {
+      "type": "dict",
+      "entries": 11,
+      "keys": [
+        "再住院與再急診",
+        "用藥安全（日數重疊）",
+        "慢性病連續處方箋",
+        "處方與用藥品質",
+        "糖尿病照護",
+        "急性心肌梗塞 AMI",
+        "氣喘照護",
+        "腎臟透析照護",
+        "手術與住院照護品質",
+        "精神科照護追蹤",
+        "其他醫療品質指標"
+      ]
+    },
+    "KPI_ORDER": {
+      "type": "list",
+      "entries": 11,
+      "keys": []
+    },
+    "PRICE": {
+      "type": "dict",
+      "entries": 2,
+      "keys": [
+        "selfpay",
+        "diff"
+      ]
+    },
+    "CANCER": {
+      "type": "dict",
+      "entries": 7,
+      "keys": [
+        "title",
+        "dataset",
+        "scope",
+        "asof",
+        "official",
+        "desc",
+        "rows"
+      ]
+    }
+  },
+  "tests": [
+    {
+      "dataset": "slowscript",
+      "rows": 204,
+      "columns": [
+        "hospital",
+        "period_label",
+        "value_lexeme",
+        "status"
+      ],
+      "missing_empty": 5,
+      "csv_exact": true,
+      "sqlite_exact": true,
+      "csv_sha256": "bcbb4577ecdeafdd0ebd5dd5ea1ef10565abb2afbae6feb2f08f430cd12d0bb6"
+    },
+    {
+      "dataset": "nurse",
+      "rows": 66,
+      "columns": [
+        "hospital",
+        "period_label",
+        "value_lexeme",
+        "status"
+      ],
+      "missing_empty": 0,
+      "csv_exact": true,
+      "sqlite_exact": true,
+      "csv_sha256": "3b9b0bbbee7a86baf1c7c62cb9db07be044336250fa62cd15f54315d5cd45041"
+    },
+    {
+      "dataset": "selfpay",
+      "rows": 3267,
+      "columns": [
+        "h",
+        "cat",
+        "name",
+        "fee",
+        "h__missing",
+        "cat__missing",
+        "name__missing",
+        "fee__missing"
+      ],
+      "missing_empty": 2,
+      "csv_exact": true,
+      "sqlite_exact": true,
+      "csv_sha256": "6e3800d9f740c6ce6c108f494df669a615a621dcef93a931b4c507120b49854d"
+    }
+  ],
+  "sqlite_source_id": "2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3",
+  "sqlite_version": "3.50.4",
+  "edit_rollback": true,
+  "numeric_parse": "Decimal; preserve source lexemes, no binary float coercion",
+  "date_policy": "Quarter labels preserved verbatim; no guessed Gregorian date"
+}

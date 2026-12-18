@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DatasetChartAdapter.h"
+#include "DatasetStatistics.h"
 #include "EditorState.h"
 #include "MultiDatasetChartPresentation.h"
 #include "Application/DatasetRegistry.h"
@@ -17,7 +18,7 @@ namespace Application
 enum class DashboardLayout : std::uint8_t
 {
     OneByTwo, TwoByTwo, TwoByOne, Single,
-    ThreeAboveTwoBelow, TwoAboveThreeBelow, MainWithSideCharts
+    ThreeAboveTwoBelow, TwoAboveThreeBelow, MainWithSideCharts, Research
 };
 
 struct DashboardGridPlacement
@@ -25,6 +26,8 @@ struct DashboardGridPlacement
     std::uint32_t row = 0, column = 0, rowSpan = 1, columnSpan = 1;
     auto operator<=>(const DashboardGridPlacement&) const = default;
 };
+
+enum class BoardContent : std::uint8_t { Chart, Table, Value, Note, Math };
 
 struct DashboardCard
 {
@@ -41,6 +44,13 @@ struct DashboardCard
     DataModel::MultiDatasetPresentationMode multiDatasetMode =
         DataModel::MultiDatasetPresentationMode::Grouped;
     std::vector<DataModel::MultiDatasetSourceSelection> multiDatasetSources;
+    // Predicates are scoped to one registry source. Never propagate row IDs
+    // to a different data binding. Both predicates operate before rendering.
+    DatasetId predicateSource;
+    std::optional<DataModel::DatasetFilterSpecification> boardFilter,localFilter;
+    BoardContent content=BoardContent::Chart;
+    std::wstring annotation;
+    std::optional<std::uint64_t> valueRow;
 };
 
 enum class DashboardAnimationType : std::uint8_t

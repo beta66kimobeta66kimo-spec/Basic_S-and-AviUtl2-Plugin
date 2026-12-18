@@ -1,3 +1,4 @@
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneChartGallery.h"
 #include "Standalone/StandaloneChartGalleryLayout.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
@@ -16,6 +17,26 @@ namespace Standalone
 namespace
 {
 using namespace Workflow::WorkspaceUI;
+using Workflow::WorkspaceUI::Current::Background;
+using Workflow::WorkspaceUI::Current::Panel;
+using Workflow::WorkspaceUI::Current::Input;
+using Workflow::WorkspaceUI::Current::Header;
+using Workflow::WorkspaceUI::Current::Border;
+using Workflow::WorkspaceUI::Current::Text;
+using Workflow::WorkspaceUI::Current::SecondaryText;
+using Workflow::WorkspaceUI::Current::DisabledText;
+using Workflow::WorkspaceUI::Current::Accent;
+using Workflow::WorkspaceUI::Current::Error;
+using Workflow::WorkspaceUI::Current::ControlBackground;
+using Workflow::WorkspaceUI::Current::ControlBorder;
+using Workflow::WorkspaceUI::Current::Hover;
+using Workflow::WorkspaceUI::Current::Pressed;
+using Workflow::WorkspaceUI::Current::Selected;
+using Workflow::WorkspaceUI::Current::Focus;
+using Workflow::WorkspaceUI::Current::OnAccent;
+using Workflow::WorkspaceUI::Current::Canvas;
+using Workflow::WorkspaceUI::Current::Success;
+using Workflow::WorkspaceUI::Current::Warning;
 using Standalone::ChartGalleryLayout::CalculateGridMetrics;
 using Standalone::ChartGalleryLayout::ViewportCardRectangle;
 using Standalone::ChartGalleryLayout::ViewportContentHeight;
@@ -356,7 +377,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
     case WM_CREATE:
     {
         state=reinterpret_cast<State*>(GetWindowLongPtrW(window,GWLP_USERDATA));if(!state)return -1;
-        const auto add=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id){HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,0,0,0,0,window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);return c;};
+        const auto add=[&](const wchar_t* cls,const wchar_t* text,DWORD style,int id){HWND c=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,0,0,0,0,window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);Workflow::WorkspaceUI::Native::ApplyControl(c);return c;};
         state->search=add(L"EDIT",L"",WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL,IdSearch);
         state->category=CreateWindowExW(0,kCategoryClassName,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_CLIPSIBLINGS,0,0,0,0,window,reinterpret_cast<HMENU>(IdCategory),GetModuleHandleW(nullptr),state);
         state->grid=CreateWindowExW(0,kGridClassName,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|WS_BORDER,0,0,0,0,window,reinterpret_cast<HMENU>(IdGrid),GetModuleHandleW(nullptr),state);

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -44,12 +45,22 @@ struct LinearModelResult
     double adjustedRSquared=0.0;
     double residualStandardError=0.0;
     double degreesOfFreedom=0.0;
+    double scaledConditionR1=0.0;
+    std::vector<double> leverage,vif,centers,coordinateMap;
+    std::vector<double> centeredBeta;
+    std::vector<double> robustSE; // HC0..3 rows, coefficient columns in raw design order
     std::vector<std::string> assumptions;
     std::vector<std::string> diagnostics;
     std::vector<std::string> warnings;
     [[nodiscard]] bool IsReady() const noexcept
     { return status==RegressionStatus::Ready; }
 };
+
+[[nodiscard]] std::optional<double> PredictLinear(const LinearModelResult& model,
+    const std::vector<std::pair<std::string,double>>& namedPredictors);
+[[nodiscard]] LinearModelResult FitLinearModelChecked(
+    const DataModel::TypedDataset&,const std::string&,const std::vector<std::string>&,
+    double confidenceLevel,bool excludeMissing,const std::function<void()>& poll);
 
 // Ordinary least squares solved by Householder QR. An intercept is included.
 [[nodiscard]] LinearModelResult FitLinearModel(

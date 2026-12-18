@@ -1,4 +1,6 @@
 #include "ExploratoryStatistics.h"
+#include "DatasetInspection.h"
+#include "StatisticalRegression.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,11 +41,30 @@ DataModel::TypedDataset MakeDataset()
 }
 }
 
-int main()
+int main(int argc,char** argv)
 {
     using namespace DataModel;
     const auto data = MakeDataset();
     Check(data.IsValid(), "reference Dataset must be valid");
+    auto typed = data;
+    typed.columns[0].valueType = DatasetValueType::Int64;
+    for (std::size_t i=0;i<typed.rows.size();++i)
+        typed.rows[i].cells[0]=DatasetCell::Integer(i+1);
+    typed.columns[0].displayName="PatientID";
+    Check(SuggestRole(typed.columns[0])==SuggestedRole::Identifier,
+        "Identifier must not default to a measure");
+    typed.columns[0].displayName="Age";
+    Check(SuggestRole(typed.columns[0])==SuggestedRole::Quantitative,
+        "Measure role independent of Int64 storage");
+    Check(ComputePearsonCorrelation(typed,"x","y").IsReady() &&
+          ComputeSpearmanCorrelation(typed,"x","y").IsReady(),
+          "Mixed exact Int64 / Float64 correlation");
+    typed.rows[0].cells[0]=DatasetCell::Integer(9007199254740993LL);
+    Check(!ComputePearsonCorrelation(typed,"x","y").IsReady() &&
+          !ComputeSpearmanCorrelation(typed,"x","y").IsReady() &&
+          Statistics::FitLinearModel(typed,"y",{"x"},.95).status==
+              Statistics::RegressionStatus::IncompatibleType,
+          "Never silently discard or round an unsafe integer");
     const auto pearson = ComputePearsonCorrelation(data, "x", "y");
     Check(pearson.IsReady() && std::abs(pearson.coefficient - 1.0) < 1e-12,
         "Pearson reference r must be one");
@@ -111,6 +132,40 @@ int main()
         std::abs(largeMagnitude.coefficient - 1.0) < 1e-12,
         "Pearson accumulation must remain stable at large offsets");
 
+    const bool trace=argc==2 && std::string(argv[1])=="--scale";
+    if(trace)std::cout.precision(17);
+    for(double scale:{1e100,1e-100,1e300,1e-300}){
+        auto r=ComputePearsonFromFinitePairs({{-scale,scale},{0,0},{scale,-scale}},3);
+        Check(r.IsReady() && std::abs(r.coefficient+1)<1e-13,"Pearson extreme scale");
+        auto mixed=ComputePearsonFromFinitePairs({{scale,3},{scale*2,2},{scale*3,7},{scale*4,5}},4);
+        if(trace)std::cout<<scale<<','<<r.coefficient<<','<<mixed.coefficient<<'\n';
+        Check(mixed.IsReady() && std::abs(mixed.coefficient-5.5/std::sqrt(73.75))<1e-13,
+              "Pearson independent mixed scales");
+    }
+    {
+        auto wide=data;
+        for(size_t i=0;i<wide.rows.size();++i){
+            wide.rows[i].cells[0]=DatasetCell::Finite(i%2?1e300:-1e300);
+            wide.rows[i].cells[1]=DatasetCell::Finite(i%2?1e-300:-1e-300);
+        }
+        auto cov=ComputeCovariance(wide,"x","y");
+        Check(cov.IsReady() && std::abs(cov.populationCovariance-1)<1e-13 &&
+              cov.sampleCovariance && std::abs(*cov.sampleCovariance-1.2)<1e-13,"Covariance rescale");
+        Check(!ComputeCovariance(wide,"x","x").IsReady(),"Covariance overflow");
+        Check(!ComputeCovariance(wide,"y","y").IsReady(),"Covariance underflow");
+    }
+    auto keyed=data;
+    keyed.columns[0].role=DatasetColumnRole::RelationId;
+    Check(!ComputePearsonCorrelation(keyed,"x","y").IsReady() &&
+          !ComputeSpearmanCorrelation(keyed,"x","y").IsReady(),"Explicit identifier role");
+    for(auto bad:{DatasetCell::Invalid("bad"),DatasetCell::Finite(INFINITY),DatasetCell::Finite(NAN)}){
+        auto broken=data;
+        broken.rows[1].cells[1]=bad;
+        Check(broken.IsValid() && !ComputePearsonCorrelation(broken,"x","y").IsReady() &&
+              !ComputeSpearmanCorrelation(broken,"x","y").IsReady() &&
+              !ComputeCovariance(broken,"x","y").IsReady() &&
+              !ComputeCorrelationMatrix(broken,{"x","y"}).IsReady(),"Invalid pair silently omitted");
+    }
     auto missing = data;
     missing.rows[1].cells[1] = DatasetCell::Missing();
     const auto missingKde = ComputeDatasetKde(missing, "y");

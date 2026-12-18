@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <functional>
 
 namespace DataImport
 {
@@ -56,7 +57,8 @@ enum class ImportErrorCode
     NonFiniteNumber,
     NoDataRows,
     TooManyRows,
-    InvalidDataSeries
+    InvalidDataSeries,
+    Cancelled
 };
 
 struct ImportError
@@ -93,15 +95,24 @@ enum class ImportColumnType
     Auto,
     Numeric,
     Categorical,
-    Textual
+    Textual,
+    Int64,
+    Boolean
 };
 
+struct ImportProfile
+{
+    double inferenceMs=0, categoryMs=0, cellsAndStorageMs=0, validationMs=0;
+};
 struct TypedImportOptions
 {
     HeaderMode headerMode = HeaderMode::NoHeader;
     std::optional<std::size_t> xColumn;
     std::optional<std::size_t> yColumn;
     std::vector<ImportColumnType> columnTypes;
+    ImportProfile* profile=nullptr; // Optional local diagnostics; never persisted.
+    std::function<bool()> cancelled;
+    std::function<void(std::size_t,std::size_t)> progress;
 };
 
 // Conservative suggestion only. The caller still chooses HeaderMode.
@@ -128,9 +139,10 @@ struct TypedImportOptions
 
 // Canonical mixed-type delimited import. Empty, NA and NULL (after trimming,
 // ASCII case-insensitive) are missing values. Type inference is deterministic
-// across the complete input: finite numeric columns stay numeric, repeated
-// text values become categorical, and identifier-like/unique text remains
-// textual. Explicit overrides never coerce invalid data.
+// across the complete input: integral tokens use Int64, explicit true/false
+// use Boolean, other finite numbers use Float64. Leading-zero and ISO-looking
+// date/time tokens remain Text; small repeated label domains may be Category.
+// Column names never force type. Explicit overrides reject incompatible data.
 [[nodiscard]] TypedImportResult BuildTypedDataset(
     const ParsedTable& table, const TypedImportOptions& options,
     std::size_t destinationCapacity = 1'000'000u);

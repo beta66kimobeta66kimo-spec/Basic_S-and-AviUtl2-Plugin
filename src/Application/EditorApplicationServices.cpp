@@ -105,7 +105,26 @@ CommitResult EditorStateSession::CommitDocument(EditorState candidate,
     std::optional<DashboardState> dashboardCandidate,
     DatasetRegistry datasetsCandidate, DatasetConsumerBindings bindingsCandidate)
 {
+    return CommitDocument(std::move(candidate),std::move(datasetCandidate),
+        std::move(dashboardCandidate),std::move(datasetsCandidate),
+        std::move(bindingsCandidate),mindMap_);
+}
+
+CommitResult EditorStateSession::CommitDocument(EditorState candidate,
+    std::optional<DatasetChartState> datasetCandidate,
+    std::optional<DashboardState> dashboardCandidate,
+    DatasetRegistry datasetsCandidate, DatasetConsumerBindings bindingsCandidate,
+    std::optional<MindMap::Document> mindMapCandidate)
+{
     SynchronizeDatasetDependencies(datasetsCandidate,bindingsCandidate);
+    // The Registry is authoritative; chart state is a versioned presentation snapshot.
+    if(datasetCandidate && bindingsCandidate.mainChart)
+    {
+        const auto* record=datasetsCandidate.Resolve(*bindingsCandidate.mainChart);
+        if(!record)return {CommitStatus::InvalidCandidate,L"Main chart Dataset binding is unresolved."};
+        datasetCandidate->dataset=record->dataset;
+    }
+
     std::wstring error;
     if (!ValidateEditorState(candidate, error))
         return {CommitStatus::InvalidCandidate, std::move(error)};
@@ -154,7 +173,7 @@ CommitResult EditorStateSession::CommitDocument(EditorState candidate,
             std::wstring(registryDiagnostic.begin(),registryDiagnostic.end())};
     const auto exists=[&](const std::optional<DatasetId>& id)
         {return !id||datasetsCandidate.Resolve(*id);};
-    if(!exists(bindingsCandidate.mainChart)||
+    if(!bindingsCandidate.probes.valid()||!bindingsCandidate.halfLife.valid()||!exists(bindingsCandidate.mainChart)||
         !exists(bindingsCandidate.mainAnalysis)||
         !exists(bindingsCandidate.statisticalInference)||
         std::any_of(bindingsCandidate.dashboardCards.begin(),
@@ -171,18 +190,32 @@ CommitResult EditorStateSession::CommitDocument(EditorState candidate,
                 bindingsCandidate, dashboardError))
             return {CommitStatus::InvalidCandidate, std::move(dashboardError)};
     }
+    if (mindMapCandidate)
+    {
+        std::wstring mindMapError;
+        if (!mindMapCandidate->IsValid(&mindMapError))
+            return {CommitStatus::InvalidCandidate, std::move(mindMapError)};
+    }
+    return PublishValidated({std::move(candidate),std::move(datasetCandidate),
+        std::move(dashboardCandidate),std::move(datasetsCandidate),
+        std::move(bindingsCandidate),std::move(mindMapCandidate)});
+}
+
+CommitResult EditorStateSession::PublishValidated(DocumentState&& validated)
+{
     EnsureHistory();
     if (historyCursor_ + 1 < history_.size())
         history_.erase(history_.begin() + historyCursor_ + 1, history_.end());
-    state_ = std::move(candidate);
-    datasetChart_ = std::move(datasetCandidate);
-    dashboard_ = std::move(dashboardCandidate);
-    datasets_ = std::move(datasetsCandidate);
-    datasetBindings_ = std::move(bindingsCandidate);
+    state_ = std::move(validated.editor);
+    datasetChart_ = std::move(validated.datasetChart);
+    dashboard_ = std::move(validated.dashboard);
+    datasets_ = std::move(validated.datasets);
+    datasetBindings_ = std::move(validated.datasetBindings);
+    mindMap_ = std::move(validated.mindMap);
     const std::uint64_t beforeState = history_[historyCursor_].historyState;
     const std::uint64_t afterState = nextHistoryState_++;
     history_.push_back({state_, datasetChart_, dashboard_, datasets_,
-        datasetBindings_, afterState});
+        datasetBindings_, mindMap_, afterState});
     historyCursor_ = history_.size() - 1;
     ++revision_;
     if (revision_ == 0) revision_ = 1;
@@ -196,7 +229,7 @@ void EditorStateSession::EnsureHistory()
     if (history_.empty())
     {
         history_.push_back({state_, datasetChart_, dashboard_, datasets_,
-            datasetBindings_,
+            datasetBindings_, mindMap_,
             nextHistoryState_++});
         historyCursor_ = 0;
     }
@@ -212,9 +245,19 @@ void EditorStateSession::ReplaceDocument(EditorState editor,
     std::optional<DatasetChartState> datasetChart,
     std::optional<DashboardState> dashboard)
 {
+    ReplaceDocument(std::move(editor),std::move(datasetChart),
+        std::move(dashboard),mindMap_);
+}
+
+void EditorStateSession::ReplaceDocument(EditorState editor,
+    std::optional<DatasetChartState> datasetChart,
+    std::optional<DashboardState> dashboard,
+    std::optional<MindMap::Document> mindMap)
+{
     state_ = std::move(editor);
     datasetChart_ = std::move(datasetChart);
     dashboard_ = std::move(dashboard);
+    mindMap_ = std::move(mindMap);
     history_.clear();
     EnsureHistory();
     ++revision_;
@@ -237,6 +280,7 @@ bool EditorStateSession::Undo()
     dashboard_ = history_[historyCursor_].dashboard;
     datasets_ = history_[historyCursor_].datasets;
     datasetBindings_ = history_[historyCursor_].datasetBindings;
+    mindMap_ = history_[historyCursor_].mindMap;
     ++revision_; if (revision_ == 0) revision_ = 1;
     if (historyObserver_)
         historyObserver_({HistoryOperation::Undo, beforeState, HistoryState()});
@@ -252,6 +296,7 @@ bool EditorStateSession::Redo()
     dashboard_ = history_[historyCursor_].dashboard;
     datasets_ = history_[historyCursor_].datasets;
     datasetBindings_ = history_[historyCursor_].datasetBindings;
+    mindMap_ = history_[historyCursor_].mindMap;
     ++revision_; if (revision_ == 0) revision_ = 1;
     if (historyObserver_)
         historyObserver_({HistoryOperation::Redo, beforeState, HistoryState()});
@@ -277,10 +322,50 @@ CommitResult EditorStateSession::CommitDatasetChart(
         std::move(bindings));
 }
 
+CommitResult EditorStateSession::CommitResearchPage(const std::string& cardId)
+{
+    if (!dashboard_ || dashboard_->layout != DashboardLayout::Research)
+        return {CommitStatus::InvalidCandidate, L"No research dashboard."};
+    const auto& cards = dashboard_->cards;
+    const auto target = std::find_if(cards.begin(), cards.end(),
+        [&](const auto& card){ return card.stableId == cardId; });
+    if (target == cards.end() || target->slot >= 50)
+        return {CommitStatus::InvalidCandidate, L"Unknown research card."};
+    const auto page = target->slot / 4;
+    const auto bit = 1u << page;
+    auto next = *dashboard_;
+    for (auto& card : next.cards) card.visible = card.slot / 4 == page;
+
+    // Only canonical page visibility changes may carry validation forward.
+    // Any other transaction, undo or redo breaks this chain.
+    const auto before = revision_;
+    const auto checked = checkedPageRevision_ == before ? checkedPages_ : 0u;
+    auto result = (checked & bit)
+        ? PublishValidated({state_, datasetChart_, std::move(next), datasets_, datasetBindings_, mindMap_})
+        : CommitDocument(state_, datasetChart_, std::move(next), datasets_, datasetBindings_, mindMap_);
+    if (result.Applied() && revision_ > before && revision_ - before == 1) {
+        checkedPages_ = checked | bit;
+        checkedPageRevision_ = revision_;
+    }
+    return result;
+}
+
 CommitResult EditorStateSession::CommitDashboard(
     std::optional<DashboardState> candidate)
 {
     return CommitDocument(state_, datasetChart_, std::move(candidate));
+}
+
+CommitResult EditorStateSession::CommitMindMap(
+    std::optional<MindMap::Document> candidate)
+{
+    return CommitDocument(state_,datasetChart_,dashboard_,datasets_,
+        datasetBindings_,std::move(candidate));
+}
+void EditorStateSession::UpdateMindMapView(MindMap::Document candidate)
+{
+    if(!candidate.IsValid())return;mindMap_=std::move(candidate);EnsureHistory();
+    history_[historyCursor_].mindMap=mindMap_;++revision_;if(revision_==0)revision_=1;
 }
 
 CommitResult EditorStateSession::CommitDatasetRegistry(DatasetRegistry registry,
@@ -515,10 +600,15 @@ BasicSDocumentSnapshot CaptureBasicSDocument(
     const EditorStateSession& editor,
     const WorkflowDocumentController& workflow)
 {
-    BasicSDocumentSnapshot result{kBasicSDocumentSchemaVersion,editor.State(),
-        editor.DatasetChart(),workflow.CaptureSnapshot(),editor.Dashboard()};
+    BasicSDocumentSnapshot result;
+    result.schemaVersion=kBasicSDocumentSchemaVersion;
+    result.singleChart=editor.State();
+    result.singleChartDataset=editor.DatasetChart();
+    result.workflow=workflow.CaptureSnapshot();
+    result.dashboard=editor.Dashboard();
     result.datasets=editor.Datasets();
     result.datasetBindings=editor.DatasetBindings();
+    result.mindMap=editor.MindMap();
     return result;
 }
 
@@ -560,6 +650,13 @@ BasicSDocumentRestoreResult RestoreBasicSDocumentTransactional(
             return {BasicSDocumentRestoreStatus::InvalidEditorState,
                 std::move(dashboardError)};
     }
+    if (snapshot.mindMap)
+    {
+        std::wstring mindMapError;
+        if (!snapshot.mindMap->IsValid(&mindMapError))
+            return {BasicSDocumentRestoreStatus::InvalidEditorState,
+                std::move(mindMapError)};
+    }
     std::unique_ptr<Workflow::WorkflowCanvasModel> replacement;
     if (!workflow.BuildReplacement(snapshot.workflow, replacement).IsSuccess())
         return {BasicSDocumentRestoreStatus::InvalidWorkflow,
@@ -579,7 +676,7 @@ BasicSDocumentRestoreResult RestoreBasicSDocumentTransactional(
             L"The Workflow document could not be restored."};
     // No fallible operation remains after Workflow commit.
     editor.ReplaceDocument(snapshot.singleChart, snapshot.singleChartDataset,
-        snapshot.dashboard);
+        snapshot.dashboard,snapshot.mindMap);
     editor.ReplaceDatasetRegistry(snapshot.datasets,snapshot.datasetBindings);
     for(const auto& [resource,id]:snapshot.datasetBindings.workflowResources)
         (void)workflow.Model().InstanceStore().BindRegisteredDataset(resource,id);
@@ -612,6 +709,11 @@ LiveDocumentController::~LiveDocumentController()
 BasicSDocumentSnapshot LiveDocumentController::Capture() const
 {
     return CaptureBasicSDocument(*editor_, *workflow_);
+}
+bool LiveDocumentController::UpdateMindMapView(MindMap::Document candidate)
+{
+    if(!candidate.IsValid())return false;
+    editor_->UpdateMindMapView(std::move(candidate));RecordCommittedMutation(true);return true;
 }
 
 void LiveDocumentController::RecordCommittedMutation(bool markDirty) noexcept
@@ -863,6 +965,39 @@ DocumentTransactionResult LiveDocumentController::PrepareTransaction(
         return {DocumentTransactionStatus::PreparationFailed,
             std::move(error)};
     }
+    // A deleted identity may later be reused by a new Dataset or analysis.
+    // Keep the original reference for diagnosis, never reattach it implicitly.
+    // Undo restores the complete pre-transaction binding.
+    const auto& baseline=transaction_->baseline;
+    auto checkProbeSource=[&](auto& key){
+        if(key.chart=="normal"||key.chart=="decay"||key.semantics.starts_with("detached:"))return;
+        auto before=baseline.datasets.Resolve({key.dataset});
+        auto after=candidate.datasets.Resolve({key.dataset});
+        auto sameColumn=[&](const std::string& id){
+            if(!before||!after)return false;
+            for(auto& a:before->dataset.columns)if(a.id==id)
+                for(auto& b:after->dataset.columns)if(b.id==id)
+                    return a.valueType==b.valueType&&a.unit==b.unit;
+            return false;
+        };
+        bool valid=sameColumn(key.x)&&sameColumn(key.y);
+        if(key.chart.starts_with("card:")){
+            auto id=key.chart.substr(5);
+            auto binding=candidate.datasetBindings.dashboardCards.find(id);
+            valid=valid&&binding!=candidate.datasetBindings.dashboardCards.end()&&binding->second.value==key.dataset&&
+                candidate.dashboard&&std::any_of(candidate.dashboard->cards.begin(),candidate.dashboard->cards.end(),
+                    [&](const auto& c){return c.stableId==id&&c.mapping.xColumnId==key.x&&c.mapping.yColumnId==key.y;});
+        }else if(key.chart=="main"){
+            valid=valid&&candidate.datasetBindings.mainChart&&candidate.datasetBindings.mainChart->value==key.dataset&&
+                candidate.singleChartDataset&&candidate.singleChartDataset->mapping.xColumnId==key.x&&
+                candidate.singleChartDataset->mapping.yColumnId==key.y;
+        }else if(key.chart.starts_with("life:"))valid=valid&&!after->analysis.empty();
+        if(!valid)key.semantics="detached:"+key.semantics;
+    };
+    for(auto& marker:candidate.datasetBindings.probes.items)checkProbeSource(marker.source);
+    std::erase_if(candidate.datasetBindings.probes.ranges,[&](const auto& range){
+        auto key=range.source;checkProbeSource(key);return key!=range.source;
+    });
     transaction_->candidate = std::move(candidate);
     transaction_->changed = true;
     return {DocumentTransactionStatus::Success, {}};
@@ -892,7 +1027,8 @@ DocumentTransactionResult LiveDocumentController::CommitTransaction(
         transaction_->candidate.singleChart,
         transaction_->candidate.singleChartDataset,
         transaction_->candidate.dashboard,transaction_->candidate.datasets,
-        transaction_->candidate.datasetBindings);
+        transaction_->candidate.datasetBindings,
+        transaction_->candidate.mindMap);
     std::unique_ptr<Workflow::WorkflowCanvasModel> workflowProbe;
     const auto workflowValidation = workflow_->BuildReplacement(
         transaction_->candidate.workflow, workflowProbe);
@@ -921,11 +1057,11 @@ DocumentTransactionResult LiveDocumentController::CommitTransaction(
         return {DocumentTransactionStatus::RestoreFailed,
             L"The Workflow document could not be restored."};
     }
-    const auto applied = editor_->CommitDocument(
-        transaction_->candidate.singleChart,
-        transaction_->candidate.singleChartDataset,
-        transaction_->candidate.dashboard,transaction_->candidate.datasets,
-        transaction_->candidate.datasetBindings);
+    // The probe has already validated both the mapping and Registry, including
+    // the resolved view. Reuse its private history record, never the mutable
+    // transaction draft. PublishValidated assigns a fresh live history ID.
+    const auto applied = editor_->PublishValidated(
+        std::move(editorProbe.history_.at(editorProbe.historyCursor_)));
     if (!applied.Applied())
     {
         if (workflowRecorded) (void)workflow_->History().Undo();

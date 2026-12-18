@@ -824,6 +824,22 @@ int main()
         transactionDatasetId));
     assert(registryLive.Redo()&&registryEditor.Datasets().Resolve(
         transactionDatasetId));
+    // The chart snapshot in a draft can be stale. Publish the normalized
+    // Registry projection, with a new live history identity, exactly once.
+    auto revised=directDataset;
+    revised.rows[0].cells[1]=DataModel::DatasetCell::Finite(92);
+    const auto priorHistory=registryEditor.HistoryState();
+    assert(registryLive.BeginTransaction("update source").Succeeded());
+    assert(registryLive.PrepareTransaction([&](BasicSDocumentSnapshot& candidate,
+        std::wstring&){
+            auto snapshot=candidate.datasets.Capture(transactionDatasetId);
+            return snapshot && candidate.datasets.Replace(*snapshot,revised).Succeeded();
+        }).Succeeded());
+    assert(registryLive.CommitTransaction().Succeeded());
+    assert(registryEditor.HistoryState()!=priorHistory);
+    assert(registryEditor.DatasetChart()->dataset==revised);
+    assert(registryLive.Undo() && registryEditor.DatasetChart()->dataset==directDataset);
+    assert(registryLive.Redo() && registryEditor.DatasetChart()->dataset==revised);
     std::cout << "Application services tests passed\n";
     return 0;
 }

@@ -283,6 +283,23 @@ BasicSDocumentSnapshot MakeRepresentativeDocument()
 
 int main()
 {
+    {
+        DataModel::TypedDataset large;
+        large.columns={{"id","RecordID",DataModel::DatasetColumnRole::Value,DataModel::DatasetValueType::Int64}};
+        for(std::uint64_t row=0;row<10'001;++row)
+            large.rows.push_back({row+1,{DataModel::DatasetCell::Integer(9007199254740993LL+std::int64_t(row))}});
+        Application::DatasetRegistry registry;
+        assert(registry.Create({{"large.rows"},L"Large rows",1,large,{}}).Succeeded());
+        Application::EditorStateSession editor;assert(editor.CommitDatasetRegistry(registry,{}).Applied());
+        Application::WorkflowDocumentController workflow{Workflow::WorkflowId{"large.rows"}};
+        const auto original=Application::CaptureBasicSDocument(editor,workflow);
+        std::vector<std::byte> bytes;Application::BasicSDocumentSnapshot restored;
+        assert(Application::ProjectSerializer::Encode(original,bytes).IsSuccess());
+        assert(Application::ProjectSerializer::Decode(bytes,restored).IsSuccess());
+        assert(restored.datasets.Resolve({"large.rows"})->dataset==large);
+        bytes.resize(bytes.size()/2);
+        assert(!Application::ProjectSerializer::Decode(bytes,restored).IsSuccess());
+    }
     using namespace Application;
     const auto source = MakeRepresentativeDocument();
     std::vector<std::byte> encoded;
@@ -1048,7 +1065,7 @@ int main()
     assert(!ProjectSerializer::Decode(malformed, unchanged).IsSuccess());
     assert(unchanged.singleChart.width == unchangedWidth);
 
-    // PR #114 schema v18 persists reproducible transformation definitions;
+    // Schema v18 persists reproducible registry transformation definitions;
     // the materialized Dataset remains the sole canonical output value.
     EditorStateSession pipelineEditor;
     WorkflowDocumentController pipelineWorkflow(
@@ -1070,7 +1087,7 @@ int main()
     std::vector<std::byte> pipelineBytes;
     assert(ProjectSerializer::Encode(pipelineDocument,pipelineBytes).IsSuccess());
     assert(GetU32(pipelineBytes,8)==
-        ProjectSerializer::kTransformationPipelineSchemaVersion);
+        ProjectSerializer::kSchemaVersion);
     BasicSDocumentSnapshot pipelineDecoded;
     assert(ProjectSerializer::Decode(pipelineBytes,pipelineDecoded).IsSuccess());
     assert(pipelineDecoded.datasets.ResolvePipeline("pipeline.clean")&&
@@ -1078,6 +1095,13 @@ int main()
         pipelineDecoded.datasets.Resolve(derivedId)&&
         pipelineDecoded.datasets.Resolve(derivedId)->dataset.columns.back().id==
             "scaled");
+    std::vector<std::byte> genuineV18;
+    assert(ProjectSerializer::EncodeCompatible(pipelineDocument,
+        ProjectSerializer::kTransformationPipelineSchemaVersion,
+        genuineV18).IsSuccess());
+    BasicSDocumentSnapshot migratedV18;
+    assert(ProjectSerializer::Decode(genuineV18, migratedV18).IsSuccess() &&
+        migratedV18.datasets.ResolvePipeline("pipeline.clean"));
     std::vector<std::byte> forbiddenV17;
     assert(ProjectSerializer::EncodeCompatible(pipelineDocument,
         ProjectSerializer::kDashboardTimelineSchemaVersion,forbiddenV17).status==
@@ -1088,6 +1112,132 @@ int main()
     BasicSDocumentSnapshot migratedV17;
     assert(ProjectSerializer::Decode(genuineV17,migratedV17).IsSuccess()&&
         migratedV17.datasets.Pipelines().empty());
+
+    // PR #118 schema v19 appends Workflow-local typed transformation and
+    // statistics configuration. v18 remains readable and cannot silently
+    // discard these records during compatibility export.
+    EditorStateSession analysisEditor;
+    WorkflowDocumentController analysisWorkflow(
+        Workflow::WorkflowId{"bspj-workflow-analysis"});
+    auto sourceNode = analysisWorkflow.Model().CreateDatasetNode(raw, {0, 0});
+    auto transformNode = analysisWorkflow.Model().CreateNode(
+        Workflow::WorkflowNodeFactoryKind::DatasetTransformation, {240, 0});
+    auto statisticsNode = analysisWorkflow.Model().CreateNode(
+        Workflow::WorkflowNodeFactoryKind::DatasetStatistics, {480, 0});
+    assert(sourceNode && transformNode && statisticsNode);
+    auto transformState = analysisWorkflow.Model().InstanceStore().
+        FindDatasetTransformation(*transformNode);
+    auto statisticsState = analysisWorkflow.Model().InstanceStore().
+        FindDatasetStatistics(*statisticsNode);
+    assert(transformState && statisticsState);
+    transformState->pipeline.steps = {clean};
+    statisticsState->columnId = "scaled";
+    statisticsState->percentiles = {0.1, 0.5, 0.9};
+    const auto analysisDocument = CaptureBasicSDocument(
+        analysisEditor, analysisWorkflow);
+    std::vector<std::byte> workflowAnalysisBytes;
+    assert(ProjectSerializer::Encode(analysisDocument,
+        workflowAnalysisBytes).IsSuccess() &&
+        GetU32(workflowAnalysisBytes, 8) ==
+            ProjectSerializer::kSchemaVersion);
+    BasicSDocumentSnapshot workflowAnalysisDecoded;
+    assert(ProjectSerializer::Decode(workflowAnalysisBytes,
+        workflowAnalysisDecoded).IsSuccess());
+    const auto decodedTransform = workflowAnalysisDecoded.workflow.instances.
+        FindDatasetTransformation(*transformNode);
+    const auto decodedStatistics = workflowAnalysisDecoded.workflow.instances.
+        FindDatasetStatistics(*statisticsNode);
+    assert(decodedTransform && decodedStatistics &&
+        decodedTransform->pipeline.steps == transformState->pipeline.steps &&
+        decodedStatistics->columnId == "scaled" &&
+        decodedStatistics->percentiles == statisticsState->percentiles);
+    std::vector<std::byte> genuineV19;
+    assert(ProjectSerializer::EncodeCompatible(analysisDocument,
+        ProjectSerializer::kWorkflowAnalysisSchemaVersion,
+        genuineV19).IsSuccess());
+    BasicSDocumentSnapshot migratedV19;
+    assert(ProjectSerializer::Decode(genuineV19, migratedV19).IsSuccess() &&
+        migratedV19.workflow.instances.FindDatasetTransformation(
+            *transformNode)->pipeline.secondarySourceDatasetId == std::nullopt);
+    std::vector<std::byte> forbiddenV18;
+    const auto rejectedV18 = ProjectSerializer::EncodeCompatible(analysisDocument,
+        ProjectSerializer::kTransformationPipelineSchemaVersion, forbiddenV18);
+    assert(rejectedV18.status == ProjectSerializerStatus::UnsupportedPersistentState);
+
+    // Schema v20 extends the same canonical pipeline with an explicit second
+    // Dataset identity and relational/temporal step payloads.  Older schemas
+    // must reject those fields instead of silently dropping them.
+    auto right = raw;
+    right.sourceId = "dataset.right";
+    const DataModel::DatasetId rightId{"dataset.right"};
+    assert(pipelineDocument.datasets.Create(
+        {rightId, L"Right", 1, right, {}}).Succeeded());
+    DataModel::TransformationStep join;
+    join.stableId = "step.join";
+    join.kind = DataModel::TransformationStepKind::JoinDatasets;
+    join.join.mode = DataModel::DatasetJoinMode::Left;
+    join.join.leftKeyColumnIds = {"number"};
+    join.join.rightKeyColumnIds = {"number"};
+    DataModel::TransformationStep groupAfterJoin;
+    groupAfterJoin.stableId = "step.group.after.join";
+    groupAfterJoin.kind = DataModel::TransformationStepKind::GroupAggregate;
+    groupAfterJoin.grouping.groupColumnIds = {"number"};
+    groupAfterJoin.grouping.aggregations = {{
+        DataModel::GroupAggregationKind::CountRows, "", "joined.rows",
+        "Joined rows", DataModel::MissingValuePolicy::Exclude}};
+    DataModel::TransformationPipeline relational{
+        "pipeline.join", rawId, DataModel::DatasetId{"dataset.joined"},
+        L"Joined", {join, groupAfterJoin}};
+    relational.secondarySourceDatasetId = rightId;
+    assert(pipelineDocument.datasets.UpsertPipeline(relational).Succeeded());
+    assert(pipelineDocument.datasets.ResolvePipeline("pipeline.join")->
+        secondarySourceDatasetId == rightId);
+    Application::BasicSProjectRecord relationalRecord;
+    assert(Application::CapturePersistentProjectRecord(
+        pipelineDocument, relationalRecord).IsSuccess());
+    const auto capturedRelational = std::find_if(
+        relationalRecord.transformationPipelines.begin(),
+        relationalRecord.transformationPipelines.end(), [](const auto& item)
+        { return item.stableId == "pipeline.join"; });
+    assert(capturedRelational != relationalRecord.transformationPipelines.end() &&
+        capturedRelational->secondarySourceDatasetId == rightId);
+    std::vector<std::byte> relationalBytes;
+    assert(ProjectSerializer::Encode(pipelineDocument,
+        relationalBytes).IsSuccess());
+    BasicSDocumentSnapshot relationalDecoded;
+    const auto relationalDecodeResult = ProjectSerializer::Decode(
+        relationalBytes, relationalDecoded);
+    if (!relationalDecodeResult.IsSuccess())
+        std::cerr << "v20 relational decode failed: " <<
+            relationalDecodeResult.diagnostic << '\n';
+    assert(relationalDecodeResult.IsSuccess());
+    const auto* decodedRelational = relationalDecoded.datasets.ResolvePipeline(
+        "pipeline.join");
+    assert(decodedRelational && *decodedRelational == relational);
+    std::vector<std::byte> forbiddenV19;
+    assert(ProjectSerializer::EncodeCompatible(pipelineDocument,
+        ProjectSerializer::kWorkflowAnalysisSchemaVersion,
+        forbiddenV19).status ==
+            ProjectSerializerStatus::UnsupportedPersistentState);
+
+    auto workflowRelationalDocument = analysisDocument;
+    auto workflowRelationalState = workflowRelationalDocument.workflow.instances.
+        FindDatasetTransformation(*transformNode);
+    assert(workflowRelationalState);
+    workflowRelationalState->pipeline.steps = {join, groupAfterJoin};
+    workflowRelationalState->pipeline.secondarySourceDatasetId = rightId;
+    std::vector<std::byte> workflowRelationalBytes;
+    assert(ProjectSerializer::Encode(workflowRelationalDocument,
+        workflowRelationalBytes).IsSuccess());
+    BasicSDocumentSnapshot workflowRelationalDecoded;
+    assert(ProjectSerializer::Decode(workflowRelationalBytes,
+        workflowRelationalDecoded).IsSuccess());
+    const auto decodedWorkflowRelational = workflowRelationalDecoded.workflow.
+        instances.FindDatasetTransformation(*transformNode);
+    assert(decodedWorkflowRelational &&
+        decodedWorkflowRelational->pipeline.steps ==
+            workflowRelationalState->pipeline.steps &&
+        decodedWorkflowRelational->pipeline.secondarySourceDatasetId == rightId);
 
     const auto directory = std::filesystem::temp_directory_path() /
         "BasicS_ProjectSerializerTests";
@@ -1108,6 +1258,11 @@ int main()
     assert(ProjectSerializer::Load(projectPath, loaded).IsSuccess());
 
     std::filesystem::remove_all(directory, error);
+    {
+        std::vector<std::byte> oversized(256ULL*1024*1024+1);
+        BasicSDocumentSnapshot rejected;
+        assert(ProjectSerializer::Decode(oversized,rejected).status==ProjectSerializerStatus::LimitExceeded);
+    }
     std::cout << "Project serializer tests passed\n";
     return 0;
 }

@@ -1,6 +1,9 @@
 #include "Application/DashboardState.h"
+#include "BoardContentValidation.h"
+#include "Application/ResearchPageJob.h"
 
 #include "DataViewPresentation.h"
+#include "../ValidatedChartInput.h"
 #include "Animation/AnimationCapabilities.h"
 
 #include <algorithm>
@@ -38,15 +41,24 @@ bool ValidateDashboardStructure(const DashboardState& dashboard,
     if (dashboard.cards.size() > capacity)
     { diagnostic = L"Dashboard contains more cards than its fixed layout."; return false; }
     std::set<std::string> ids; std::set<std::uint32_t> slots;
+    std::size_t visibleCount=0;
     for (const auto& card : dashboard.cards)
     {
         const auto placement=card.usesExplicitPlacement?card.placement:
             ResolveDashboardCardPlacement(dashboard.layout,card.slot);
+        if(dashboard.layout==DashboardLayout::Research&&
+            (placement.row>=100||placement.column>=100||placement.rowSpan>100-placement.row||
+             placement.columnSpan>100-placement.column||(card.visible&&++visibleCount>4))){
+            diagnostic=L"Invalid research placement or more than four visible charts.";return false;
+        }
         if (card.stableId.empty() || !ids.insert(card.stableId).second ||
             card.slot >= capacity || !slots.insert(card.slot).second ||
             placement.rowSpan==0||placement.columnSpan==0)
         { diagnostic = L"Dashboard card identities and slots must be unique."; return false; }
         std::wstring editorError;
+        if(!ValidBoardContent(card)){
+            diagnostic=L"Invalid research item or unsupported filter.";return false;
+        }
         if (!ValidateEditorState(card.chart, editorError))
         { diagnostic = L"Dashboard card state is invalid: " + editorError; return false; }
     }
@@ -222,15 +234,25 @@ bool ValidateDashboardState(const DashboardState& dashboard,
     diagnostic.clear(); return true;
 }
 
-bool ValidateDashboardState(const DashboardState& dashboard,
+static bool ValidateBoundPage(const DashboardState& dashboard,
     const DatasetRegistry& datasets,
     const DatasetConsumerBindings& bindings,
-    std::wstring& diagnostic)
+    std::wstring& diagnostic,
+    std::map<std::string,DataModel::ResolvedChartPresentation>* prepared,
+    const std::atomic<bool>* cancel)
 {
+    std::map<DatasetId,DataModel::Detail::ValidatedChartInput> inputs;
     if (!ValidateDashboardStructure(dashboard, diagnostic)) return false;
     for (const auto& card : dashboard.cards)
     {
         if (!card.visible) continue;
+        if(card.boardFilter || card.localFilter){
+            auto binding=bindings.dashboardCards.find(card.stableId);
+            if(binding==bindings.dashboardCards.end() || binding->second!=card.predicateSource ||
+                !card.multiDatasetSources.empty()){
+                diagnostic=L"Clear filters before changing the source.";return false;
+            }
+        }
         if(!card.multiDatasetSources.empty())
         {
             const auto resolved=DataModel::ResolveMultiDatasetPresentation(
@@ -250,11 +272,39 @@ bool ValidateDashboardState(const DashboardState& dashboard,
         const auto* record = datasets.Resolve(binding->second);
         if (!record)
         { diagnostic = L"A Dashboard card Dataset binding is unresolved."; return false; }
-        if (!DataModel::ResolveDatasetChartView(record->dataset,
-                card.mapping).IsReady())
+        if(card.content!=BoardContent::Chart){
+            if(card.content==BoardContent::Value||card.content==BoardContent::Table){
+                auto exists=[&](const auto& id){return std::any_of(record->dataset.columns.begin(),
+                    record->dataset.columns.end(),[&](auto& c){return c.id==id;});};
+                if(!exists(card.mapping.yColumnId)||
+                   (card.content==BoardContent::Table&&!exists(card.mapping.xColumnId))){
+                    diagnostic=L"Research item column missing.";return false;
+                }
+            }
+            continue;
+        }
+        if(cancel && cancel->load())return false;
+        auto origin=prepared?std::optional<std::string>(record->dataset.sourceId):std::nullopt;
+        auto projection=card.mapping.parallelPresentationMode==DataModel::DatasetParallelPresentationMode::Tabbed
+            ? DataModel::ResolveDatasetChartView(record->dataset,card.mapping,origin)
+            : inputs.try_emplace(binding->second,record->dataset).first->second.Project(card.mapping,origin);
+        if (!projection.IsReady())
         { diagnostic = L"A Dashboard card mapping is invalid for its Dataset."; return false; }
+        if(prepared)prepared->emplace(card.stableId,std::move(projection));
     }
     diagnostic.clear(); return true;
+}
+
+bool ValidateDashboardState(const DashboardState& dashboard,const DatasetRegistry& datasets,
+    const DatasetConsumerBindings& bindings,std::wstring& diagnostic){
+    return ValidateBoundPage(dashboard,datasets,bindings,diagnostic,nullptr,nullptr);
+}
+void ResearchPageJob::run() noexcept {
+    if(started.exchange(true))return;
+    try {
+        valid=!cancelled && eligible() && ValidateBoundPage(page,data,bindings,error,&views,&cancelled);
+    } catch(...) { valid=false; }
+    finished.store(true,std::memory_order_release);
 }
 
 std::vector<DashboardCardLayout> ResolveDashboardLayout(
@@ -262,6 +312,19 @@ std::vector<DashboardCardLayout> ResolveDashboardLayout(
 {
     std::vector<DashboardCardLayout> result;
     if (width <= padding * 2 || height <= padding * 2) return result;
+    if(dashboard.layout==DashboardLayout::Research){
+        for(const auto& c:dashboard.cards){
+            if(!c.visible)continue;
+            auto p=c.usesExplicitPlacement?c.placement:ResolveDashboardCardPlacement(dashboard.layout,c.slot);
+            if(p.column>=100||p.row>=100||p.columnSpan>100-p.column||p.rowSpan>100-p.row)continue;
+            auto scale=[](int pixels,unsigned percent){return int(int64_t(pixels)*percent/100);};
+            int w=width-padding*2,h=height-padding*2;
+            int x=scale(w,p.column),y=scale(h,p.row);
+            int dx=scale(w,p.column+p.columnSpan)-x-gap,dy=scale(h,p.row+p.rowSpan)-y-gap;
+            if(dx>0&&dy>0)result.push_back({c.stableId,padding+x,padding+y,dx,dy});
+        }
+        return result;
+    }
     int columns = 1, rows = 1;
     switch (dashboard.layout)
     {
@@ -363,6 +426,7 @@ std::size_t DashboardLayoutCapacity(DashboardLayout layout) noexcept
     switch(layout)
     {
     case DashboardLayout::Single:return 1;
+    case DashboardLayout::Research:return 50;
     case DashboardLayout::OneByTwo:case DashboardLayout::TwoByOne:return 2;
     case DashboardLayout::MainWithSideCharts:return 3;
     case DashboardLayout::TwoByTwo:return 4;
@@ -381,6 +445,7 @@ DashboardGridPlacement ResolveDashboardCardPlacement(DashboardLayout layout,
     case DashboardLayout::TwoByOne:return {slot,0,1,1};
     case DashboardLayout::TwoByTwo:return {slot/2,slot%2,1,1};
     case DashboardLayout::Single:return {0,0,1,1};
+    case DashboardLayout::Research:return {(slot%4)/2*50,(slot%2)*50,50,50};
     case DashboardLayout::ThreeAboveTwoBelow:
         return slot<3?DashboardGridPlacement{0,slot*2,1,2}:
             DashboardGridPlacement{1,(slot-3)*3,1,3};

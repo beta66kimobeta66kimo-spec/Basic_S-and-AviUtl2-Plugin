@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneDataPipelineDialog.h"
 #include "Standalone/StandaloneDataOperationsDialog.h"
 #include "Standalone/StandaloneDatasetChartDialog.h"
@@ -6,6 +7,7 @@
 
 #include "DatasetPipelineInspection.h"
 #include "DatasetPipelineWorkspace.h"
+#include "DatasetInspection.h"
 #include "UIStrings.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
 
@@ -66,9 +68,8 @@ HWND Add(HWND parent, const wchar_t* kind, const wchar_t* text, DWORD style,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 1, 1, parent,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(result, WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    SetWindowTheme(result, L"DarkMode_Explorer", nullptr);
+    Workflow::WorkspaceUI::Native::ApplyControl(result);
+    SetWindowTheme(result, Workflow::WorkspaceUI::Native::ThemeName(), nullptr);
     return result;
 }
 
@@ -214,6 +215,12 @@ std::wstring CellText(const DataModel::DatasetCell& cell)
     if (cell.payloadKind == Payload::Temporal)
         return std::to_wstring(cell.temporalValue);
     return Wide(cell.textValue);
+}
+
+std::wstring CellText(const DataModel::DatasetColumn& column,
+    const DataModel::DatasetCell& cell)
+{
+    return Wide(DataModel::FormatDatasetCell(column, cell));
 }
 
 std::wstring Join(const std::vector<std::string>& values)
@@ -395,7 +402,8 @@ void RefreshStage(Session& state)
         for (std::size_t column = 0;
             column < stage.preview.columns.size(); ++column)
             cells.push_back(column < stage.preview.rows[row].cells.size()
-                ? CellText(stage.preview.rows[row].cells[column])
+                ? CellText(stage.preview.columns[column],
+                    stage.preview.rows[row].cells[column])
                 : L"<absent>");
         AddRow(state.preview, static_cast<int>(row), cells);
     }
@@ -746,24 +754,24 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam,
     case WM_CTLCOLORBTN:
     {
         HDC dc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(dc, Workflow::WorkspaceUI::Text);
-        SetBkColor(dc, Workflow::WorkspaceUI::Panel);
-        SetDCBrushColor(dc, Workflow::WorkspaceUI::Panel);
+        SetTextColor(dc, Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Panel);
+        SetDCBrushColor(dc, Workflow::WorkspaceUI::Current::Panel);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
     {
         HDC dc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(dc, Workflow::WorkspaceUI::Text);
-        SetBkColor(dc, Workflow::WorkspaceUI::Input);
-        SetDCBrushColor(dc, Workflow::WorkspaceUI::Input);
+        SetTextColor(dc, Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Input);
+        SetDCBrushColor(dc, Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_ERASEBKGND:
     {
         RECT rectangle{}; GetClientRect(window, &rectangle);
-        HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Panel);
+        HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Panel);
         FillRect(reinterpret_cast<HDC>(wParam), &rectangle, brush);
         DeleteObject(brush); return 1;
     }

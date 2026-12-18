@@ -1,6 +1,11 @@
 #include "DataImportModel.h"
+#include "DatasetInspection.h"
 
 #include <cstdlib>
+#include <sstream>
+#include <fstream>
+#include <filesystem>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -244,14 +249,76 @@ void TestMixedTypedDatasetImport()
         result.dataset.columns[1].valueType ==
             DataModel::DatasetValueType::Categorical &&
         result.dataset.columns[2].valueType ==
-            DataModel::DatasetValueType::Numeric &&
+            DataModel::DatasetValueType::Int64 &&
         result.dataset.columns[3].valueType ==
-            DataModel::DatasetValueType::Numeric,
+            DataModel::DatasetValueType::Int64,
         "full-column inference separates identifier, category and measures");
     Require(result.dataset.rows[0].cells[0].textValue == "P01" &&
         result.dataset.rows[5].cells[1].HasCategoryValue() &&
-        result.dataset.rows[9].cells[3].value == 148.0,
+        result.dataset.rows[9].cells[3].IntegerValue() == 148,
         "mixed payloads preserve source values and ordering");
+    Require(DataModel::FormatDatasetCell(result.dataset.columns[1],
+            result.dataset.rows[0].cells[1]) == "Treatment" &&
+        DataModel::FormatDatasetCell(result.dataset.columns[1],
+            result.dataset.rows[5].cells[1]) == "Control" &&
+        result.dataset.rows[0].cells[1].textValue == "category.1",
+        "presentation resolves original category labels without replacing stable IDs");
+    const auto inspection = DataModel::FormatDatasetInspection(result.dataset);
+    Require(inspection.find("Treatment") != std::string::npos &&
+        inspection.find("category.1") == std::string::npos,
+        "shared Dataset inspection never leaks internal category IDs");
+
+    const auto clinical = BuildTypedDataset(Parse(
+        "PatientID,Group,Age,BMI,Glucose,SystolicBP,ExerciseHours\n"
+        "P01,A,45,22.5,90,120,4\nP02,B,52,27.1,110,135,2\n"
+        "P03,A,38,21.8,88,118,5"), {HeaderMode::FirstRowHeader});
+    Require(clinical.Succeeded() && clinical.dataset.columns.size() == 7 &&
+        clinical.dataset.columns[0].displayName == "PatientID" &&
+        clinical.dataset.columns[5].displayName == "SystolicBP" &&
+        clinical.dataset.columns[6].displayName == "ExerciseHours",
+        "PR116 clinical fixture preserves complete original CSV headers");
+
+    const auto patients = BuildTypedDataset(Parse(
+        "ID,Age,Group\nP01,45,A\nP02,52,B\nP03,38,A"),
+        {HeaderMode::FirstRowHeader});
+    const auto measurements = BuildTypedDataset(Parse(
+        "ID,Date,Value\nP01,2026-01-01,10\nP01,2026-01-02,11\n"
+        "P02,2026-01-01,12\nP03,2026-01-01,13"),
+        {HeaderMode::FirstRowHeader});
+    Require(patients.Succeeded() && measurements.Succeeded() &&
+        patients.dataset.columns[0].displayName == "ID" &&
+        patients.dataset.columns[1].displayName == "Age" &&
+        patients.dataset.columns[2].displayName == "Group" &&
+        measurements.dataset.columns[0].displayName == "ID" &&
+        measurements.dataset.columns[1].displayName == "Date" &&
+        measurements.dataset.columns[2].displayName == "Value",
+        "Patients and Measurements headers remain complete UTF-8 strings");
+    Require(patients.dataset.columns[0].valueType ==
+            DataModel::DatasetValueType::Textual &&
+        measurements.dataset.columns[0].valueType ==
+            DataModel::DatasetValueType::Textual,
+        "unique and repeated textual ID columns share textual physical type");
+
+    const std::string multilingualCsv =
+        "\xE7\x97\x85\xE6\x82\xA3\xE7\xB7\xA8\xE8\x99\x9F"
+        ",Age \xE5\xB9\xB4\xE9\xBD\xA1,Age \xE5\xB9\xB4\xE9\xBD\xA1"
+        "\nP01,45,46\nP02,52,53";
+    const auto multilingual = BuildTypedDataset(Parse(multilingualCsv),
+        {HeaderMode::FirstRowHeader});
+    Require(multilingual.Succeeded() &&
+        multilingual.dataset.columns[0].displayName ==
+            "\xE7\x97\x85\xE6\x82\xA3\xE7\xB7\xA8\xE8\x99\x9F" &&
+        multilingual.dataset.columns[1].displayName ==
+            "Age \xE5\xB9\xB4\xE9\xBD\xA1" &&
+        multilingual.dataset.columns[2].displayName ==
+            "Age \xE5\xB9\xB4\xE9\xBD\xA1" &&
+        multilingual.dataset.columns[1].id != multilingual.dataset.columns[2].id,
+        "Traditional Chinese, mixed-language, and duplicate display names are lossless while IDs stay distinct");
+    Require(DataModel::FormatDatasetCell(clinical.dataset.columns[1],
+            clinical.dataset.rows[0].cells[1]) == "A" &&
+        DataModel::FormatDatasetCell(clinical.dataset.columns[1],
+            clinical.dataset.rows[1].cells[1]) == "B",
+        "PR116 clinical fixture presents A/B instead of internal category IDs");
 
     const auto missing = BuildTypedDataset(Parse(
         "ID,Group,Value,Zero\n001,A,NA,0\n002,A,NULL,0\n003,B,,0"), options);
@@ -259,8 +326,8 @@ void TestMixedTypedDatasetImport()
         missing.dataset.columns[0].valueType ==
             DataModel::DatasetValueType::Textual &&
         missing.missingValueCounts[2] == 3 &&
-        missing.dataset.rows[0].cells[3].HasFiniteValue() &&
-        missing.dataset.rows[0].cells[3].value == 0.0,
+        missing.dataset.rows[0].cells[3].IntegerValue().has_value() &&
+        missing.dataset.rows[0].cells[3].IntegerValue() == 0,
         "leading-zero IDs stay text and missing tokens remain distinct from zero");
 
     TypedImportOptions forced;
@@ -295,7 +362,7 @@ void TestMixedTypedDatasetImport()
         "an all-missing logical record is preserved rather than silently deleted");
 
     auto replacement = result.dataset;
-    replacement.rows[0].cells[2] = DataModel::DatasetCell::Finite(151.0);
+    replacement.rows[0].cells[2] = DataModel::DatasetCell::Integer(151);
     Require(CheckDatasetReplacementCompatibility(result.dataset, replacement) ==
             DatasetReplacementCompatibility::Compatible,
         "same stable column identities and types permit transactional replacement");
@@ -317,8 +384,102 @@ void TestMixedTypedDatasetImport()
 }
 }
 
-int main()
+int main(int argc,char** argv)
 {
+    if(argc==2){
+        std::ifstream file(std::filesystem::path(argv[1]),std::ios::ate|std::ios::binary);
+        Require(bool(file),"Benchmark file");
+        size_t bytes=size_t(file.tellg());file.seekg(0);
+        auto parsed=ParseDatasetStream(file,bytes,DelimiterMode::Auto);
+        Require(parsed.Succeeded(),"Stream parse");
+        auto built=BuildTypedDataset(parsed.table,{HeaderMode::FirstRowHeader});
+        const auto& data=built.dataset;
+        Require(built.Succeeded()&&data.rows.size()==100000,"Count");
+        uint32_t seed=17;
+        for(size_t i=0;i<data.rows.size();++i){
+            auto& row=data.rows[i];Require(row.stableId==i+1,"Row ID");
+            if(data.columns.size()==32){
+                for(auto& cell:row.cells){
+                    seed=seed*1664525u+1013904223u;
+                    Require(cell.IntegerValue()==seed,"LCG integer mismatch");
+                }
+            }else{
+                auto label=std::to_string(i);
+                auto width=(bytes-16)/100000+(i<(bytes-16)%100000);
+                Require(row.cells[0].textValue==std::string(8-label.size(),'0')+label&&
+                    row.cells[2].IntegerValue()==9007199254740993LL+i&&
+                    row.cells[1].textValue=="x"+std::string(6-label.size(),'0')+label+std::string(width-35,'a'),"Mixed row");
+            }
+        }
+        std::cout<<bytes<<","<<data.rows.size()<<","<<data.columns.size()<<",exact"<<std::endl;
+        return 0;
+    }
+    {
+        std::string text="\xef\xbb\xbfid\tlabel\tvalue\r\n001\t\""+std::string(262120,'a')+"\"\"\xe4\xb8\xad\r\n\xe6\x96\x87\"\t9007199254740993\r\n002\t\"\"\t1\r\n003\t\t2";
+        std::istringstream file(text);
+        auto parsed=ParseDatasetStream(file,text.size(),DelimiterMode::Auto);
+        Require(parsed.Succeeded()&&parsed.table.rows==Parse(text,DelimiterMode::Tab).rows,"Chunked TSV quoted CRLF");
+        TypedImportOptions opt;opt.headerMode=HeaderMode::FirstRowHeader;
+        auto out=BuildTypedDataset(parsed.table,opt);
+        Require(out.Succeeded()&&out.dataset.rows[0].cells[2].IntegerValue()==9007199254740993LL&&
+            out.dataset.rows[0].cells[0].textValue=="001"&&out.missingValueCounts[1]==1&&
+            out.dataset.rows[1].cells[1].status!=DataModel::DatasetCellStatus::Missing,"Explicit empty vs missing");
+        std::istringstream again(text);
+        bool stop=false;
+        ParseControl ctl{[&]{return stop;},[&](auto,auto){stop=true;}};
+        auto aborted=ParseDatasetStream(again,text.size(),DelimiterMode::Auto,&ctl);
+        Require(aborted.error.code==ParseErrorCode::Cancelled&&aborted.table.rows.empty(),"Discard on cancellation");
+    }
+    {
+        TypedImportOptions options;
+        options.columnTypes={ImportColumnType::Int64,ImportColumnType::Boolean};
+        const auto exact=BuildTypedDataset(Parse("9007199254740993,true\n-9223372036854775808,false"),options);
+        Require(exact.dataset.IsValid(),"exact integer/boolean import is valid");
+        Require(exact.dataset.rows[0].cells[0].IntegerValue()==9007199254740993LL,
+            "integer import never rounds through double");
+        Require(exact.dataset.rows[1].cells[0].IntegerValue()==(std::numeric_limits<std::int64_t>::min)(),
+            "minimum signed integer survives import");
+        Require(exact.dataset.rows[1].cells[1].BooleanValue()==false,"false is valid, not missing");
+        const auto overflow=BuildTypedDataset(Parse("9223372036854775808,true"),options);
+        Require(!overflow.Succeeded(),"overflow rejected");
+        const auto inferred=BuildTypedDataset(Parse("9007199254740993\n9007199254740995"),{});
+        Require(inferred.Succeeded() && inferred.dataset.rows[1].cells[0].IntegerValue()==9007199254740995LL,
+            "auto inference preserves large integers");
+        const auto mixed=BuildTypedDataset(Parse("9007199254740993\n1.5"),{});
+        Require(mixed.Succeeded() && mixed.dataset.rows[0].cells[0].HasTextValue(),
+            "mixed large integer/decimal stays lossless text");
+    }
+    {
+        const auto table=Parse("ID,Leading,Age,Fraction,Flag,Date,Group\n1,001,20,1.5,TRUE,2025-06-20,A\n2,001,NA,2.5,false,2025-06-20,A\n3,002,30,3.5,NULL,2025-06-21,B");
+        TypedImportOptions options;options.headerMode=HeaderMode::FirstRowHeader;
+        const auto inferred=BuildTypedDataset(table,options);Require(inferred.Succeeded(),"new inference fixture imports");
+        using T=DataModel::DatasetValueType;
+        const std::vector<T> expected{T::Int64,T::Textual,T::Int64,T::Numeric,T::Boolean,T::Textual,T::Categorical};
+        for(std::size_t i=0;i<expected.size();++i)Require(inferred.dataset.columns[i].valueType==expected[i],"content-based exact inference");
+        Require(inferred.dataset.rows[0].cells[1].textValue=="001","repeated leading-zero IDs stay text");
+        Require(inferred.dataset.rows[1].cells[2].status==DataModel::DatasetCellStatus::Missing,"missing remains distinct from zero");
+        Require(inferred.dataset.rows[1].cells[4].BooleanValue()==false,"false remains valid");
+        auto renamed=table;renamed.rows[0][3]="PatientID";
+        Require(BuildTypedDataset(renamed,options).dataset.columns[3].valueType==T::Numeric,"header cannot force conversion");
+        options.cancelled=[]{return true;};
+        Require(BuildTypedDataset(table,options).error.code==ImportErrorCode::Cancelled,"cancel fails closed");
+        DataImport::ParseControl stop;stop.cancelled=[]{return true;};
+        Require(DataImport::ParseDelimitedText("a,b\n1,2",DelimiterMode::Auto,{},&stop).error.code==ParseErrorCode::Cancelled,"parse cancellation is explicit");
+        ParsedTable many;many.columnCount=1;
+        for(int row=0;row<1024;++row)many.rows.push_back({std::to_string(row)});
+        bool requested=false;TypedImportOptions interrupted;
+        interrupted.cancelled=[&]{return requested;};
+        interrupted.progress=[&](std::size_t done,std::size_t){if(done>=256)requested=true;};
+        const auto aborted=BuildTypedDataset(many,interrupted);
+        Require(aborted.error.code==ImportErrorCode::Cancelled && aborted.dataset.rows.empty(),"in-flight cancellation does not publish partially constructed rows");
+        Require(many.rows.size()==1024 && many.rows.back()[0]=="1023","cancellation does not mutate parsed input");
+        std::string largeCsv;for(int row=0;row<1024;++row)largeCsv+="123456789,abcdefgh\n";
+        bool stopParse=false;ParseControl parsing;
+        parsing.cancelled=[&]{return stopParse;};
+        parsing.progress=[&](std::size_t done,std::size_t){if(done>=4096)stopParse=true;};
+        const auto parseAborted=ParseDelimitedText(largeCsv,DelimiterMode::Comma,{},&parsing);
+        Require(parseAborted.error.code==ParseErrorCode::Cancelled && parseAborted.table.rows.empty(),"in-flight parser cancellation discards partial table");
+    }
     TestHeaderAndModes();
     TestHeaderSuggestion();
     TestNumericContract();

@@ -213,7 +213,9 @@ enum class WorkflowNodeFactoryKind
     Composite,
     Transition,
     RelationSampling,
-    Output
+    Output,
+    DatasetTransformation,
+    DatasetStatistics
 };
 
 class WorkflowCanvasModel
@@ -232,6 +234,11 @@ public:
     [[nodiscard]] const std::map<NodeId, NodePresentation>& Presentations() const noexcept;
     [[nodiscard]] std::shared_ptr<RelationSamplingNodeState>
         FindRelationSamplingState(const NodeId& nodeId) const noexcept;
+    [[nodiscard]] bool ConfigureDatasetTransformation(const NodeId& nodeId,
+        DataModel::TransformationPipeline pipeline);
+    [[nodiscard]] bool ConfigureDatasetStatistics(const NodeId& nodeId,
+        std::string columnId, std::vector<double> percentiles,
+        DataModel::MissingValuePolicy missingPolicy);
     [[nodiscard]] const std::map<WorkflowSectionId, WorkflowSectionPresentation>&
         Sections() const noexcept;
 
@@ -354,6 +361,8 @@ private:
     std::uint64_t nextStyleId_ = 1;
     std::uint64_t nextAnimationId_ = 1;
     std::uint64_t nextStatisticalAnalysisId_ = 1;
+    std::uint64_t nextDatasetTransformationId_ = 1;
+    std::uint64_t nextDatasetStatisticsId_ = 1;
     std::uint64_t nextMatrixSourceId_ = 1;
     std::uint64_t nextMatrixOperationId_ = 1;
     std::uint64_t nextHeatmapId_ = 1;

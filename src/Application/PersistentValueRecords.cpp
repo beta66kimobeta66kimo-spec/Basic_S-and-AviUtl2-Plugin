@@ -106,6 +106,13 @@ PersistentRecordResult CapturePersistentProjectRecord(
     if (!ValidateEditorState(snapshot.singleChart, editorError))
         return Failure(PersistentRecordStatus::InvalidValue,
             "invalid Single Chart state");
+    if(snapshot.mindMap)
+    {
+        std::wstring diagnostic;
+        if(!snapshot.mindMap->IsValid(&diagnostic))
+            return Failure(PersistentRecordStatus::InvalidValue,
+                "invalid Mind Map state");
+    }
 
     BasicSProjectRecord candidate;
     candidate.singleChart = snapshot.singleChart;
@@ -117,6 +124,7 @@ PersistentRecordResult CapturePersistentProjectRecord(
         candidate.transformationPipelines.push_back(pipeline);
     candidate.activeDatasetId = snapshot.datasets.ActiveId();
     candidate.datasetBindings = snapshot.datasetBindings;
+    candidate.mindMap = snapshot.mindMap;
     candidate.workflow.workflowId = snapshot.workflow.workflowId;
     candidate.workflow.nodes = snapshot.workflow.nodes;
     candidate.workflow.connections = snapshot.workflow.connections;
@@ -210,6 +218,21 @@ PersistentRecordResult CapturePersistentProjectRecord(
         instances.relationSampling.push_back({kPersistentValueRecordVersion,
             id, state->specification});
     }
+    for (const auto& [id, state] : store.DatasetTransformationInstances())
+    {
+        if (!state) return Failure(PersistentRecordStatus::InvalidValue,
+            "null Dataset transformation state at " + id.Value());
+        instances.datasetTransformations.push_back({
+            kPersistentValueRecordVersion, id, state->pipeline, state->revision});
+    }
+    for (const auto& [id, state] : store.DatasetStatisticsInstances())
+    {
+        if (!state) return Failure(PersistentRecordStatus::InvalidValue,
+            "null Dataset statistics state at " + id.Value());
+        instances.datasetStatistics.push_back({kPersistentValueRecordVersion,
+            id, state->columnId, state->percentiles, state->missingPolicy,
+            state->revision});
+    }
     // A pre-v14 live document is migrated by stable legacy location. Never
     // deduplicate by label or payload: two old resources remain two datasets.
     MigrateLegacyDatasetRegistry(candidate);
@@ -270,6 +293,7 @@ PersistentRecordResult BuildDocumentSnapshot(
                 PersistentDataResourceKind::TypedDataset
             ? ((found->dataset.schemaVersion !=
                     DataModel::kTypedDatasetSchemaVersionV1 &&
+                found->dataset.schemaVersion != DataModel::kTypedDatasetSchemaVersionV2 &&
                 found->dataset.schemaVersion !=
                     DataModel::kTypedDatasetSchemaVersion)
                 ? Workflow::InstanceStateError::UnsupportedResourceType
@@ -423,6 +447,41 @@ PersistentRecordResult BuildDocumentSnapshot(
             return Failure(PersistentRecordStatus::InvalidValue,
                 "invalid Relation Sampling record " + value.nodeId.Value());
     }
+    for (const auto& value : record.workflow.instances.datasetTransformations)
+    {
+        std::string diagnostic;
+        if (value.version != kPersistentValueRecordVersion ||
+            !DataModel::ValidateTransformationPipeline(value.pipeline, diagnostic))
+            return Failure(PersistentRecordStatus::InvalidValue,
+                "invalid Dataset transformation record " + value.nodeId.Value());
+        auto state = std::make_shared<Workflow::DatasetTransformationNodeState>();
+        state->pipeline = value.pipeline;
+        state->revision = value.revision;
+        if (store.RegisterDatasetTransformationNode(value.nodeId, std::move(state)) !=
+                Workflow::InstanceStateError::None)
+            return Failure(PersistentRecordStatus::InvalidValue,
+                "invalid Dataset transformation identity " + value.nodeId.Value());
+    }
+    for (const auto& value : record.workflow.instances.datasetStatistics)
+    {
+        if (value.version != kPersistentValueRecordVersion ||
+            value.percentiles.empty() ||
+            std::any_of(value.percentiles.begin(), value.percentiles.end(),
+                [](double percentile)
+                { return !std::isfinite(percentile) || percentile < 0.0 ||
+                    percentile > 1.0; }))
+            return Failure(PersistentRecordStatus::InvalidValue,
+                "invalid Dataset statistics record " + value.nodeId.Value());
+        auto state = std::make_shared<Workflow::DatasetStatisticsNodeState>();
+        state->columnId = value.columnId;
+        state->percentiles = value.percentiles;
+        state->missingPolicy = value.missingPolicy;
+        state->revision = value.revision;
+        if (store.RegisterDatasetStatisticsNode(value.nodeId, std::move(state)) !=
+                Workflow::InstanceStateError::None)
+            return Failure(PersistentRecordStatus::InvalidValue,
+                "invalid Dataset statistics identity " + value.nodeId.Value());
+    }
 
     BasicSDocumentSnapshot candidate;
     candidate.singleChart = record.singleChart;
@@ -445,12 +504,23 @@ PersistentRecordResult BuildDocumentSnapshot(
             "invalid active DatasetId");
     for(const auto& pipeline:record.transformationPipelines)
     {
-        const auto restored=candidate.datasets.UpsertPipeline(pipeline);
+        const auto restored=candidate.datasets.RestorePipeline(pipeline);
         if(!restored.Succeeded())return Failure(PersistentRecordStatus::InvalidValue,
             "invalid transformation pipeline " + pipeline.stableId + ": " +
-                restored.diagnostic);
+                restored.diagnostic +
+                (pipeline.secondarySourceDatasetId ?
+                    " (secondary=" + pipeline.secondarySourceDatasetId->value + ")" :
+                    " (secondary=none)"));
     }
     candidate.datasetBindings=record.datasetBindings;
+    candidate.mindMap=record.mindMap;
+    if(candidate.mindMap)
+    {
+        std::wstring diagnostic;
+        if(!candidate.mindMap->IsValid(&diagnostic))
+            return Failure(PersistentRecordStatus::InvalidValue,
+                "invalid Mind Map record");
+    }
     if (candidate.dashboard)
     {
         std::wstring dashboardError;

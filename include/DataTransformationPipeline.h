@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DatasetIdentity.h"
+#include "DatasetRelationalTransform.h"
 #include "DatasetStatistics.h"
 #include "TypedDataset.h"
 
@@ -25,7 +26,13 @@ enum class TransformationStepKind : std::uint8_t
     Logarithm,
     CalculatedColumn,
     ScaleOffset,
-    BinNumeric
+    BinNumeric,
+    JoinDatasets,
+    GroupAggregate,
+    ParseTemporal,
+    CumulativeSum,
+    CumulativeProduct,
+    ReverseCumulativeSum
 };
 
 enum class MissingValueMethod : std::uint8_t
@@ -76,6 +83,10 @@ struct TransformationStep
     OutlierRule outlierRule = OutlierRule::ZScore;
     double threshold = 3.0;
 
+    DatasetJoinSpecification join;
+    DatasetGroupedAggregationSpecification grouping;
+    DatasetTemporalParseSpecification temporal;
+
     auto operator<=>(const TransformationStep&) const = default;
 };
 
@@ -86,6 +97,9 @@ struct TransformationPipeline
     DatasetId outputDatasetId;
     std::wstring outputDisplayName;
     std::vector<TransformationStep> steps;
+    // Appended to preserve source compatibility with the existing aggregate
+    // initialization order used by legacy single-source pipelines.
+    std::optional<DatasetId> secondarySourceDatasetId;
     auto operator<=>(const TransformationPipeline&) const = default;
 };
 
@@ -131,6 +145,15 @@ struct TransformationResult
     const TransformationPipeline&, std::string& diagnostic);
 [[nodiscard]] TransformationResult EvaluateTransformationPipeline(
     const TypedDataset& source, const TransformationPipeline& pipeline);
+[[nodiscard]] TransformationResult EvaluateTransformationPipeline(
+    const TypedDataset& source, const TypedDataset* secondary,
+    const TransformationPipeline& pipeline);
+// Evaluates exactly the first stepCount ordered steps through the same
+// production evaluator.  Editors use this derived result as the authoritative
+// input schema for inserting or editing a downstream step.
+[[nodiscard]] TransformationResult EvaluateTransformationPipelinePrefix(
+    const TypedDataset& source, const TypedDataset* secondary,
+    const TransformationPipeline& pipeline, std::size_t stepCount);
 [[nodiscard]] bool HasTransformationDependencyCycle(
     const std::vector<TransformationPipeline>& pipelines,
     std::string* diagnostic = nullptr);

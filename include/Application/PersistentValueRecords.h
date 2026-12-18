@@ -124,6 +124,23 @@ struct PersistentRelationSamplingRecord
     Workflow::NodeId nodeId;
     Mathematics::RelationSamplingSpecification specification;
 };
+struct PersistentDatasetTransformationRecord
+{
+    std::uint32_t version = kPersistentValueRecordVersion;
+    Workflow::NodeId nodeId;
+    DataModel::TransformationPipeline pipeline;
+    std::uint64_t revision = 0;
+};
+struct PersistentDatasetStatisticsRecord
+{
+    std::uint32_t version = kPersistentValueRecordVersion;
+    Workflow::NodeId nodeId;
+    std::string columnId;
+    std::vector<double> percentiles;
+    DataModel::MissingValuePolicy missingPolicy =
+        DataModel::MissingValuePolicy::Exclude;
+    std::uint64_t revision = 0;
+};
 
 struct PersistentWorkflowInstanceRecord
 {
@@ -136,6 +153,8 @@ struct PersistentWorkflowInstanceRecord
     std::vector<PersistentCompositeRecord> composites;
     std::vector<PersistentTransitionRecord> transitions;
     std::vector<PersistentRelationSamplingRecord> relationSampling;
+    std::vector<PersistentDatasetTransformationRecord> datasetTransformations;
+    std::vector<PersistentDatasetStatisticsRecord> datasetStatistics;
 };
 
 struct PersistentWorkflowDocumentRecord
@@ -159,6 +178,7 @@ struct BasicSProjectRecord
     std::vector<DataModel::TransformationPipeline> transformationPipelines;
     std::optional<DatasetId> activeDatasetId;
     DatasetConsumerBindings datasetBindings;
+    std::optional<MindMap::Document> mindMap;
 };
 
 enum class PersistentRecordStatus

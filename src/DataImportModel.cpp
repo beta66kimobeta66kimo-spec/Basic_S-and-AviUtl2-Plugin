@@ -1,9 +1,12 @@
 #include "DataImportModel.h"
+#include <chrono>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 #include <system_error>
 
 namespace DataImport
@@ -107,32 +110,42 @@ bool HasIdentifierLeadingZero(std::string_view value) noexcept
 }
 
 DataModel::DatasetValueType InferColumnType(const ParsedTable& table,
-    std::size_t column, std::size_t firstRow)
+    std::size_t column, std::size_t firstRow,const TypedImportOptions& options)
 {
-    bool allNumeric = true;
-    bool leadingZero = false;
-    std::size_t present = 0;
-    std::set<std::string> unique;
-    for (std::size_t row = firstRow; row < table.rows.size(); ++row)
-    {
-        if (column >= table.rows[row].size()) continue;
-        const std::string_view field = TrimAsciiWhitespace(table.rows[row][column]);
-        if (IsMissingToken(field)) continue;
-        ++present;
-        unique.emplace(field);
-        double ignored = 0.0;
-        const NumericStatus numeric = ParseStrictDouble(field, ignored);
-        if (numeric != NumericStatus::Valid &&
-            numeric != NumericStatus::NonFinite)
-            allNumeric = false;
-        leadingZero = leadingZero || HasIdentifierLeadingZero(field);
+    bool allNumeric=true,allInt64=true,allBoolean=true,leadingZero=false,exactInteger=false,dateLike=false,identifierLike=false;
+    std::size_t present=0;
+    for(std::size_t row=firstRow;row<table.rows.size();++row) {
+        if(row%1024==0&&options.cancelled&&options.cancelled())return DataModel::DatasetValueType::Textual;
+        if(table.ExplicitEmpty(row,column))return DataModel::DatasetValueType::Textual;
+        if(column>=table.rows[row].size())continue;
+        const auto field=TrimAsciiWhitespace(table.rows[row][column]);if(IsMissingToken(field))continue;
+        ++present;leadingZero|=HasIdentifierLeadingZero(field);
+        allBoolean=allBoolean && (EqualsAsciiInsensitive(field,"true") || EqualsAsciiInsensitive(field,"false"));
+        std::int64_t integer=0;const auto parsed=std::from_chars(field.data(),field.data()+field.size(),integer);
+        const bool integerToken=parsed.ptr==field.data()+field.size();
+        allInt64=allInt64 && integerToken && parsed.ec==std::errc{};
+        exactInteger|=integerToken && (parsed.ec==std::errc::result_out_of_range || integer>9007199254740992LL || integer<-9007199254740992LL);
+        double value=0;const auto numeric=ParseStrictDouble(field,value);
+        allNumeric=allNumeric && (numeric==NumericStatus::Valid || numeric==NumericStatus::NonFinite);
+        if(numeric==NumericStatus::Invalid)identifierLike|=std::any_of(field.begin(),field.end(),[](char c){return c>='0' && c<='9';});
+        // Preserve ISO-looking dates/timestamps as text until calendar/timezone import is specified.
+        dateLike|=field.size()>=10 && field[4]=='-' && field[7]=='-';
     }
-    if (present != 0 && allNumeric && !leadingZero)
-        return DataModel::DatasetValueType::Numeric;
-    // Repeated labels have category identity. Unique strings (including IDs)
-    // remain lossless text; the UI may explicitly override them.
-    if (present > 1 && unique.size() < present)
-        return DataModel::DatasetValueType::Categorical;
+    if(leadingZero)return DataModel::DatasetValueType::Textual;
+    if(present && allBoolean)return DataModel::DatasetValueType::Boolean;
+    if(present && allInt64)return DataModel::DatasetValueType::Int64;
+    if(exactInteger)return DataModel::DatasetValueType::Textual;
+    if(present && allNumeric)return DataModel::DatasetValueType::Numeric;
+    if(dateLike || identifierLike)return DataModel::DatasetValueType::Textual;
+    std::unordered_set<std::string_view> unique;
+    for(std::size_t row=firstRow;row<table.rows.size();++row)if(column<table.rows[row].size()) {
+        const auto field=std::string_view(table.rows[row][column]);
+        if(row%1024==0&&options.cancelled&&options.cancelled())return DataModel::DatasetValueType::Textual;
+        if(!IsMissingToken(field))unique.insert(field);
+        if(unique.size()>10000)return DataModel::DatasetValueType::Textual;
+    }
+    // Small repeated label domains only; names never force the physical type.
+    if(present>1 && unique.size()<present && unique.size()<=(std::max)(std::size_t(16),present/2))return DataModel::DatasetValueType::Categorical;
     return DataModel::DatasetValueType::Textual;
 }
 
@@ -354,6 +367,10 @@ TypedImportResult BuildNumericTypedDataset(const ParsedTable& table,
 TypedImportResult BuildTypedDataset(const ParsedTable& table,
     const TypedImportOptions& options, std::size_t destinationCapacity)
 {
+    using Clock=std::chrono::steady_clock;
+    auto checkpoint=Clock::now();
+    const auto elapsed=[&]{const auto now=Clock::now();const auto ms=std::chrono::duration<double,std::milli>(now-checkpoint).count();checkpoint=now;return ms;};
+    if(options.profile)*options.profile={};
     TypedImportResult result;
     if (table.columnCount == 0 ||
         (options.xColumn && *options.xColumn >= table.columnCount) ||
@@ -380,16 +397,23 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
     dataset.columns.reserve(table.columnCount);
     for (std::size_t column = 0; column < table.columnCount; ++column)
     {
-        const auto inferred = InferColumnType(table, column, first);
+        if(options.cancelled && options.cancelled()){result.error.code=ImportErrorCode::Cancelled;return result;}
+        const auto inferred = InferColumnType(table, column, first,options);
         result.inferredTypes.push_back(inferred);
         const ImportColumnType requested = options.columnTypes.empty()
             ? ImportColumnType::Auto : options.columnTypes[column];
-        const auto type = requested == ImportColumnType::Numeric
+        const auto type = requested == ImportColumnType::Int64
+            ? DataModel::DatasetValueType::Int64
+            : requested == ImportColumnType::Boolean
+            ? DataModel::DatasetValueType::Boolean
+            : requested == ImportColumnType::Numeric
             ? DataModel::DatasetValueType::Numeric
             : requested == ImportColumnType::Categorical
                 ? DataModel::DatasetValueType::Categorical
                 : requested == ImportColumnType::Textual
                     ? DataModel::DatasetValueType::Textual : inferred;
+        // Copy the complete UTF-8 field. Column identity remains the stable
+        // ordinal ID below; duplicate display names are intentionally legal.
         std::string name = options.headerMode == HeaderMode::FirstRowHeader &&
                 column < table.rows.front().size() &&
                 !TrimAsciiWhitespace(table.rows.front()[column]).empty()
@@ -403,12 +427,14 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
             std::move(name), role, type});
     }
 
+    if(options.profile)options.profile->inferenceMs=elapsed();
     // Build stable category domains before cells so missing values never
     // manufacture categories and row order remains the source order.
-    std::vector<std::vector<std::pair<std::string, std::string>>> categories(
+    std::vector<std::unordered_map<std::string, std::string>> categories(
         table.columnCount);
     for (std::size_t column = 0; column < table.columnCount; ++column)
     {
+        if(options.cancelled && options.cancelled()){result.error.code=ImportErrorCode::Cancelled;return result;}
         if (dataset.columns[column].valueType !=
             DataModel::DatasetValueType::Categorical) continue;
         std::set<std::string> seen;
@@ -416,11 +442,12 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
         {
             if (column >= table.rows[row].size()) continue;
             const auto& value = table.rows[row][column];
+            if(row%1024==0&&options.cancelled&&options.cancelled()){result.dataset={};result.error.code=ImportErrorCode::Cancelled;return result;}
             if (IsMissingToken(value) || !seen.insert(value).second) continue;
-            categories[column].push_back({value,
-                CategoryId(categories[column].size())});
-            dataset.columns[column].categories.push_back(
-                {categories[column].back().second, value});
+            if(seen.size()>10000){result.dataset={};result.error={ImportErrorCode::InvalidDataSeries,row+1,column+1,"Category limit 10000. Use text."};return result;}
+            const auto id=CategoryId(categories[column].size());
+            categories[column].emplace(value,id);
+            dataset.columns[column].categories.push_back({id,value});
         }
         if (dataset.columns[column].categories.empty())
         {
@@ -430,8 +457,14 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
         }
     }
 
+    dataset.rows.reserve(table.rows.size()-first);
+    if(options.profile)options.profile->categoryMs=elapsed();
     for (std::size_t rowIndex = first; rowIndex < table.rows.size(); ++rowIndex)
     {
+        if((rowIndex-first)%256==0) {
+            if(options.cancelled && options.cancelled()){result.dataset={};result.error.code=ImportErrorCode::Cancelled;return result;}
+            if(options.progress)options.progress(rowIndex-first,table.rows.size()-first);
+        }
         const auto& source = table.rows[rowIndex];
         if (source.size() != table.columnCount)
         {
@@ -451,6 +484,12 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
         for (std::size_t column = 0; column < table.columnCount; ++column)
         {
             const std::string_view trimmed = TrimAsciiWhitespace(source[column]);
+            if(table.ExplicitEmpty(rowIndex,column)){
+                if(dataset.columns[column].valueType!=DataModel::DatasetValueType::Textual){
+                    result.dataset={};result.error={ImportErrorCode::InvalidDataSeries,rowIndex+1,column+1,"Quoted empty string requires text"};return result;
+                }
+                row.cells.push_back(DataModel::DatasetCell::Text(""));continue;
+            }
             if (IsMissingToken(trimmed))
             {
                 row.cells.push_back(DataModel::DatasetCell::Missing());
@@ -459,8 +498,39 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
             }
             switch (dataset.columns[column].valueType)
             {
+            case DataModel::DatasetValueType::Int64:
+            {
+                std::int64_t value=0;
+                const auto parsed=std::from_chars(trimmed.data(),trimmed.data()+trimmed.size(),value);
+                if(parsed.ec!=std::errc{} || parsed.ptr!=trimmed.data()+trimmed.size())
+                {
+                    result.error={ImportErrorCode::InvalidNumber,rowIndex+1,column+1,
+                        SafeDiagnosticText(source[column])};return result;
+                }
+                row.cells.push_back(DataModel::DatasetCell::Integer(value));break;
+            }
+            case DataModel::DatasetValueType::Boolean:
+                if(EqualsAsciiInsensitive(trimmed,"true") || trimmed=="1")
+                    row.cells.push_back(DataModel::DatasetCell::Boolean(true));
+                else if(EqualsAsciiInsensitive(trimmed,"false") || trimmed=="0")
+                    row.cells.push_back(DataModel::DatasetCell::Boolean(false));
+                else
+                {
+                    result.error={ImportErrorCode::InvalidDataSeries,rowIndex+1,column+1,
+                        SafeDiagnosticText(source[column])};return result;
+                }
+                break;
             case DataModel::DatasetValueType::Numeric:
             {
+                std::int64_t exact=0;
+                const auto integer=std::from_chars(trimmed.data(),trimmed.data()+trimmed.size(),exact);
+                if(integer.ptr==trimmed.data()+trimmed.size() &&
+                    (integer.ec==std::errc::result_out_of_range || exact>9007199254740992LL ||
+                     exact<-9007199254740992LL))
+                {
+                    result.error={ImportErrorCode::InvalidNumber,rowIndex+1,column+1,
+                        SafeDiagnosticText(source[column])};return result;
+                }
                 double value = 0.0;
                 const NumericStatus status = ParseStrictDouble(trimmed, value);
                 if (status != NumericStatus::Valid)
@@ -477,9 +547,7 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
             }
             case DataModel::DatasetValueType::Categorical:
             {
-                const auto found = std::find_if(categories[column].begin(),
-                    categories[column].end(), [&](const auto& category)
-                    { return category.first == source[column]; });
+                const auto found = categories[column].find(source[column]);
                 if (found == categories[column].end())
                 {
                     result.error = {ImportErrorCode::InvalidDataSeries,
@@ -502,14 +570,17 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
         }
         dataset.rows.push_back(std::move(row));
     }
+    if(options.profile)options.profile->cellsAndStorageMs=elapsed();
     if (dataset.rows.empty())
     {
         result.error = {ImportErrorCode::NoDataRows, 0, 0, {}};
         return result;
     }
+    if(options.cancelled && options.cancelled()){result.dataset={};result.error.code=ImportErrorCode::Cancelled;return result;}
     dataset.originalObservationCount = dataset.rows.size();
     if (!dataset.IsValid()) result.error = {
         ImportErrorCode::InvalidDataSeries, 0, 0, {}};
+    if(options.profile)options.profile->validationMs=elapsed();
     return result;
 }
 

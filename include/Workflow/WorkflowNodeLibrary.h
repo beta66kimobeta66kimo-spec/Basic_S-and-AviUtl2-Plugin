@@ -188,6 +188,7 @@ NodeKindsForLibraryCategory(NodeLibraryCategory category)
     {
     case NodeLibraryCategory::Data:
         return {WorkflowNodeFactoryKind::Data,
+            WorkflowNodeFactoryKind::DatasetTransformation,
             WorkflowNodeFactoryKind::MatrixSource,
             WorkflowNodeFactoryKind::MatrixOperation};
     case NodeLibraryCategory::Visualization:
@@ -195,7 +196,8 @@ NodeKindsForLibraryCategory(NodeLibraryCategory category)
             WorkflowNodeFactoryKind::Function,
             WorkflowNodeFactoryKind::Heatmap};
     case NodeLibraryCategory::Analysis:
-        return {WorkflowNodeFactoryKind::StatisticalAnalysis,
+        return {WorkflowNodeFactoryKind::DatasetStatistics,
+            WorkflowNodeFactoryKind::StatisticalAnalysis,
             WorkflowNodeFactoryKind::RelationSampling};
     case NodeLibraryCategory::VisualEditing:
         return {WorkflowNodeFactoryKind::Style,

@@ -37,3 +37,7 @@ x86/
 *.temp
 *.log
 *~
+# Allowlisted local review packages only
+/dist/Basic_S_v2.0_Windows/
+/dist/Basic_S_v2.0_Windows_RC47/
+/dist/Basic_S_v2.0_Windows_RC47b/

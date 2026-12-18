@@ -13,6 +13,7 @@
 #include "DatasetChartAdapter.h"
 #include "DatasetStatistics.h"
 #include "DatasetIdentity.h"
+#include "Workflow/DatasetAnalysisWorkflowNode.h"
 
 #include <cstdint>
 #include <cstddef>
@@ -287,6 +288,11 @@ public:
     [[nodiscard]] InstanceStateError RegisterRelationSamplingNode(
         const NodeId& nodeId,
         std::shared_ptr<RelationSamplingNodeState> state);
+    [[nodiscard]] InstanceStateError RegisterDatasetTransformationNode(
+        const NodeId& nodeId,
+        std::shared_ptr<DatasetTransformationNodeState> state);
+    [[nodiscard]] InstanceStateError RegisterDatasetStatisticsNode(
+        const NodeId& nodeId, std::shared_ptr<DatasetStatisticsNodeState> state);
     [[nodiscard]] bool RemoveNode(const NodeId& nodeId);
 
     [[nodiscard]] const DataResourceState* FindData(
@@ -316,6 +322,10 @@ public:
         TransitionNodeState state);
     [[nodiscard]] std::shared_ptr<RelationSamplingNodeState>
         FindRelationSampling(const NodeId& nodeId) const noexcept;
+    [[nodiscard]] std::shared_ptr<DatasetTransformationNodeState>
+        FindDatasetTransformation(const NodeId& nodeId) const noexcept;
+    [[nodiscard]] std::shared_ptr<DatasetStatisticsNodeState>
+        FindDatasetStatistics(const NodeId& nodeId) const noexcept;
     [[nodiscard]] InstanceStateError AddCompositeElement(const NodeId& nodeId,
         const ConnectionId& connectionId, const NodeId& sourceVisualNodeId);
     [[nodiscard]] bool SetCompositeCanvasSize(const NodeId& nodeId,
@@ -420,6 +430,14 @@ public:
         std::shared_ptr<RelationSamplingNodeState>>&
         RelationSamplingInstances() const noexcept
     { return relationSamplingInstances_; }
+    [[nodiscard]] const std::map<NodeId,
+        std::shared_ptr<DatasetTransformationNodeState>>&
+        DatasetTransformationInstances() const noexcept
+    { return datasetTransformationInstances_; }
+    [[nodiscard]] const std::map<NodeId,
+        std::shared_ptr<DatasetStatisticsNodeState>>&
+        DatasetStatisticsInstances() const noexcept
+    { return datasetStatisticsInstances_; }
 
     // Used only after a replacement graph with matching identities has been
     // fully constructed. The store object itself is not replaced, so runtime
@@ -438,6 +456,10 @@ private:
     std::map<NodeId, TransitionNodeState> transitionInstances_;
     std::map<NodeId, std::shared_ptr<RelationSamplingNodeState>>
         relationSamplingInstances_;
+    std::map<NodeId, std::shared_ptr<DatasetTransformationNodeState>>
+        datasetTransformationInstances_;
+    std::map<NodeId, std::shared_ptr<DatasetStatisticsNodeState>>
+        datasetStatisticsInstances_;
     DatasetResolver datasetResolver_;
 };
 }

@@ -11,6 +11,7 @@ struct StandaloneDatasetManagerResult
 {
     Application::DatasetRegistry registry;
     Application::DatasetConsumerBindings bindings;
+    bool chartRequested=false;
 };
 
 [[nodiscard]] std::optional<StandaloneDatasetManagerResult>

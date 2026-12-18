@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <optional>
+#include <string>
 
 enum class StandaloneImportMode
 {
@@ -33,6 +34,8 @@ struct StandaloneImportResult
     DataImport::ImportColumnSelection selection;
     StandaloneImportDestination destination =
         StandaloneImportDestination::MainDataset;
+    // Presentation metadata only; the destination still owns DatasetId.
+    std::wstring suggestedDisplayName;
 };
 
 [[nodiscard]] std::optional<StandaloneImportResult>

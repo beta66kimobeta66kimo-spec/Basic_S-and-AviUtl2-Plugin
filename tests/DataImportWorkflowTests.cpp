@@ -36,6 +36,10 @@ int main()
     assert(csvBytes.Succeeded());
     const auto csvTable = ParseDelimitedText(csvBytes.bytes, DelimiterMode::Auto);
     assert(csvTable.Succeeded() && csvTable.table.delimiter == ',');
+    const auto patients = BuildTypedDataset(csvTable.table,
+        {HeaderMode::FirstRowHeader});
+    assert(patients.Succeeded() && patients.dataset.columns[0].displayName ==
+        "X" && patients.dataset.columns[1].displayName == "Y");
 
     TemporaryFile bom(std::string("\xEF\xBB\xBF") + "A\tB\n1\t2");
     const auto bomBytes = ReadRawFileBytes(bom.path);
@@ -74,6 +78,13 @@ int main()
     const auto chineseNames = BuildColumnDisplayNames(
         chinese.table, HeaderMode::FirstRowHeader, "Column");
     assert(chineseNames[0] == "\xE6\x99\x82\xE9\x96\x93");
+    const auto chineseDataset = BuildTypedDataset(chinese.table,
+        {HeaderMode::FirstRowHeader});
+    assert(chineseDataset.Succeeded() &&
+        chineseDataset.dataset.columns[0].displayName ==
+            "\xE6\x99\x82\xE9\x96\x93" &&
+        chineseDataset.dataset.columns[1].displayName ==
+            "\xE6\x95\xB8\xE5\x80\xBC");
 
     // A .txt frontend uses the same delimiter/parser/mapping authority.  One
     // column remains a first-class ordinal-X dataset.

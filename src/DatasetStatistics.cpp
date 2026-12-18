@@ -1,3 +1,6 @@
+#include "DatasetRowPredicate.h"
+#include "StatisticalQuantile.h"
+#include "DatasetInspection.h"
 #include "DatasetStatistics.h"
 
 #include <algorithm>
@@ -46,18 +49,9 @@ bool IsNonFinite(const DatasetCell& cell) noexcept
         cell.status == DatasetCellStatus::NegativeInfinity;
 }
 
-double QuantileType7(const std::vector<double>& sorted, double p)
-{
-    if (sorted.size() == 1) return sorted.front();
-    const double h = static_cast<double>(sorted.size() - 1) * p;
-    const auto lower = static_cast<std::size_t>(std::floor(h));
-    const auto upper = static_cast<std::size_t>(std::ceil(h));
-    const double fraction = h - static_cast<double>(lower);
-    return sorted[lower] + fraction * (sorted[upper] - sorted[lower]);
-}
-
 std::string StableCellKey(const DatasetCell& cell)
 {
+    if(cell.status==DatasetCellStatus::Invalid) return "invalid:"+cell.textValue;
     if (IsMissing(cell)) return "missing";
     switch (cell.payloadKind)
     {
@@ -72,12 +66,17 @@ std::string StableCellKey(const DatasetCell& cell)
     case DatasetCellPayloadKind::Temporal:
         return "t:" + std::to_string(cell.temporalValue);
     case DatasetCellPayloadKind::Textual: return "s:" + cell.textValue;
+    case DatasetCellPayloadKind::Int64: return "i:" + std::to_string(cell.temporalValue);
+    case DatasetCellPayloadKind::Boolean: return cell.temporalValue ? "b:true" : "b:false";
     }
     return "invalid";
 }
 
 std::string DisplayCell(const DatasetCell& cell, const DatasetColumn& column)
 {
+    if(cell.status==DatasetCellStatus::Invalid) return "(invalid)";
+    if(const auto value=cell.IntegerValue()) return std::to_string(*value);
+    if(const auto value=cell.BooleanValue()) return *value?"true":"false";
     if (IsMissing(cell)) return "(missing)";
     if (cell.payloadKind == DatasetCellPayloadKind::Category)
     {
@@ -95,68 +94,36 @@ std::string DisplayCell(const DatasetCell& cell, const DatasetColumn& column)
     return stream.str();
 }
 
-bool EqualCell(const DatasetCell& left, const DatasetCell& right,
-    DatasetValueType type)
-{
-    if (IsMissing(left) || IsMissing(right))
-        return IsMissing(left) && IsMissing(right);
-    if (left.status != DatasetCellStatus::Finite ||
-        right.status != DatasetCellStatus::Finite) return false;
-    switch (type)
-    {
-    case DatasetValueType::Numeric: return left.HasFiniteValue() &&
-        right.HasFiniteValue() && left.value == right.value;
-    case DatasetValueType::Categorical:
-    case DatasetValueType::Ordinal: return left.HasCategoryValue() &&
-        right.HasCategoryValue() && left.textValue == right.textValue;
-    case DatasetValueType::Temporal: return left.HasTemporalValue() &&
-        right.HasTemporalValue() && left.temporalValue == right.temporalValue;
-    case DatasetValueType::Textual: return left.HasTextValue() &&
-        right.HasTextValue() && left.textValue == right.textValue;
-    }
-    return false;
-}
 
-std::optional<int> CompareCell(const DatasetCell& left,
-    const DatasetCell& right, DatasetValueType type)
-{
-    if (left.status != DatasetCellStatus::Finite ||
-        right.status != DatasetCellStatus::Finite) return std::nullopt;
-    if (type == DatasetValueType::Numeric && left.HasFiniteValue() &&
-        right.HasFiniteValue()) return left.value < right.value ? -1 :
-            left.value > right.value ? 1 : 0;
-    if (type == DatasetValueType::Temporal && left.HasTemporalValue() &&
-        right.HasTemporalValue()) return left.temporalValue < right.temporalValue ? -1 :
-            left.temporalValue > right.temporalValue ? 1 : 0;
-    if ((type == DatasetValueType::Ordinal ||
-         type == DatasetValueType::Categorical) &&
-        left.HasCategoryValue() && right.HasCategoryValue())
-        return left.textValue < right.textValue ? -1 :
-            left.textValue > right.textValue ? 1 : 0;
-    if (type == DatasetValueType::Textual && left.HasTextValue() &&
-        right.HasTextValue()) return left.textValue < right.textValue ? -1 :
-            left.textValue > right.textValue ? 1 : 0;
-    return std::nullopt;
-}
 }
 
 DescriptiveStatisticsResult ComputeDescriptiveStatistics(
     const TypedDataset& dataset, const std::string& columnId,
     const std::vector<double>& percentiles, MissingValuePolicy policy,
-    const std::vector<std::uint64_t>* selectedRows)
+    const std::vector<std::uint64_t>* selectedRows,
+    const StatisticsExecutionControl* execution)
 {
     DescriptiveStatisticsResult result;
     result.sourceDatasetId = dataset.sourceId;
     result.sourceColumnId = columnId;
     result.missingPolicy = policy;
     result.requestedPercentiles = percentiles;
+    const auto cancelled=[&]
+    {
+        if(execution && execution->cancelled && execution->cancelled())
+        {result.status=StatisticalStatus::Cancelled;result.diagnostic="Analysis cancelled.";return true;}
+        return false;
+    };
+    if(cancelled())return result;
     if (!dataset.IsValid())
     { result.diagnostic = "Dataset is invalid."; return result; }
+    if(cancelled())return result;
     const auto columnIndex = ColumnIndex(dataset, columnId);
     if (!columnIndex)
     { result.status = StatisticalStatus::MissingColumn;
       result.diagnostic = "The selected column does not exist."; return result; }
-    if (dataset.columns[*columnIndex].valueType != DatasetValueType::Numeric)
+    const bool integerColumn=dataset.columns[*columnIndex].valueType==DatasetValueType::Int64;
+    if (dataset.columns[*columnIndex].valueType != DatasetValueType::Numeric && !integerColumn)
     { result.status = StatisticalStatus::IncompatibleType;
       result.diagnostic = "Descriptive statistics require a numeric column."; return result; }
     if (std::any_of(percentiles.begin(), percentiles.end(),
@@ -170,14 +137,28 @@ DescriptiveStatisticsResult ComputeDescriptiveStatistics(
     std::vector<double> values;
     CompensatedSum sum;
     double mean = 0.0, m2 = 0.0;
+    std::size_t processed=0;
     for (const auto& row : dataset.rows)
     {
+        if((processed++%256)==0)
+        {
+            if(execution && execution->progress)execution->progress(processed-1,dataset.rows.size());
+            if(cancelled())return result;
+        }
         if (selectedRows && !selected.contains(row.stableId)) continue;
         ++result.count;
         const auto& cell = row.cells[*columnIndex];
-        if (!cell.HasFiniteValue())
+        const auto integer=integerColumn && cell.status==DatasetCellStatus::Finite?cell.IntegerValue():std::nullopt;
+        if(integer && (*integer>9007199254740992LL || *integer<-9007199254740992LL))
         {
-            if (IsNonFinite(cell)) ++result.nonFiniteCount;
+            result.status=StatisticalStatus::IncompatibleType;
+            result.diagnostic="Int64 observations exceed exact Float64 analytical range; source integers are unchanged.";
+            return result;
+        }
+        if (!cell.HasFiniteValue() && !integer)
+        {
+            if(cell.status==DatasetCellStatus::Invalid)++result.invalidCount;
+            else if (IsNonFinite(cell)) ++result.nonFiniteCount;
             else ++result.missingCount;
             if (policy == MissingValuePolicy::Fail)
             { result.status = StatisticalStatus::InvalidParameter;
@@ -185,18 +166,21 @@ DescriptiveStatisticsResult ComputeDescriptiveStatistics(
               return result; }
             continue;
         }
-        values.push_back(cell.value);
-        sum.Add(cell.value);
+        const double observation=integer?static_cast<double>(*integer):cell.value;
+        values.push_back(observation);
+        sum.Add(observation);
         const double n = static_cast<double>(values.size());
-        const double delta = cell.value - mean;
+        const double delta = observation - mean;
         mean += delta / n;
-        m2 += delta * (cell.value - mean);
+        m2 += delta * (observation - mean);
     }
     result.validCount = values.size();
+    if(cancelled())return result;
     if (values.empty())
     { result.status = StatisticalStatus::EmptySelection;
       result.diagnostic = "No finite observations are available."; return result; }
     std::sort(values.begin(), values.end());
+    if(cancelled())return result;
     result.sum = sum.sum;
     result.mean = mean;
     result.minimum = values.front();
@@ -216,8 +200,10 @@ DescriptiveStatisticsResult ComputeDescriptiveStatistics(
     if (m2 > 0.0 && values.size() >= 3)
     {
         double m3 = 0.0, m4 = 0.0;
+        std::size_t moments=0;
         for (const double value : values)
-        {const double deviation=value-mean;const double square=deviation*deviation;
+        {if((moments++%256)==0 && cancelled())return result;
+         const double deviation=value-mean;const double square=deviation*deviation;
          m3+=square*deviation;m4+=square*square;}
         const double n=static_cast<double>(values.size());
         const double populationM2=m2/n;
@@ -232,6 +218,23 @@ DescriptiveStatisticsResult ComputeDescriptiveStatistics(
     }
     for (double percentile : percentiles)
         result.quantiles.push_back(QuantileType7(values, percentile));
+    const auto finiteOptional=[](const std::optional<double>& value)
+        {return !value || std::isfinite(*value);};
+    if(!std::isfinite(result.sum) || !std::isfinite(result.mean) ||
+       !std::isfinite(result.range) || !std::isfinite(result.median) ||
+       !finiteOptional(result.populationVariance) || !finiteOptional(result.sampleVariance) ||
+       !finiteOptional(result.populationStandardDeviation) || !finiteOptional(result.sampleStandardDeviation) ||
+       !finiteOptional(result.firstQuartile) || !finiteOptional(result.thirdQuartile) ||
+       !finiteOptional(result.interquartileRange) || !finiteOptional(result.sampleSkewness) ||
+       !finiteOptional(result.sampleExcessKurtosis) ||
+       std::any_of(result.quantiles.begin(),result.quantiles.end(),[](double value){return !std::isfinite(value);}))
+    {
+        result.status=StatisticalStatus::InvalidParameter;
+        result.diagnostic="Statistics exceed the supported Float64 numerical range; no result was published.";
+        return result;
+    }
+    if(cancelled())return result;
+    if(execution && execution->progress)execution->progress(dataset.rows.size(),dataset.rows.size());
     result.status = StatisticalStatus::Ready;
     return result;
 }
@@ -248,56 +251,14 @@ DatasetRowSelection FilterDatasetRows(const TypedDataset& dataset,
     if (!index)
     { result.status = StatisticalStatus::MissingColumn;
       result.diagnostic = "The filter column does not exist."; return result; }
-    const auto type = dataset.columns[*index].valueType;
-    if (filter.comparison != DatasetFilterComparison::IsMissing &&
-        filter.comparison != DatasetFilterComparison::IsNotMissing)
-    {
-        const bool compatible =
-            (type == DatasetValueType::Numeric && filter.operand.HasFiniteValue()) ||
-            ((type == DatasetValueType::Categorical ||
-              type == DatasetValueType::Ordinal) &&
-                filter.operand.HasCategoryValue()) ||
-            (type == DatasetValueType::Temporal &&
-                filter.operand.HasTemporalValue()) ||
-            (type == DatasetValueType::Textual &&
-                filter.operand.HasTextValue());
-        if (!compatible)
-        {
-            result.status = StatisticalStatus::IncompatibleType;
-            result.diagnostic = "The filter operand is incompatible with its column.";
-            return result;
-        }
+    detail::RowPredicate predicate(dataset,*index,filter);
+    if(!predicate.Valid()){
+        result.status=StatisticalStatus::IncompatibleType;
+        result.diagnostic="Invalid operand or comparison for column. Nominal categories support equality only.";
+        return result;
     }
-    for (const auto& row : dataset.rows)
-    {
-        const auto& cell = row.cells[*index];
-        bool include = false;
-        if (filter.comparison == DatasetFilterComparison::IsMissing)
-            include = IsMissing(cell) || IsNonFinite(cell);
-        else if (filter.comparison == DatasetFilterComparison::IsNotMissing)
-            include = cell.status == DatasetCellStatus::Finite;
-        else if (filter.comparison == DatasetFilterComparison::Equal ||
-                 filter.comparison == DatasetFilterComparison::NotEqual)
-        {
-            if (!IsMissing(cell) && !IsNonFinite(cell))
-                include = EqualCell(cell, filter.operand, type);
-            if (filter.comparison == DatasetFilterComparison::NotEqual &&
-                !IsMissing(cell) && !IsNonFinite(cell))
-                include = !include;
-        }
-        else if (const auto order = CompareCell(cell, filter.operand, type))
-        {
-            switch (filter.comparison)
-            {
-            case DatasetFilterComparison::Less: include = *order < 0; break;
-            case DatasetFilterComparison::LessOrEqual: include = *order <= 0; break;
-            case DatasetFilterComparison::Greater: include = *order > 0; break;
-            case DatasetFilterComparison::GreaterOrEqual: include = *order >= 0; break;
-            default: break;
-            }
-        }
-        if (include) result.sourceRowIds.push_back(row.stableId);
-    }
+    for(const auto& row:dataset.rows)
+        if(predicate.Matches(row.cells[*index]))result.sourceRowIds.push_back(row.stableId);
     result.status = StatisticalStatus::Ready;
     return result;
 }
@@ -315,7 +276,7 @@ DatasetAggregationResult AggregateDatasetGroups(const TypedDataset& dataset,
     if (!dimension || !value)
     { result.status = StatisticalStatus::MissingColumn;
       result.diagnostic = "A grouping column does not exist."; return result; }
-    if (dataset.columns[*value].valueType != DatasetValueType::Numeric)
+    if (!IsAnalyticalNumeric(dataset.columns[*value].valueType))
     { result.status = StatisticalStatus::IncompatibleType;
       result.diagnostic = "Aggregation requires a numeric value column."; return result; }
     std::map<std::string, std::size_t> lookup;
@@ -334,7 +295,9 @@ DatasetAggregationResult AggregateDatasetGroups(const TypedDataset& dataset,
         auto& group = result.groups[found->second];
         group.sourceRowIds.push_back(row.stableId);
         const auto& observation = row.cells[*value];
-        if (observation.HasFiniteValue()) ++group.validCount;
+        if(spec.aggregation!=DatasetAggregationKind::Count && observation.IntegerValue() && !ExactNumericProjection(observation))
+        {result.status=StatisticalStatus::IncompatibleType;result.diagnostic="Int64 exceeds exact Float64 analytical range.";return result;}
+        if (observation.HasFiniteValue() || observation.IntegerValue().has_value()) ++group.validCount;
         else ++group.missingCount;
     }
     if (dataset.columns[*dimension].valueType == DatasetValueType::Ordinal)
@@ -398,8 +361,11 @@ bool ValidateDatasetOperation(const TypedDataset& source,
     {
         const auto index = ColumnIndex(source, id);
         if (!index) { diagnostic = "An input column does not exist."; return false; }
-        if (source.columns[*index].valueType != DatasetValueType::Numeric)
+        if (!IsAnalyticalNumeric(source.columns[*index].valueType))
         { diagnostic = "Derived arithmetic requires numeric input columns."; return false; }
+        if(source.columns[*index].valueType==DatasetValueType::Int64)
+            for(const auto& row:source.rows)if(row.cells[*index].IntegerValue() && !ExactNumericProjection(row.cells[*index]))
+            {diagnostic="Int64 exceeds exact Float64 analytical range.";return false;}
         if (id == spec.outputColumnId)
         { diagnostic = "A derived column cannot depend on itself."; return false; }
     }
@@ -437,22 +403,23 @@ DerivedDatasetResult DeriveDatasetColumn(const TypedDataset& source,
         const auto& a = row.cells[left];
         const auto& b = binary ? row.cells[*right] : a;
         DatasetCell output = DatasetCell::Missing();
-        if (a.HasFiniteValue() && (!binary || b.HasFiniteValue()))
+        const auto av=ExactNumericProjection(a),bv=ExactNumericProjection(b);
+        if (av && (!binary || bv))
         {
             std::optional<double> value;
             switch (spec.kind)
             {
-            case DerivedColumnOperationKind::AddConstant: value = a.value + spec.constant; break;
-            case DerivedColumnOperationKind::SubtractConstant: value = a.value - spec.constant; break;
-            case DerivedColumnOperationKind::MultiplyConstant: value = a.value * spec.constant; break;
+            case DerivedColumnOperationKind::AddConstant: value = *av + spec.constant; break;
+            case DerivedColumnOperationKind::SubtractConstant: value = *av - spec.constant; break;
+            case DerivedColumnOperationKind::MultiplyConstant: value = *av * spec.constant; break;
             case DerivedColumnOperationKind::DivideConstant:
-                if (spec.constant != 0.0) value = a.value / spec.constant; break;
-            case DerivedColumnOperationKind::AddColumns: value = a.value + b.value; break;
-            case DerivedColumnOperationKind::SubtractColumns: value = a.value - b.value; break;
-            case DerivedColumnOperationKind::MultiplyColumns: value = a.value * b.value; break;
+                if (spec.constant != 0.0) value = *av / spec.constant; break;
+            case DerivedColumnOperationKind::AddColumns: value = *av + *bv; break;
+            case DerivedColumnOperationKind::SubtractColumns: value = *av - *bv; break;
+            case DerivedColumnOperationKind::MultiplyColumns: value = *av * *bv; break;
             case DerivedColumnOperationKind::DivideColumns:
-                if (b.value != 0.0) value = a.value / b.value; break;
-            case DerivedColumnOperationKind::MeanCenter: value = a.value - mean; break;
+                if (*bv != 0.0) value = *av / *bv; break;
+            case DerivedColumnOperationKind::MeanCenter: value = *av - mean; break;
             }
             if (value && std::isfinite(*value)) output = DatasetCell::Finite(*value);
             else output.status = DatasetCellStatus::Undefined;

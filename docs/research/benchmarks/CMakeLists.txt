@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(BasicSDataResearch LANGUAGES CXX)
+add_executable(storage_bench storage_bench.cpp)
+target_compile_features(storage_bench PRIVATE cxx_std_20)
+target_include_directories(storage_bench PRIVATE ../../../include)
+target_compile_definitions(storage_bench PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(storage_bench PRIVATE /O2 /fp:precise /utf-8)
+target_link_libraries(storage_bench PRIVATE psapi)

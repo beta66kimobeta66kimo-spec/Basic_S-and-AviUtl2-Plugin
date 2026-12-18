@@ -24,6 +24,10 @@ std::optional<WorkflowNodeFactoryKind> FactoryKind(std::string_view type)
     if (type == "transition") return WorkflowNodeFactoryKind::Transition;
     if (type == "relation-sampling")
         return WorkflowNodeFactoryKind::RelationSampling;
+    if (type == "dataset-transform")
+        return WorkflowNodeFactoryKind::DatasetTransformation;
+    if (type == "dataset-statistics")
+        return WorkflowNodeFactoryKind::DatasetStatistics;
     if (type == "output") return WorkflowNodeFactoryKind::Output;
     return std::nullopt;
 }
@@ -102,6 +106,10 @@ WorkflowDocumentRestoreResult WorkflowCanvasModel::PopulateDocumentSnapshot(
         case WorkflowNodeFactoryKind::RelationSampling:
             return &nextRelationSamplingId_;
         case WorkflowNodeFactoryKind::Output: return &nextOutputId_;
+        case WorkflowNodeFactoryKind::DatasetTransformation:
+            return &nextDatasetTransformationId_;
+        case WorkflowNodeFactoryKind::DatasetStatistics:
+            return &nextDatasetStatisticsId_;
         }
         return nullptr;
     };
@@ -203,6 +211,7 @@ void WorkflowCanvasModel::ResetForDocumentRestore(WorkflowId workflowId)
     nextAnimationId_ = nextStatisticalAnalysisId_ = nextMatrixSourceId_ = 1;
     nextMatrixOperationId_ = nextHeatmapId_ = nextCompositeId_ = 1;
     nextTransitionId_ = nextRelationSamplingId_ = nextOutputId_ = 1;
+    nextDatasetTransformationId_ = nextDatasetStatisticsId_ = 1;
     nextConnectionId_ = nextSectionId_ = 1;
 }
 

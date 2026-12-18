@@ -62,8 +62,8 @@ BuildDatasetAdditionalValueChoices(
         // validation can explain it and the user can explicitly remove it;
         // reopening the editor must not silently normalize canonical state.
         if ((!selected && axisOrPrimary) ||
-            (!selected && column.valueType !=
-                DataModel::DatasetValueType::Numeric))
+            (!selected && column.valueType != DataModel::DatasetValueType::Numeric &&
+                column.valueType != DataModel::DatasetValueType::Int64))
             continue;
         result.push_back({index, column.id,
             column.displayName.empty() ? column.id : column.displayName,

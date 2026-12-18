@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>Basic_S · Math Pad H3</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#201f28;color:#f1edf8;font:15px 'Segoe UI','Microsoft JhengHei',sans-serif;--p:#2c2a36;--l:#494555;--s:#c5bfd2;--a:#d4b1fa;--b:#383543;--on:#604e75}
+body.light{background:#eeecf2;color:#312a3e;--p:#fbf9fd;--l:#d4cede;--s:#5f586c;--a:#69478a;--b:#f0ecf6;--on:#e0cbf6}
+header,footer,nav,.row{display:flex;align-items:center;gap:10px}header,footer{padding:12px 18px;background:var(--p)}header{border-bottom:1px solid var(--l)}b{font-size:17px}.fill{flex:1}small,footer,label{font-size:14px;color:var(--s)}button,select,input{font:inherit;color:inherit;border:1px solid var(--l);border-radius:7px;background:var(--b);padding:9px 14px;transition:background .14s,border-color .14s}button{cursor:pointer}button:hover,input:focus,select:hover{border-color:var(--a)}button:active{transform:translateY(1px)}.on{background:var(--on);border-color:var(--a)}.accent{color:var(--a)}nav{padding:11px 14px}main{display:grid;grid-template-columns:235px minmax(480px,1fr) 288px;gap:10px;padding:0 12px 12px;min-height:calc(100vh - 170px)}article,aside{background:var(--p);border:1px solid var(--l);border-radius:10px;padding:16px}section{display:flex;flex-direction:column;gap:10px}h3{font-size:16px;margin:0 0 14px}hr{border:0;border-top:1px solid var(--l);margin:18px 0}aside button,aside select{display:block;width:100%;margin:7px 0;text-align:left}aside button{display:flex;justify-content:space-between}label{display:block;margin:16px 0 6px}input{width:100%;font:18px Consolas,monospace;padding:15px;color:var(--a)}#math{display:flex;align-items:center;justify-content:center;min-height:86px;font:italic 26px Cambria,serif}#keys{display:grid;grid-template-columns:repeat(7,1fr);gap:7px}#keys button{font:17px Cambria}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border-bottom:1px solid var(--l);padding:9px 12px;text-align:right;font-variant-numeric:tabular-nums}th{background:var(--b);font-weight:500}td:last-child{color:var(--a)}p{line-height:1.7;color:var(--s)}footer{border-top:1px solid var(--l)}@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<header><b class="accent">ƒₓ</b><b>Basic_S　數學編輯器</b><small>／　研究專案　·　設計預覽</small><span class="fill"></span><button onclick="document.body.classList.toggle('light')">◐　主題</button><button onclick="choose(0)">重設</button><button class="on" onclick="preview()">▷　預覽</button></header>
+<nav id="modes"></nav>
+<main><aside><h3>資料與變數</h3><small>⌄　研究樣本　·　示意</small><div id="vars"></div><hr><h3>公式範本</h3><button onclick="choose(0)">標準化 <small>Z</small></button><button onclick="choose(4)">身體質量指數 <small>BMI</small></button><button onclick="choose(1)">半衰期 <small>t½</small></button><hr><small>點選變數可插入公式。切換範本會重設編輯內容。</small></aside>
+<section><article><div class="row"><h3>表達式</h3><span class="fill"></span><small id="kind"></small></div><input id="expr" aria-label="表達式" oninput="preview()"><div id="math"></div></article>
+<article><div class="row"><h3>Math Pad</h3><span class="fill"></span><small>基本運算　／　統計函數</small></div><div id="keys"></div></article>
+<article class="fill"><div class="row"><b>結果預覽</b><span class="fill"></span><small>範本資料　·　未寫入專案</small></div><table id="grid"></table></article></section>
+<aside><h3>運算設定</h3><label>數學性質</label><select><option>連續</option><option>離散</option><option>未知</option></select><label>缺失值策略</label><select><option>排除並保留列位置</option><option>停止運算</option></select><label>更新方式</label><select><option>Live　連動來源</option><option>Fixed　固定版本</option></select><hr><h3>輸出</h3><select id="output"></select><p id="hint"></p><hr><small>此原型僅示範範本與編輯流程，設定不會套用至正式資料。</small></aside></main>
+<footer><span id="status" role="status"></span><span class="fill"></span>Math Pad　／　H.3　·　設計審查</footer>
+<script>
+const examples=[
+['資料轉換','(X - mean(X)) / sd(X)','Z = (X − x̄) / s',['X'],['列號','X','Z'],[[1,10,-1],[2,20,0],[3,30,1]],'衍生欄位','樣本標準差使用 n − 1。整欄平均與標準差共用一次掃描。'],
+['函數求值','N0 * 2^(-t / h)','N(t) = N₀ · 2⁻ᵗ⁄ʰ',['N0','t','h'],['時間','半衰期','剩餘量'],[[1,1,50],[2,1,25],[3,1,12.5]],'函數曲線','N₀ = 100，h = 1。時間與半衰期須使用相同單位。'],
+['機率運算','E(X)','E(X) = Σ xᵢ pᵢ',['X','p'],['模型','期望值','變異數'],[['公平骰子','3.5','35 / 12']],'純量結果','離散機率總和須為 1。'],
+['向量與矩陣','X * W','Z = X W',['X','W'],['X','W','Z'],[['[2, 3]','[1, 3]ᵀ',11]],'矩陣結果','矩陣內側維度須一致。'],
+['資料轉換','W / (H / 100)^2','BMI = W / (H / 100)²',['W','H'],['體重 kg','身高 cm','BMI'],[[72,180,'22.22'],[64,160,'25.00']],'衍生欄位','身高由公分轉換為公尺。']];
+let current;
+function insert(s){expr.setRangeText(s,expr.selectionStart,expr.selectionEnd,'end');expr.focus();preview()}
+function choose(i){current=examples[i];expr.value=current[1];kind.textContent=current[0];hint.textContent=current[7];output.replaceChildren(new Option(current[6]));vars.replaceChildren();current[3].forEach(x=>{let b=document.createElement('button');b.textContent='𝑥　'+x;b.onclick=()=>insert(x);vars.append(b)});[...modes.children].forEach((b,j)=>b.className=j===i%4?'on':'');preview()}
+function preview(){let ok=expr.value===current[1];math.textContent=ok?current[2]:'—';status.textContent=ok?'✓　範本預覽就緒':'自訂表達式尚未驗證，已清除舊預覽';grid.innerHTML=ok?[current[4],...current[5]].map((r,i)=>'<tr>'+r.map(x=>i?'<td>'+x+'</td>':'<th>'+x+'</th>').join('')+'</tr>').join(''):''}
+examples.slice(0,4).forEach(([x],i)=>{let b=document.createElement('button');b.textContent=x;b.onclick=()=>choose(i);modes.append(b)});
+for(let s of ['+','-','*','/','^','(',')','mean','sd','sqrt','log','exp','abs','π']){let b=document.createElement('button');b.textContent=s;b.onclick=()=>insert(s.length>1?s+'(':s);keys.append(b)}choose(0)
+</script></html>

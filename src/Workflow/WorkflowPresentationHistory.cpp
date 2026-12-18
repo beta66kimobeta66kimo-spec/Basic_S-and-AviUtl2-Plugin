@@ -62,7 +62,13 @@ bool SameInstanceRevisions(const WorkflowInstanceStore& left,
         !SameKeyedRevisions(left.CompositeInstances(),
             right.CompositeInstances(), revision) ||
         !SameKeyedRevisions(left.TransitionInstances(),
-            right.TransitionInstances(), revision))
+            right.TransitionInstances(), revision) ||
+        !SameKeyedRevisions(left.DatasetTransformationInstances(),
+            right.DatasetTransformationInstances(), [](const auto& value)
+            { return value ? value->revision : 0; }) ||
+        !SameKeyedRevisions(left.DatasetStatisticsInstances(),
+            right.DatasetStatisticsInstances(), [](const auto& value)
+            { return value ? value->revision : 0; }))
         return false;
     return SameKeyedRevisions(left.RelationSamplingInstances(),
         right.RelationSamplingInstances(), [](const auto& value)

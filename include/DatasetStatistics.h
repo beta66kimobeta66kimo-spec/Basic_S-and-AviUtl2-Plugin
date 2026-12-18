@@ -3,6 +3,7 @@
 #include "TypedDataset.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,7 +20,8 @@ enum class StatisticalStatus : std::uint8_t
     InsufficientSample,
     InvalidParameter,
     DuplicateIdentity,
-    DependencyInvalid
+    DependencyInvalid,
+    Cancelled
 };
 
 enum class MissingValuePolicy : std::uint8_t
@@ -42,6 +44,7 @@ struct DescriptiveStatisticsResult
     std::size_t validCount = 0;
     std::size_t missingCount = 0;
     std::size_t nonFiniteCount = 0;
+    std::size_t invalidCount = 0;
     double sum = 0.0;
     double mean = 0.0;
     double median = 0.0;
@@ -64,11 +67,18 @@ struct DescriptiveStatisticsResult
     { return status == StatisticalStatus::Ready; }
 };
 
+struct StatisticsExecutionControl
+{
+    std::function<bool()> cancelled;
+    std::function<void(std::size_t,std::size_t)> progress;
+};
+
 [[nodiscard]] DescriptiveStatisticsResult ComputeDescriptiveStatistics(
     const TypedDataset& dataset, const std::string& columnId,
     const std::vector<double>& percentiles = {0.25, 0.5, 0.75},
     MissingValuePolicy policy = MissingValuePolicy::Exclude,
-    const std::vector<std::uint64_t>* selectedRows = nullptr);
+    const std::vector<std::uint64_t>* selectedRows = nullptr,
+    const StatisticsExecutionControl* execution = nullptr);
 
 enum class DatasetFilterComparison : std::uint8_t
 {

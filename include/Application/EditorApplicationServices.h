@@ -11,6 +11,7 @@
 #include "DatasetStatistics.h"
 #include "Application/DashboardState.h"
 #include "Application/DatasetRegistry.h"
+#include "MindMap/MindMapDocument.h"
 
 #include <chrono>
 #include <array>
@@ -46,6 +47,7 @@ struct CommitResult
 // replacing the one canonical EditorState snapshot.
 class EditorStateSession
 {
+    friend class ResearchPageJob;
 public:
     enum class HistoryOperation : std::uint8_t { Commit, Undo, Redo, Reset };
     struct HistoryEvent
@@ -86,15 +88,33 @@ public:
         std::optional<DatasetChartState> datasetChart,
         std::optional<DashboardState> dashboard, DatasetRegistry datasets,
         DatasetConsumerBindings bindings);
+    [[nodiscard]] CommitResult CommitDocument(EditorState editor,
+        std::optional<DatasetChartState> datasetChart,
+        std::optional<DashboardState> dashboard, DatasetRegistry datasets,
+        DatasetConsumerBindings bindings,
+        std::optional<MindMap::Document> mindMap);
     [[nodiscard]] const std::optional<DashboardState>& Dashboard() const noexcept
     { return dashboard_; }
+    [[nodiscard]] CommitResult CommitResearchPage(const std::string& cardId);
     [[nodiscard]] CommitResult CommitDashboard(
         std::optional<DashboardState> candidate);
+    [[nodiscard]] const std::optional<MindMap::Document>& MindMap() const noexcept
+    { return mindMap_; }
+    [[nodiscard]] CommitResult CommitMindMap(
+        std::optional<MindMap::Document> candidate);
+    // View-only Mind Map changes remain persistent but do not create an Undo
+    // checkpoint. The current history snapshot follows the same canonical
+    // object so a later Undo cannot resurrect stale camera/page selection.
+    void UpdateMindMapView(MindMap::Document candidate);
     void ReplaceDocument(EditorState editor,
         std::optional<DatasetChartState> datasetChart);
     void ReplaceDocument(EditorState editor,
         std::optional<DatasetChartState> datasetChart,
         std::optional<DashboardState> dashboard);
+    void ReplaceDocument(EditorState editor,
+        std::optional<DatasetChartState> datasetChart,
+        std::optional<DashboardState> dashboard,
+        std::optional<MindMap::Document> mindMap);
     [[nodiscard]] bool CanUndo() const noexcept;
     [[nodiscard]] bool CanRedo() const noexcept;
     bool Undo();
@@ -111,6 +131,7 @@ public:
         DatasetConsumerBindings bindings);
 
 private:
+    friend class LiveDocumentController;
     struct DocumentState
     {
         EditorState editor;
@@ -118,15 +139,21 @@ private:
         std::optional<DashboardState> dashboard;
         DatasetRegistry datasets;
         DatasetConsumerBindings datasetBindings;
+        std::optional<MindMap::Document> mindMap;
         std::uint64_t historyState = 0;
     };
+    // Only promote the exact normalized state produced by CommitDocument.
+    CommitResult PublishValidated(DocumentState&& validated);
     void EnsureHistory();
     EditorState state_{};
     std::optional<DatasetChartState> datasetChart_;
     std::optional<DashboardState> dashboard_;
     DatasetRegistry datasets_;
     DatasetConsumerBindings datasetBindings_;
+    std::optional<MindMap::Document> mindMap_;
     std::uint64_t revision_ = 0;
+    std::uint64_t checkedPageRevision_ = 0;
+    std::uint32_t checkedPages_ = 0;
     std::vector<DocumentState> history_;
     std::size_t historyCursor_ = 0;
     std::uint64_t nextHistoryState_ = 1;
@@ -303,6 +330,7 @@ struct BasicSDocumentSnapshot
     std::optional<DashboardState> dashboard;
     DatasetRegistry datasets;
     DatasetConsumerBindings datasetBindings;
+    std::optional<MindMap::Document> mindMap;
 };
 
 enum class BasicSDocumentRestoreStatus
@@ -389,6 +417,7 @@ public:
     [[nodiscard]] bool CanRedo() const noexcept;
     [[nodiscard]] bool Undo();
     [[nodiscard]] bool Redo();
+    [[nodiscard]] bool UpdateMindMapView(MindMap::Document candidate);
     void MarkSavepoint() noexcept;
     void ResetHistoryBaseline(bool markDirty = false) noexcept;
 

@@ -1,3 +1,5 @@
+#include "Workflow/WorkspaceAppearance.h"
+#include <commdlg.h>
 #include "MatrixEditorWindow.h"
 #include "WorkflowWindow.h"
 
@@ -325,17 +327,17 @@ void PaintGrid(HWND window, const GridData& state)
     RECT client{};
     GetClientRect(window, &client);
     const HBRUSH background = CreateSolidBrush(state.editable ?
-        Workflow::WorkspaceUI::Panel : Workflow::WorkspaceUI::Background);
+        Workflow::WorkspaceUI::Current::Panel : Workflow::WorkspaceUI::Current::Background);
     FillRect(dc, &client, background);
     DeleteObject(background);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, state.editable ? Workflow::WorkspaceUI::Text :
-        Workflow::WorkspaceUI::SecondaryText);
-    const HPEN pen = CreatePen(PS_SOLID, 1, Workflow::WorkspaceUI::Border);
+    SetTextColor(dc, state.editable ? Workflow::WorkspaceUI::Current::Text :
+        Workflow::WorkspaceUI::Current::SecondaryText);
+    const HPEN pen = CreatePen(PS_SOLID, 1, Workflow::WorkspaceUI::Current::Border);
     const HGDIOBJ oldPen = SelectObject(dc, pen);
     if (!state.matrix.IsValid())
     {
-        SetTextColor(dc, Workflow::WorkspaceUI::SecondaryText);
+        SetTextColor(dc, Workflow::WorkspaceUI::Current::SecondaryText);
         RECT empty = client;
         InflateRect(&empty, -12, -12);
         DrawTextW(dc, state.emptyText.c_str(), -1, &empty,
@@ -357,7 +359,7 @@ void PaintGrid(HWND window, const GridData& state)
     {
         RECT header{0, cellHeight + static_cast<LONG>(row) * cellHeight - state.scrollY,
             headerWidth, cellHeight + static_cast<LONG>(row + 1) * cellHeight - state.scrollY};
-        const HBRUSH headerBrush = CreateSolidBrush(Workflow::WorkspaceUI::Header);
+        const HBRUSH headerBrush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Header);
         FillRect(dc, &header, headerBrush);
         DeleteObject(headerBrush);
         if (state.dragRow && *state.dragRow == row)
@@ -390,7 +392,7 @@ void PaintGrid(HWND window, const GridData& state)
         RECT header{headerWidth + static_cast<LONG>(column) * cellWidth - state.scrollX,
             0, headerWidth + static_cast<LONG>(column + 1) * cellWidth - state.scrollX,
             cellHeight};
-        const HBRUSH headerBrush = CreateSolidBrush(Workflow::WorkspaceUI::Header);
+        const HBRUSH headerBrush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Header);
         FillRect(dc, &header, headerBrush);
         DeleteObject(headerBrush);
         if (state.dragColumn && *state.dragColumn == column)
@@ -432,7 +434,7 @@ LRESULT CALLBACK GridProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
     case WM_NCCREATE:
     {
         auto* created = new GridData;
-        created->inputBrush = CreateSolidBrush(Workflow::WorkspaceUI::Input);
+        created->inputBrush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Input);
         SetWindowLongPtrW(window, GWLP_USERDATA,
             reinterpret_cast<LONG_PTR>(created));
         return TRUE;
@@ -552,8 +554,8 @@ LRESULT CALLBACK GridProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
     case WM_PAINT: if (state) PaintGrid(window, *state); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_CTLCOLOREDIT:
-        SetTextColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Text);
-        SetBkColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Input);
+        SetTextColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(state ? state->inputBrush : nullptr);
     case WM_NCDESTROY:
         if (state && state->inputBrush) DeleteObject(state->inputBrush);
@@ -580,8 +582,7 @@ HWND Add(HWND window, const wchar_t* cls, int id, DWORD style,
         WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, window,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         GetModuleHandleW(nullptr), nullptr);
-    if (control) SendMessageW(control, WM_SETFONT,
-        reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    if (control) Workflow::WorkspaceUI::Native::ApplyControl(control);
     return control;
 }
 
@@ -590,20 +591,20 @@ void DrawWorkspaceButton(const DRAWITEMSTRUCT& item)
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool hovered = (item.itemState & ODS_HOTLIGHT) != 0;
-    HBRUSH brush = CreateSolidBrush(pressed ? Workflow::WorkspaceUI::Pressed :
-        hovered ? Workflow::WorkspaceUI::Hover :
-        Workflow::WorkspaceUI::ControlBackground);
+    HBRUSH brush = CreateSolidBrush(pressed ? Workflow::WorkspaceUI::Current::Pressed :
+        hovered ? Workflow::WorkspaceUI::Current::Hover :
+        Workflow::WorkspaceUI::Current::ControlBackground);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     brush = CreateSolidBrush((item.itemState & ODS_FOCUS) ?
-        Workflow::WorkspaceUI::Accent : Workflow::WorkspaceUI::Border);
+        Workflow::WorkspaceUI::Current::Accent : Workflow::WorkspaceUI::Current::Border);
     FrameRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     wchar_t text[256]{};
     GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, disabled ? Workflow::WorkspaceUI::DisabledText :
-        Workflow::WorkspaceUI::Text);
+    SetTextColor(item.hDC, disabled ? Workflow::WorkspaceUI::Current::DisabledText :
+        Workflow::WorkspaceUI::Current::Text);
     RECT textRect = item.rcItem;
     DrawTextW(item.hDC, text, -1, &textRect,
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -612,7 +613,7 @@ void DrawWorkspaceButton(const DRAWITEMSTRUCT& item)
 void DrawWorkspaceCombo(const DRAWITEMSTRUCT& item)
 {
     HBRUSH brush = CreateSolidBrush((item.itemState & ODS_SELECTED) != 0 ?
-        Workflow::WorkspaceUI::Selected : Workflow::WorkspaceUI::Input);
+        Workflow::WorkspaceUI::Current::Selected : Workflow::WorkspaceUI::Current::Input);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     if (item.itemID == static_cast<UINT>(-1)) return;
@@ -623,7 +624,7 @@ void DrawWorkspaceCombo(const DRAWITEMSTRUCT& item)
     textRect.left += 7;
     SetBkMode(item.hDC, TRANSPARENT);
     SetTextColor(item.hDC, IsWindowEnabled(item.hwndItem) ?
-        Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
+        Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
     DrawTextW(item.hDC, text, -1, &textRect,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
@@ -1330,8 +1331,8 @@ LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         if (state)
         {
             state->backgroundBrush = CreateSolidBrush(
-                Workflow::WorkspaceUI::Background);
-            state->inputBrush = CreateSolidBrush(Workflow::WorkspaceUI::Input);
+                Workflow::WorkspaceUI::Current::Background);
+            state->inputBrush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Input);
         }
         CreateControls(window); ApplyEditorFont(window); ApplyStrings(window);
         Layout(window); Refresh(window); SetTimer(window, kRevisionTimer, 400, nullptr);
@@ -1561,14 +1562,14 @@ LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
         SetTextColor(reinterpret_cast<HDC>(wParam),
             IsWindowEnabled(reinterpret_cast<HWND>(lParam)) ?
-                Workflow::WorkspaceUI::Text :
-                Workflow::WorkspaceUI::DisabledText);
-        SetBkColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Background);
+                Workflow::WorkspaceUI::Current::Text :
+                Workflow::WorkspaceUI::Current::DisabledText);
+        SetBkColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Current::Background);
         return reinterpret_cast<LRESULT>(state ? state->backgroundBrush : nullptr);
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
-        SetTextColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Text);
-        SetBkColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Input);
+        SetTextColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(reinterpret_cast<HDC>(wParam), Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(state ? state->inputBrush : nullptr);
     case WM_ERASEBKGND:
     {

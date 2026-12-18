@@ -1,0 +1,6 @@
+# From repository root, in a fresh Windows PowerShell console. Local fixtures only.
+$ErrorActionPreference='Stop'
+$d='docs/research/benchmarks/phase_h';New-Item -ItemType Directory -Force "$d/h2" |Out-Null;$test=[scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path "$d/verify.ps1")).Replace('benchmarks/phase_h"','benchmarks/phase_h/h2"'));foreach($c in 'Release','Debug'){& $test $c};$out=& ./build_pr120/Release/StatisticalEngineTests.exe "$d/ons-males.txt";if($LASTEXITCODE){exit 1};$out |Set-Content "$d/h2/ons-errors.csv" -Encoding ASCII;($out|Measure-Object).Count
+$d=(Resolve-Path docs/research/benchmarks/phase_h).Path;Add-Type -Path "$d\StudySmoke.cs" -ReferencedAssemblies System.Drawing;$exe=(Resolve-Path build_pr120/Release/BasicS.exe).Path;[StudySmoke]::Run($exe,"$d\closed.csv","$d\life-ui",$true);[StudySmoke]::Run($exe,"$HOME\Downloads\Basic_S_Test_100000.csv","$d\desc-ui",$false)
+$d=(Resolve-Path docs/research/benchmarks/phase_h).Path;Add-Type -Path "$d\DashboardSmoke.cs" -ReferencedAssemblies System.Drawing;[DashboardSmoke]::Run((Resolve-Path build_pr120/Release/BasicS.exe).Path,"$HOME\Downloads\Basic_S_Test_100000.csv","$d\dashboard-ui",$false)
+[DashboardSmoke]::Run($exe,"$HOME\Downloads\Basic_S_Test_100000.csv","$d\dashboard-ui-five",$false)

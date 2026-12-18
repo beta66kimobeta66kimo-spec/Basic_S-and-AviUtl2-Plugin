@@ -1,3 +1,4 @@
+#include "Workflow/WorkspaceAppearance.h"
 #include "WorkflowProjectionPageWindow.h"
 #include "MatrixCalculationEditorProjection.h"
 #include "WorkflowProjectionControlIds.h"
@@ -333,13 +334,13 @@ constexpr UINT_PTR kTransitionPlaybackTimerId = 61;
 constexpr UINT_PTR kAnimationPlaybackTimerId = 62;
 constexpr UINT_PTR kDatasetViewPlaybackTimerId = 63;
 
-constexpr COLORREF kBackgroundColor = Workflow::WorkspaceUI::Background;
-constexpr COLORREF kInputColor = Workflow::WorkspaceUI::Input;
-constexpr COLORREF kNormalTextColor = Workflow::WorkspaceUI::Text;
-constexpr COLORREF kSecondaryTextColor = Workflow::WorkspaceUI::SecondaryText;
-constexpr COLORREF kDisabledTextColor = Workflow::WorkspaceUI::DisabledText;
-constexpr COLORREF kAccentColor = Workflow::WorkspaceUI::Accent;
-constexpr COLORREF kErrorColor = Workflow::WorkspaceUI::Error;
+const COLORREF& kBackgroundColor = Workflow::WorkspaceUI::Current::Background;
+const COLORREF& kInputColor = Workflow::WorkspaceUI::Current::Input;
+const COLORREF& kNormalTextColor = Workflow::WorkspaceUI::Current::Text;
+const COLORREF& kSecondaryTextColor = Workflow::WorkspaceUI::Current::SecondaryText;
+const COLORREF& kDisabledTextColor = Workflow::WorkspaceUI::Current::DisabledText;
+const COLORREF& kAccentColor = Workflow::WorkspaceUI::Current::Accent;
+const COLORREF& kErrorColor = Workflow::WorkspaceUI::Current::Error;
 
 using MathExpressionTarget = MathematicalExpressionTarget;
 
@@ -1277,7 +1278,7 @@ void PaintMatrixBracket(HWND window, HDC dc)
 {
     RECT bounds{};
     GetClientRect(window, &bounds);
-    HBRUSH background = CreateSolidBrush(Workflow::WorkspaceUI::Background);
+    HBRUSH background = CreateSolidBrush(Workflow::WorkspaceUI::Current::Background);
     FillRect(dc, &bounds, background);
     DeleteObject(background);
     const int dpi = static_cast<int>(GetDpiForWindow(window));
@@ -1290,7 +1291,7 @@ void PaintMatrixBracket(HWND window, HDC dc)
     const int bottom = (std::max)(top,
         static_cast<int>(bounds.bottom) - inset - 1);
     HPEN pen = CreatePen(PS_SOLID, stroke,
-        Workflow::WorkspaceUI::SecondaryText);
+        Workflow::WorkspaceUI::Current::SecondaryText);
     HGDIOBJ previous = SelectObject(dc, pen);
     MoveToEx(dc, verticalX, top, nullptr);
     LineTo(dc, armX, top);
@@ -8249,10 +8250,10 @@ void PresentAnimationPlaybackFrame(HWND window, PageState& state)
 void DrawIntegralParameterTrack(const DRAWITEMSTRUCT& item, PageState& state)
 {
     RECT rect = item.rcItem;
-    HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Input);
+    HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Input);
     FillRect(item.hDC, &rect, brush);
     DeleteObject(brush);
-    brush = CreateSolidBrush(Workflow::WorkspaceUI::ControlBorder);
+    brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::ControlBorder);
     FrameRect(item.hDC, &rect, brush);
     DeleteObject(brush);
 
@@ -8266,7 +8267,7 @@ void DrawIntegralParameterTrack(const DRAWITEMSTRUCT& item, PageState& state)
     const double right = static_cast<double>((std::max)(
         rect.right - Scale(window, 12), rect.left + Scale(window, 13)));
     const int axisY = (rect.top + rect.bottom) / 2;
-    HPEN pen = CreatePen(PS_SOLID, 1, Workflow::WorkspaceUI::ControlBorder);
+    HPEN pen = CreatePen(PS_SOLID, 1, Workflow::WorkspaceUI::Current::ControlBorder);
     HGDIOBJ previousPen = SelectObject(item.hDC, pen);
     MoveToEx(item.hDC, static_cast<int>(std::lround(left)), axisY, nullptr);
     LineTo(item.hDC, static_cast<int>(std::lround(right)), axisY);
@@ -8287,10 +8288,10 @@ void DrawIntegralParameterTrack(const DRAWITEMSTRUCT& item, PageState& state)
         const auto b = Mathematics::MapParameterToScreen(*displayRange,
             interval.end, left, right);
         if (!a || !b) continue;
-        COLORREF color = Workflow::WorkspaceUI::SecondaryText;
+        COLORREF color = Workflow::WorkspaceUI::Current::SecondaryText;
         if (interval.result.kind == Mathematics::IntegralResultKind::Finite)
             color = interval.result.value < 0.0 ?
-                Workflow::WorkspaceUI::Error : Workflow::WorkspaceUI::Accent;
+                Workflow::WorkspaceUI::Current::Error : Workflow::WorkspaceUI::Current::Accent;
         pen = CreatePen(PS_SOLID, Scale(window, 5), color);
         previousPen = SelectObject(item.hDC, pen);
         MoveToEx(item.hDC, static_cast<int>(std::lround(*a)), axisY, nullptr);
@@ -8306,8 +8307,8 @@ void DrawIntegralParameterTrack(const DRAWITEMSTRUCT& item, PageState& state)
         if (!x) continue;
         const COLORREF color = marker.kind ==
             Mathematics::ParameterMarkerKind::ManualSplit ?
-            Workflow::WorkspaceUI::Accent :
-            Workflow::WorkspaceUI::SecondaryText;
+            Workflow::WorkspaceUI::Current::Accent :
+            Workflow::WorkspaceUI::Current::SecondaryText;
         pen = CreatePen(marker.kind ==
             Mathematics::ParameterMarkerKind::ManualSplit ? PS_SOLID : PS_DOT,
             1, color);
@@ -8327,8 +8328,8 @@ void DrawIntegralParameterTrack(const DRAWITEMSTRUCT& item, PageState& state)
         if (!x) continue;
         const bool startHandle = handle.role ==
             Mathematics::ParameterHandleRole::Start;
-        const COLORREF color = startHandle ? Workflow::WorkspaceUI::Accent :
-            Workflow::WorkspaceUI::Error;
+        const COLORREF color = startHandle ? Workflow::WorkspaceUI::Current::Accent :
+            Workflow::WorkspaceUI::Current::Error;
         const bool selected = state.parameterTrackDragHandle ==
             (startHandle ? 1 : 2);
         pen = CreatePen(PS_SOLID, Scale(window, selected ? 3 : 2), color);
@@ -8354,9 +8355,9 @@ void DrawDarkButton(const DRAWITEMSTRUCT& item)
     const bool hovered = (item.itemState & ODS_HOTLIGHT) != 0;
     const bool semanticToggle = GetPropW(item.hwndItem,
         kSemanticToggleProperty) != nullptr;
-    const COLORREF fill = pressed ? Workflow::WorkspaceUI::Pressed :
-        hovered ? Workflow::WorkspaceUI::Hover :
-        Workflow::WorkspaceUI::ControlBackground;
+    const COLORREF fill = pressed ? Workflow::WorkspaceUI::Current::Pressed :
+        hovered ? Workflow::WorkspaceUI::Current::Hover :
+        Workflow::WorkspaceUI::Current::ControlBackground;
     const COLORREF border = (item.itemState & ODS_FOCUS) ? kAccentColor :
         RGB(78, 85, 99);
         const bool colorSwatch = item.CtlID == kPrimaryColorId ||
@@ -8490,7 +8491,7 @@ void DrawDarkComboItem(const DRAWITEMSTRUCT& item)
 {
     const bool selected = (item.itemState & ODS_SELECTED) != 0;
     HBRUSH brush = CreateSolidBrush(selected ?
-        Workflow::WorkspaceUI::Selected : kInputColor);
+        Workflow::WorkspaceUI::Current::Selected : kInputColor);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     if (item.itemID == static_cast<UINT>(-1)) return;
@@ -10120,7 +10121,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             if (item->CtlID == kDatasetTabStripId)
             {
                 HBRUSH background = CreateSolidBrush(
-                    Workflow::WorkspaceUI::Background);
+                    Workflow::WorkspaceUI::Current::Background);
                 FillRect(item->hDC, &item->rcItem, background);
                 DeleteObject(background);
                 const int count = static_cast<int>(
@@ -10138,13 +10139,13 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     item->rcItem.right, item->rcItem.bottom};
                 SetBkMode(item->hDC, TRANSPARENT);
                 SetTextColor(item->hDC, state->datasetTabScroll == 0
-                    ? Workflow::WorkspaceUI::DisabledText
-                    : Workflow::WorkspaceUI::Text);
+                    ? Workflow::WorkspaceUI::Current::DisabledText
+                    : Workflow::WorkspaceUI::Current::Text);
                 DrawTextW(item->hDC, L"\u2039", -1, &left,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 SetTextColor(item->hDC, state->datasetTabScroll == maximum
-                    ? Workflow::WorkspaceUI::DisabledText
-                    : Workflow::WorkspaceUI::Text);
+                    ? Workflow::WorkspaceUI::Current::DisabledText
+                    : Workflow::WorkspaceUI::Current::Text);
                 DrawTextW(item->hDC, L"\u203a", -1, &right,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 const std::string& active = state->values.datasetChartMapping.
@@ -10165,16 +10166,16 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                         static_cast<std::size_t>(index)];
                     const bool selected = option.stableIdentity == active;
                     HBRUSH brush = CreateSolidBrush(selected
-                        ? Workflow::WorkspaceUI::Accent
-                        : Workflow::WorkspaceUI::Input);
+                        ? Workflow::WorkspaceUI::Current::Accent
+                        : Workflow::WorkspaceUI::Current::Input);
                     FillRect(item->hDC, &tab, brush);
                     DeleteObject(brush);
                     HBRUSH border = CreateSolidBrush(
-                        Workflow::WorkspaceUI::ControlBorder);
+                        Workflow::WorkspaceUI::Current::ControlBorder);
                     FrameRect(item->hDC, &tab, border);
                     DeleteObject(border);
                     SetTextColor(item->hDC, selected ? RGB(255, 255, 255)
-                        : Workflow::WorkspaceUI::Text);
+                        : Workflow::WorkspaceUI::Current::Text);
                     DrawTextW(item->hDC, option.displayName.c_str(), -1, &tab,
                         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
@@ -10202,7 +10203,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     ? SelectObject(frame, bitmap) : nullptr;
                 HDC target = frame && bitmap ? frame : item->hDC;
                 RECT targetRect{0, 0, width, height};
-                HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Background);
+                HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Background);
                 FillRect(target, &targetRect, brush);
                 DeleteObject(brush);
                 WorkflowProjectionPageValues values = state->values;
@@ -10220,7 +10221,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                         diagnostic = Tr(L"Preview is unavailable for the current settings.",
                             L"\u76ee\u524d\u8a2d\u5b9a\u7121\u6cd5\u7522\u751f\u9810\u89bd\u3002");
                     SetBkMode(target, TRANSPARENT);
-                    SetTextColor(target, Workflow::WorkspaceUI::Error);
+                    SetTextColor(target, Workflow::WorkspaceUI::Current::Error);
                     RECT messageRect = targetRect;
                     const int inset = Scale(window, 18);
                     InflateRect(&messageRect, -inset, -inset);
@@ -10248,7 +10249,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     state->values.functionPreviewInteractionValid =
                         values.functionPreviewInteractionValid;
                 }
-                brush = CreateSolidBrush(Workflow::WorkspaceUI::ControlBorder);
+                brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::ControlBorder);
                 FrameRect(target, &targetRect, brush);
                 DeleteObject(brush);
                 if (frame && bitmap)

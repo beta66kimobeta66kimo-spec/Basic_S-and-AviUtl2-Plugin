@@ -118,6 +118,7 @@ struct DatasetDelimitedExportOptions
     std::string missingToken = "<missing>";
     std::string undefinedToken = "<undefined>";
     std::string absentToken = "<absent>";
+    bool includeHeaders = true;
 };
 
 enum class DatasetDelimitedExportStatus

@@ -273,6 +273,22 @@ int main()
         TestStageResolutionComparisonAndHistory();
         TestDelimitedSerializationAndSafeWrite();
         TestGroupedExportAndFailureContracts();
+        {
+            DataModel::TypedDataset exact;
+            exact.columns={{"integer","Integer",DataModel::DatasetColumnRole::Value,DataModel::DatasetValueType::Int64},
+                {"flag","Flag",DataModel::DatasetColumnRole::Value,DataModel::DatasetValueType::Boolean}};
+            exact.rows={{1,{DataModel::DatasetCell::Integer(9007199254740993LL),DataModel::DatasetCell::Boolean(false)}}};
+            std::string bytes;
+            assert(DataModel::SerializeDatasetDelimited(exact,{},bytes).IsSuccess());
+            assert(bytes.find("9007199254740993,false")!=std::string::npos);
+            DataModel::DatasetDelimitedExportOptions clipboard;
+            clipboard.format=DataModel::DatasetDelimitedFormat::Tsv;clipboard.includeHeaders=false;
+            assert(DataModel::SerializeDatasetDelimited(exact,clipboard,bytes).IsSuccess());
+            assert(bytes=="9007199254740993\tfalse\r\n");
+            exact.rows[0].cells[0]=DataModel::DatasetCell::Invalid("raw");
+            const auto refused=DataModel::SerializeDatasetDelimited(exact,{},bytes);
+            assert(!refused.IsSuccess() && !refused.diagnostic.empty() && bytes.empty());
+        }
         std::cout << "DatasetPipelineWorkspaceTests passed\n";
     }
     catch (const std::exception& error)

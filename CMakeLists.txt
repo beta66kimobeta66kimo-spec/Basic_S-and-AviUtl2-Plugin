@@ -15,6 +15,7 @@ set(BASIC_S_COMPOSITE_TRANSPORT_STAGE "0" CACHE STRING
 # first extraction: Formal/UI may still compile additional legacy source lists,
 # but both consume the same EditorState validation and public Core boundary.
 set(BASIC_S_CORE_SOURCES
+    src/MindMap/MindMapDocument.cpp
     src/Application/DocumentSession.cpp
     src/Application/EditorApplicationServices.cpp
     src/Application/DatasetRegistry.cpp
@@ -115,8 +116,13 @@ set(BASIC_S_CORE_SOURCES
     src/MatrixOperation.cpp
     src/TypedDataset.cpp
     src/DatasetStatistics.cpp
+    src/StatisticalEngine.cpp
     src/DataTransformationPipeline.cpp
+    src/DatasetRelationalTransform.cpp
     src/StatisticalInference.cpp
+    src/ProbabilityModel.cpp
+    src/ResearchFormula.cpp
+    src/Application/FormulaTransaction.cpp
     src/StatisticalRegression.cpp
     src/ExploratoryStatistics.cpp
     src/ResolvedAnalysisData.cpp
@@ -166,6 +172,7 @@ set(BASIC_S_CORE_SOURCES
     src/Workflow/MatrixWorkflowNode.cpp
     src/Workflow/MatrixSourceWorkflowNode.cpp
     src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/DatasetAnalysisWorkflowNode.cpp
     src/Workflow/HeatmapWorkflowNode.cpp
     src/Workflow/RelationSamplingWorkflowNode.cpp
     src/Workflow/UniversalVisualTransition.cpp
@@ -194,11 +201,13 @@ set_source_files_properties(src/UIPlugin/Localization.cpp PROPERTIES COMPILE_OPT
 # only Win32 lifetime/presentation and consumes the same Core chart geometry
 # through the host-neutral rendering contract.
 add_executable(BasicSStandalone WIN32
+    src/Standalone/MindMapWindow.cpp
     src/Standalone/BasicSMain.cpp
     src/Standalone/StandaloneChartGallery.cpp
     src/Standalone/StandaloneInferenceDialog.cpp
     src/Standalone/StandaloneDatasetManagerDialog.cpp
       src/Standalone/StandaloneDatasetTableEditorDialog.cpp
+      src/Standalone/DataWorkspace.cpp
     src/Standalone/StandalonePresentationDialog.cpp
     src/Standalone/StandaloneParametricControls.cpp
     src/Standalone/StandaloneImportDialog.cpp
@@ -212,6 +221,7 @@ add_executable(BasicSStandalone WIN32
     src/Standalone/StandaloneSvgRenderBackend.cpp
     src/Standalone/WorkflowFrameRenderer.cpp
     src/UIPlugin/WorkflowWindow.cpp
+    src/UIPlugin/WorkflowDatasetAnalysisDialog.cpp
     src/UIPlugin/WorkflowProjectionPageWindow.cpp
     src/UIPlugin/CompositeEditorWindow.cpp
     src/UIPlugin/MatrixEditorWindow.cpp
@@ -258,6 +268,7 @@ target_link_libraries(BasicSStandalone PRIVATE
     msimg32
     windowscodecs
     uxtheme
+    dwmapi
     ole32
     uuid)
 set_target_properties(BasicSStandalone PROPERTIES OUTPUT_NAME "BasicS")
@@ -382,6 +393,7 @@ add_library(DataVisualization SHARED
     src/Workflow/MatrixWorkflowNode.cpp
     src/Workflow/MatrixSourceWorkflowNode.cpp
     src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/DatasetAnalysisWorkflowNode.cpp
     src/Workflow/HeatmapWorkflowNode.cpp
     src/Workflow/RelationSamplingWorkflowNode.cpp
     src/Workflow/UniversalVisualTransition.cpp
@@ -443,6 +455,7 @@ add_library(DataVisualizationUI SHARED
     src/UIPlugin/WindowClient.cpp
     src/UIPlugin/PR61HotfixDiagnostics.cpp
     src/UIPlugin/WorkflowWindow.cpp
+    src/UIPlugin/WorkflowDatasetAnalysisDialog.cpp
     src/UIPlugin/WorkflowProjectionPageWindow.cpp
     src/UIPlugin/CompositeEditorWindow.cpp
     src/UIPlugin/FunctionEditorWindow.cpp
@@ -556,6 +569,7 @@ add_library(DataVisualizationUI SHARED
     src/Workflow/MatrixWorkflowNode.cpp
     src/Workflow/MatrixSourceWorkflowNode.cpp
     src/Workflow/DataWorkflowNode.cpp
+    src/Workflow/DatasetAnalysisWorkflowNode.cpp
     src/Workflow/RelationSamplingWorkflowNode.cpp
     src/Workflow/HeatmapWorkflowNode.cpp
     src/MatrixImport.cpp
@@ -577,6 +591,7 @@ target_link_libraries(DataVisualizationUI PRIVATE
     ole32
     windowscodecs
     msimg32
+    uxtheme
 )
 
 set_source_files_properties(src/UIPlugin/WorkflowProjectionPageWindow.cpp
@@ -611,6 +626,21 @@ add_custom_target(DeployDataVisualization
 include(CTest)
 
 if(BUILD_TESTING)
+    add_executable(MindMapDocumentTests tests/MindMapDocumentTests.cpp)
+    target_link_libraries(MindMapDocumentTests PRIVATE BasicSCore)
+    target_include_directories(MindMapDocumentTests PRIVATE include)
+    add_test(NAME MindMapDocumentTests COMMAND MindMapDocumentTests)
+
+    add_executable(MindMapWindowRuntimeTests
+        tests/MindMapWindowRuntimeTests.cpp
+        src/Standalone/MindMapWindow.cpp)
+    target_include_directories(MindMapWindowRuntimeTests PRIVATE include)
+    target_compile_definitions(MindMapWindowRuntimeTests PRIVATE
+        UNICODE _UNICODE BASICS_MINDMAP_RUNTIME_TESTING)
+    target_link_libraries(MindMapWindowRuntimeTests PRIVATE
+        BasicSCore BasicSLocalization comctl32 user32 gdi32 comdlg32 shell32
+        msimg32 windowscodecs ole32 uxtheme dwmapi)
+    add_test(NAME MindMapWindowRuntimeTests COMMAND MindMapWindowRuntimeTests)
     add_executable(MatrixIOIntegrationTests
         tests/MatrixIOIntegrationTests.cpp
         src/MatrixImport.cpp
@@ -638,6 +668,9 @@ if(BUILD_TESTING)
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/DatasetAnalysisWorkflowNode.cpp
+        src/DataTransformationPipeline.cpp
+        src/DatasetRelationalTransform.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
         src/Workflow/RelationSamplingWorkflowNode.cpp
         src/FunctionExpression.cpp
@@ -732,6 +765,9 @@ if(BUILD_TESTING)
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/DatasetAnalysisWorkflowNode.cpp
+        src/DataTransformationPipeline.cpp
+        src/DatasetRelationalTransform.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
         src/Workflow/RelationSamplingWorkflowNode.cpp
         src/FunctionExpression.cpp
@@ -849,6 +885,9 @@ if(BUILD_TESTING)
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/DatasetAnalysisWorkflowNode.cpp
+        src/DataTransformationPipeline.cpp
+        src/DatasetRelationalTransform.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
         src/Workflow/RelationSamplingWorkflowNode.cpp
         src/FunctionExpression.cpp
@@ -965,6 +1004,9 @@ if(BUILD_TESTING)
         src/Workflow/MatrixWorkflowNode.cpp
         src/Workflow/MatrixSourceWorkflowNode.cpp
         src/Workflow/DataWorkflowNode.cpp
+        src/Workflow/DatasetAnalysisWorkflowNode.cpp
+        src/DataTransformationPipeline.cpp
+        src/DatasetRelationalTransform.cpp
         src/Workflow/HeatmapWorkflowNode.cpp
         src/Workflow/RelationSamplingWorkflowNode.cpp
         src/FunctionExpression.cpp
@@ -1378,7 +1420,7 @@ if(BUILD_TESTING)
     add_executable(StandaloneWorkspaceUITests
         tests/StandaloneWorkspaceUITests.cpp)
     target_link_libraries(StandaloneWorkspaceUITests PRIVATE BasicSCore BasicSLocalization)
-    target_link_libraries(StandaloneWorkspaceUITests PRIVATE user32 comctl32)
+    target_link_libraries(StandaloneWorkspaceUITests PRIVATE user32 comctl32 uxtheme)
     target_include_directories(StandaloneWorkspaceUITests PRIVATE include)
     add_test(NAME StandaloneWorkspaceUITests COMMAND StandaloneWorkspaceUITests)
 
@@ -1582,6 +1624,18 @@ if(BUILD_TESTING)
     target_link_libraries(DatasetStatisticsTests PRIVATE BasicSCore)
     target_include_directories(DatasetStatisticsTests PRIVATE include)
     add_test(NAME DatasetStatisticsTests COMMAND DatasetStatisticsTests)
+    add_executable(StatisticalEngineTests tests/StatisticalEngineTests.cpp)
+    add_executable(ProbabilityModelTests tests/ProbabilityModelTests.cpp)
+    target_link_libraries(ProbabilityModelTests PRIVATE BasicSCore)
+    target_include_directories(ProbabilityModelTests PRIVATE include)
+    add_test(NAME ProbabilityModelTests COMMAND ProbabilityModelTests)
+    target_link_libraries(StatisticalEngineTests PRIVATE BasicSCore)
+    target_include_directories(StatisticalEngineTests PRIVATE include)
+    add_test(NAME StatisticalEngineTests COMMAND StatisticalEngineTests)
+
+    add_executable(DataTaskExecutorTests tests/DataTaskExecutorTests.cpp)
+    target_include_directories(DataTaskExecutorTests PRIVATE include)
+    add_test(NAME DataTaskExecutorTests COMMAND DataTaskExecutorTests)
 
     add_executable(DataTransformationPipelineTests
         tests/DataTransformationPipelineTests.cpp)
@@ -1589,6 +1643,13 @@ if(BUILD_TESTING)
     target_include_directories(DataTransformationPipelineTests PRIVATE include)
     add_test(NAME DataTransformationPipelineTests
         COMMAND DataTransformationPipelineTests)
+
+    add_executable(DatasetRelationalTransformTests
+        tests/DatasetRelationalTransformTests.cpp)
+    target_link_libraries(DatasetRelationalTransformTests PRIVATE BasicSCore)
+    target_include_directories(DatasetRelationalTransformTests PRIVATE include)
+    add_test(NAME DatasetRelationalTransformTests
+        COMMAND DatasetRelationalTransformTests)
 
     add_executable(TransformationDialogLayoutTests
         tests/TransformationDialogLayoutTests.cpp)
@@ -1612,6 +1673,32 @@ if(BUILD_TESTING)
     target_link_libraries(DatasetRegistryTests PRIVATE BasicSCore)
     target_include_directories(DatasetRegistryTests PRIVATE include)
     add_test(NAME DatasetRegistryTests COMMAND DatasetRegistryTests)
+    add_executable(PhaseGPublicDataTests tests/PhaseGPublicDataTests.cpp)
+    add_executable(DatasetTextCleanupTests tests/DatasetTextCleanupTests.cpp)
+    target_link_libraries(DatasetTextCleanupTests PRIVATE BasicSCore)
+    target_include_directories(DatasetTextCleanupTests PRIVATE include)
+    add_test(NAME DatasetTextCleanupTests COMMAND DatasetTextCleanupTests)
+    add_executable(PhaseGHistoryBenchmark EXCLUDE_FROM_ALL
+        docs/research/benchmarks/phase_g/history_evidence.cpp)
+    target_link_libraries(PhaseGHistoryBenchmark PRIVATE BasicSCore psapi)
+    target_include_directories(PhaseGHistoryBenchmark PRIVATE include)
+    add_executable(PhaseGImportBenchmark EXCLUDE_FROM_ALL docs/research/benchmarks/phase_g/import_evidence.cpp)
+    target_link_libraries(PhaseGImportBenchmark PRIVATE BasicSCore psapi)
+    target_include_directories(PhaseGImportBenchmark PRIVATE include)
+    add_executable(PhaseGCrossWorkspaceEvidence EXCLUDE_FROM_ALL docs/research/benchmarks/phase_g/cross_workspace_evidence.cpp)
+    target_link_libraries(PhaseGCrossWorkspaceEvidence PRIVATE BasicSCore)
+    target_include_directories(PhaseGCrossWorkspaceEvidence PRIVATE include)
+    target_link_libraries(PhaseGPublicDataTests PRIVATE BasicSCore)
+    target_include_directories(PhaseGPublicDataTests PRIVATE include)
+    add_test(NAME PhaseGPublicDataTests COMMAND PhaseGPublicDataTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/research/benchmarks/public_data")
+
+    add_executable(DatasetManagerPresentationTests
+        tests/DatasetManagerPresentationTests.cpp)
+    target_link_libraries(DatasetManagerPresentationTests PRIVATE BasicSCore)
+    target_include_directories(DatasetManagerPresentationTests PRIVATE include)
+    add_test(NAME DatasetManagerPresentationTests
+        COMMAND DatasetManagerPresentationTests)
 
     add_executable(ExploratoryStatisticsTests
         tests/ExploratoryStatisticsTests.cpp)
@@ -1744,4 +1831,23 @@ if(BUILD_TESTING)
     target_compile_options(MatrixCalculationSequenceTests PRIVATE /utf-8)
     add_test(NAME MatrixCalculationSequenceTests
         COMMAND MatrixCalculationSequenceTests)
+
+    # Legacy test executables use assert for execution as well as validation.
+    # Keep those checks active in optimized regression builds; production
+    # targets retain their normal NDEBUG/optimization settings.
+    get_property(basic_s_validation_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(basic_s_validation_target IN LISTS basic_s_validation_targets)
+        if(basic_s_validation_target MATCHES "Tests$")
+            if(MSVC)
+                target_compile_options(${basic_s_validation_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:/UNDEBUG>")
+            else()
+                target_compile_options(${basic_s_validation_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-UNDEBUG>")
+            endif()
+        endif()
+    endforeach()
+endif()
+
+if(BASIC_S_NATIVE_PROBE)
+    set_target_properties(BasicSStandalone PROPERTIES OUTPUT_NAME "BasicSNativeProbe")
+    set_property(SOURCE src/Standalone/BasicSMain.cpp src/Standalone/StandaloneImportDialog.cpp APPEND PROPERTY COMPILE_DEFINITIONS BASIC_S_NATIVE_PROBE)
 endif()

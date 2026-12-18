@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>Basic_S · ICIA / Dashboard</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 'Segoe UI','Microsoft JhengHei',sans-serif;background:#201e28;color:#f4effb;--p:#2d2a37;--t:#292733;--l:#484553;--a:#d0acf2;--m:#bdb7ca;--g:#8dd7c5;--s:#59476c}
+body.light{background:#eeecf4;color:#302839;--p:#fcfafc;--t:#f5f3f9;--l:#dcd3e3;--a:#724492;--m:#665775;--g:#216c6c;--s:#e3d7f0}
+header,nav,footer,.row{display:flex;align-items:center;gap:10px}header,footer{padding:12px 18px;background:var(--p)}nav{padding:10px 14px}button,input{border:1px solid var(--l);color:inherit;background:var(--t);font:inherit;border-radius:6px;padding:7px 12px}button{cursor:pointer;transition:background .14s}button:hover,button:focus,input:focus{border-color:var(--a)}button:active{background:var(--s)}button.on{background:var(--s);border-color:var(--a)}input{width:90px}small,footer{font-size:14px;color:var(--m)}b{font-size:17px}.fill{flex:1}main{display:grid;grid-template-columns:200px minmax(680px,1fr) 266px;gap:10px;padding:0 12px 12px;height:calc(100vh - 180px);min-height:660px}aside,article{padding:15px;background:var(--p);border:1px solid var(--l);border-radius:10px;overflow:auto}aside button{display:block;margin:10px 0;width:100%;text-align:left}aside .row{margin:10px 0;justify-content:space-between}hr{margin:18px 0;border:none;border-bottom:1px solid var(--l)}#canvas{position:relative;background-image:radial-gradient(var(--l) 1px,transparent 1px);background-size:16px 16px;overflow:auto}article{position:absolute;resize:both;min-width:260px;min-height:165px}article:first-child{border-color:var(--a);min-width:530px;min-height:350px}h3{font-size:16px;cursor:move;user-select:none;margin:0 0 6px;touch-action:none}svg{display:block;width:100%;height:calc(100% - 46px);cursor:crosshair}text{fill:var(--m);font:14px 'Segoe UI'}table{width:100%;text-align:right;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--l)}td:first-child,th:first-child{text-align:left}.metric{color:var(--g);font-size:36px;padding:8px 0}#markers button{font-variant-numeric:tabular-nums;color:var(--a)}@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<header><b>Basic_S　／　研究工作區</b><small>設計原型　·　示意資料</small><span class="fill"></span><button onclick="document.body.classList.toggle('light')">◐　主題</button><button onclick="layout()">重設布局</button></header>
+<nav><small>工作模式　／　Dashboard</small><button class="on">⌖　座標探查</button><button onclick="historyBack()">↶　復原標記</button><button onclick="addRatio()">＋　比例標記</button><span class="fill"></span><small>拖曳標題移動　·　拖曳右下角縮放　·　16 px 吸附</small></nav>
+<main><aside><b>研究頁面</b><button class="on">01　半衰期模型</button><hr><small>頁面內容</small><p>∿　衰減曲線</p><p>▦　條件交點</p><p>Σ　半衰期</p><hr><b>模型參數</b><div class="row">N₀ <input id="base" value="100" type="number" min="1"></div><div class="row">t½ <input id="half" value="1" type="number" step=".25" min=".25"></div><small>修改參數後，比例標記依模型重新定位。固定點保留原始座標。</small></aside>
+<div id="canvas">
+<article><h3>01　衰減曲線　　　 <small>N(t) = N₀ · 2⁻ᵗ⁄ʰ</small></h3>
+<svg id="chart" viewBox="0 0 680 320" tabindex="0" aria-label="精確函數探查"><g id="axes"></g><path id="curve" stroke="var(--g)" stroke-width="3" fill="none"/><g id="pins"></g><g id="cursor"></g></svg>
+<small id="feedback">移動滑鼠探查，點擊固定座標。</small></article>
+<article><h3>02　條件交點</h3><table><thead><tr><th>比例</th><th>時間</th><th>剩餘量</th></tr></thead><tbody id="results"></tbody></table></article>
+<article><h3>03　半衰期</h3><div class="metric" id="metric"></div><small>每經過一個半衰期，剩餘量減半。</small></article>
+</div>
+<aside><b>座標探查</b><p><small>解析函數　·　時間 ≥ 0</small></p><div class="row">X　時間<input id="time" value="1.5" type="number" step=".1"></div><button onclick="inspect(+time.value)">X → Y　求值</button><div class="row">Y　剩餘量<input id="amount" value="35.355" type="number"></div><button onclick="inspect(H*Math.log2(N/+amount.value))">Y → X　解析反解</button><button class="on" onclick="pin()">＋　固定目前座標</button><hr><b>標記管理</b><p><small>點擊移除　／　圖表聚焦按 M 固定</small></p><div id="markers"></div></aside></main>
+<footer><span id="status">Live　·　精確函數</span><span class="fill"></span>設計審查　／　未連接專案資料</footer>
+<script>
+let H=1,N=100,X=1.5,marks=[{r:1},{r:2},{r:3}],undo=[];
+function layout(){let w=canvas.clientWidth-32,h=canvas.clientHeight-48,s=Math.round(h*.65);
+[...canvas.children].forEach((a,i)=>Object.assign(a.style,{left:(i===2?32+Math.floor(w*.56):16)+'px',top:(i?s+32:16)+'px',width:(i?i===1?Math.floor(w*.56):w-Math.floor(w*.56)-16:w)+'px',height:(i?h-s:s)+'px'}))}
+for(let h of document.querySelectorAll('h3')){let a=h.parentNode;h.onpointerdown=e=>{h.setPointerCapture(e.pointerId);let x=e.clientX-a.offsetLeft,y=e.clientY-a.offsetTop;h.onpointermove=p=>{a.style.left=Math.max(0,16*Math.round((p.clientX-x)/16))+'px';a.style.top=Math.max(0,16*Math.round((p.clientY-y)/16))+'px'}};h.onlostpointercapture=()=>h.onpointermove=null}
+const xp=x=>55+590*x/(4*H),yp=y=>275-245*y/N,F=x=>N*2**(-x/H),fmt=x=>+x.toFixed(4);
+function cross(x,y,color){let u=xp(x),v=yp(y);return '<path d="M55 '+v+'H'+u+'V275" stroke="'+color+'" stroke-dasharray="5 5" fill="none"/><circle cx="'+u+'" cy="'+v+'" r="5" fill="'+color+'"/>'}
+function inspect(x){if(!(x>=0&&x<=4*H)){cursor.innerHTML='';X=NaN;feedback.textContent='可見範圍內無交點';return}
+X=x;let y=F(x);cursor.innerHTML=cross(x,y,'var(--g)');time.value=fmt(x);amount.value=fmt(y);feedback.textContent='精確函數　X = '+fmt(x)+'　 Y = '+fmt(y)}
+function redraw(){
+if(!(+half.value>=.25&&+half.value<=1e6&&+base.value>=1&&+base.value<=1e10)){document.getElementById("status").textContent='參數無效，保留上一次有效預覽';return}
+N=+base.value;H=+half.value;metric.textContent=H+' h';document.getElementById("status").textContent='Live　·　精確函數';
+curve.setAttribute('d',Array.from({length:201},(_,i)=>(i?'L':'M')+xp(i*H/50)+' '+yp(F(i*H/50))).join(' '));
+axes.innerHTML=[0,1,2,3,4].map(i=>'<path d="M55 '+yp(N*i/4)+'H645" stroke="var(--l)"/><text x="8" y="'+(5+yp(N*i/4))+'">'+fmt(i*N/4)+'</text><text text-anchor="middle" x="'+xp(i*H)+'" y="301">'+['0','t½','2t½','3t½','4t½'][i]+'</text>').join('');
+pins.innerHTML=results.innerHTML=markers.innerHTML='';
+marks.forEach((m,i)=>{let x=m.r?m.r*H:m.x,y=m.r?F(x):m.y;let title=m.r?'1 / '+2**m.r:'固定點';
+if(x<=4*H&&y<=N)pins.innerHTML+=cross(x,y,'var(--a)');else title+='（範圍外）';
+results.innerHTML+='<tr><td>'+title+'</td><td>'+fmt(x)+'</td><td>'+fmt(y)+'</td></tr>';
+let b=document.createElement('button');b.textContent=title+'　·　'+fmt(y)+'　×';b.onclick=()=>{undo.push(marks.slice());marks.splice(i,1);redraw()};markers.append(b)});inspect(X)}
+function historyBack(){if(undo.length){marks=undo.pop();redraw()}}
+function addRatio(){let r=[1,2,3,4].find(k=>!marks.some(m=>m.r===k));if(r){undo.push(marks.slice());marks.push({r});redraw()}}
+function pin(){if(Number.isFinite(X)){undo.push(marks.slice());marks.push({x:X,y:F(X)});redraw()}}
+chart.onpointermove=e=>{let p=new DOMPoint(e.clientX,e.clientY).matrixTransform(chart.getScreenCTM().inverse());inspect((p.x-55)*4*H/590)};
+chart.onclick=pin;chart.onkeydown=e=>{if(!e.isComposing&&!e.repeat&&e.key==='m')pin()};base.onchange=half.onchange=redraw;layout();redraw()
+</script></html>

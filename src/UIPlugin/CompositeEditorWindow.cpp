@@ -1,3 +1,4 @@
+#include "Workflow/WorkspaceAppearance.h"
 #include "CompositeEditorWindow.h"
 #include "WorkflowWindow.h"
 
@@ -707,7 +708,7 @@ void ShowMenu(HWND window, State& state, const ConnectionId& connection,
     }
     AppendMenuW(menu, MF_STRING, kToggleVisible,
         GetString(element->visible ? UIStringKey::HideVisual : UIStringKey::ShowVisual).data());
-    const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+    const int command = Workflow::WorkspaceUI::Native::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
         screen.x, screen.y, 0, window, nullptr);
     DestroyMenu(menu);
     const NodeId source = element->sourceVisualNodeId;
@@ -872,15 +873,15 @@ void DrawDarkButton(const DRAWITEMSTRUCT& item)
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool hovered = (item.itemState & ODS_HOTLIGHT) != 0;
-    const COLORREF fill = disabled ? WorkspaceUI::ControlBackground :
-        pressed ? WorkspaceUI::Pressed : hovered ? WorkspaceUI::Hover :
-        WorkspaceUI::ControlBackground;
+    const COLORREF fill = disabled ? WorkspaceUI::Current::ControlBackground :
+        pressed ? WorkspaceUI::Current::Pressed : hovered ? WorkspaceUI::Current::Hover :
+        WorkspaceUI::Current::ControlBackground;
     const HBRUSH brush = CreateSolidBrush(fill);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
     const HPEN pen = CreatePen(PS_SOLID, 1,
-        (item.itemState & ODS_FOCUS) ? WorkspaceUI::Accent :
-        WorkspaceUI::ControlBorder);
+        (item.itemState & ODS_FOCUS) ? WorkspaceUI::Current::Accent :
+        WorkspaceUI::Current::ControlBorder);
     const HGDIOBJ oldPen = SelectObject(item.hDC, pen);
     const HGDIOBJ oldBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
     Rectangle(item.hDC, item.rcItem.left, item.rcItem.top,
@@ -892,8 +893,8 @@ void DrawDarkButton(const DRAWITEMSTRUCT& item)
     GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
     RECT textRect = item.rcItem;
     SetBkMode(item.hDC, TRANSPARENT);
-    SetTextColor(item.hDC, disabled ? WorkspaceUI::DisabledText :
-        WorkspaceUI::Text);
+    SetTextColor(item.hDC, disabled ? WorkspaceUI::Current::DisabledText :
+        WorkspaceUI::Current::Text);
     DrawTextW(item.hDC, text, -1, &textRect,
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     if ((item.itemState & ODS_FOCUS) != 0 && !disabled)
@@ -1010,7 +1011,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         state->alignVCenterButton = createButton(kAlignVerticalCenter,
             UIStringKey::AlignVerticalCenter);
         state->alignBottomButton = createButton(kAlignBottom, UIStringKey::AlignBottom);
-        state->editBrush = CreateSolidBrush(WorkspaceUI::Input);
+        state->editBrush = CreateSolidBrush(WorkspaceUI::Current::Input);
         const HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
         for (const HWND control : {state->fitButton, state->view100Button,
             state->zoomOutButton, state->zoomInButton, state->centerButton,
@@ -1063,8 +1064,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             const HDC dc = reinterpret_cast<HDC>(wParam);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam))
-                ? WorkspaceUI::Text : WorkspaceUI::DisabledText);
-            SetDCBrushColor(dc, WorkspaceUI::Panel);
+                ? WorkspaceUI::Current::Text : WorkspaceUI::Current::DisabledText);
+            SetDCBrushColor(dc, WorkspaceUI::Current::Panel);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         break;
@@ -1073,8 +1074,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         {
             const HDC dc = reinterpret_cast<HDC>(wParam);
             SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam))
-                ? WorkspaceUI::Text : WorkspaceUI::DisabledText);
-            SetBkColor(dc, WorkspaceUI::Input);
+                ? WorkspaceUI::Current::Text : WorkspaceUI::Current::DisabledText);
+            SetBkColor(dc, WorkspaceUI::Current::Input);
             return reinterpret_cast<LRESULT>(state->editBrush);
         }
         break;

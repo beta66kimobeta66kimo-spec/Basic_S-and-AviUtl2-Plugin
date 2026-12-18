@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "Cite this software together with the executable SHA-256, analysis method and version used."
+title: "Basic_S"
+type: software
+authors:
+  - name: "Basic_S contributors"
+abstract: "Desktop statistical analysis, data processing and scientific visualization."
+keywords: [statistics, visualization]

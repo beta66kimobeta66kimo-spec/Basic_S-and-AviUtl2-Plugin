@@ -1,4 +1,6 @@
 #include "DatasetChartAdapter.h"
+#include "DatasetInspection.h"
+#include "ValidatedChartInput.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +40,7 @@ std::string ProvenanceSeriesId(const DatasetRow& row)
 
 std::string NumericGroupId(const DatasetCell& cell)
 {
+    if(const auto integer=cell.IntegerValue())return "group."+std::to_string(*integer);
     std::ostringstream stream;
     stream.precision(17);
     stream << cell.value;
@@ -51,7 +54,7 @@ bool AcceptsRole(DatasetChartMappingRole role, DatasetValueType type) noexcept
     case DatasetChartMappingRole::X:
     case DatasetChartMappingRole::Y:
     case DatasetChartMappingRole::Value:
-        return type == DatasetValueType::Numeric;
+        return IsAnalyticalNumeric(type);
     case DatasetChartMappingRole::Category:
     case DatasetChartMappingRole::Facet:
         return type == DatasetValueType::Categorical ||
@@ -60,7 +63,7 @@ bool AcceptsRole(DatasetChartMappingRole role, DatasetValueType type) noexcept
     case DatasetChartMappingRole::Series:
         // Numeric group IDs remain supported for legacy mappings. New typed
         // mappings can preserve category/ordinal identity without coercion.
-        return type == DatasetValueType::Numeric ||
+        return IsAnalyticalNumeric(type) ||
             type == DatasetValueType::Categorical ||
             type == DatasetValueType::Ordinal;
     case DatasetChartMappingRole::Time:
@@ -92,8 +95,13 @@ std::string ColumnDisplayName(const TypedDataset& dataset,
 DatasetChartMappingValidation ValidateDatasetChartMapping(
     const TypedDataset& dataset, const DatasetChartMapping& mapping)
 {
+    return Detail::ValidatedChartInput(dataset).Validate(mapping);
+}
+
+DatasetChartMappingValidation Detail::ValidatedChartInput::Validate(const DatasetChartMapping& mapping) const
+{
     DatasetChartMappingValidation result;
-    if (!dataset.IsValid())
+    if (!valid)
     {
         result.diagnostic = "Dataset is invalid.";
         return result;
@@ -181,6 +189,12 @@ DatasetChartMappingValidation ValidateDatasetChartMapping(
                 "Choose a column whose physical type is compatible with this role.";
             return result;
         }
+        if(dataset.columns[*column].valueType==DatasetValueType::Int64 &&
+            (binding.role==DatasetChartMappingRole::X || binding.role==DatasetChartMappingRole::Y || binding.role==DatasetChartMappingRole::Value))
+            for(const auto& row:dataset.rows)if(row.cells[*column].status==DatasetCellStatus::Finite && !ExactNumericProjection(row.cells[*column]))
+            {result.status=DatasetChartMappingValidationStatus::IncompatibleColumn;
+             result.diagnostic="Selected Int64 column exceeds exact Float64 rendering range.";
+             result.conflictingColumnId=binding.columnId;return result;}
         if (!exact.emplace(binding.role, binding.columnId).second)
         {
             result.status = DatasetChartMappingValidationStatus::DuplicateColumnSelection;
@@ -222,7 +236,7 @@ DatasetChartMappingValidation ValidateDatasetChartMapping(
             return result;
         }
         const auto type = dataset.columns[*dimension].valueType;
-        if (type != DatasetValueType::Numeric &&
+        if (!IsAnalyticalNumeric(type) && type != DatasetValueType::Boolean &&
             type != DatasetValueType::Categorical &&
             type != DatasetValueType::Ordinal &&
             type != DatasetValueType::Temporal &&
@@ -381,9 +395,9 @@ DatasetChartAdaptation AdaptDatasetForChart(const TypedDataset& dataset,
         result.diagnostic = "Selected group column no longer exists.";
         return result;
     }
-    if (dataset.columns[*x].valueType != DatasetValueType::Numeric ||
-        dataset.columns[*y].valueType != DatasetValueType::Numeric ||
-        (group && dataset.columns[*group].valueType != DatasetValueType::Numeric))
+    if (!IsAnalyticalNumeric(dataset.columns[*x].valueType) ||
+        !IsAnalyticalNumeric(dataset.columns[*y].valueType) ||
+        (group && !IsAnalyticalNumeric(dataset.columns[*group].valueType)))
     {
         result.status = DatasetChartAdaptationStatus::IncompatibleColumn;
         result.diagnostic = "Chart mapping requires numeric columns.";
@@ -410,10 +424,13 @@ DatasetChartAdaptation AdaptDatasetForChart(const TypedDataset& dataset,
         if (group)
         {
             const DatasetCell& groupCell = row.cells[*group];
-            groupValid = groupCell.HasFiniteValue();
+            groupValid = groupCell.HasFiniteValue() || groupCell.IntegerValue().has_value();
             if (groupValid) series = NumericGroupId(groupCell);
         }
-        if (!groupValid || !xCell.HasFiniteValue() || !yCell.HasFiniteValue())
+        const auto projectedX=ExactNumericProjection(xCell),projectedY=ExactNumericProjection(yCell);
+        if((xCell.IntegerValue()&&!projectedX)||(yCell.IntegerValue()&&!projectedY))
+        {result.status=DatasetChartAdaptationStatus::IncompatibleColumn;result.diagnostic="Int64 exceeds exact Float64 rendering range.";return result;}
+        if (!groupValid || !projectedX || !projectedY)
         {
             finish();
             continue;
@@ -424,7 +441,7 @@ DatasetChartAdaptation AdaptDatasetForChart(const TypedDataset& dataset,
             current.seriesId = series;
             currentSeries = series;
         }
-        current.data.points.push_back({xCell.value, yCell.value});
+        current.data.points.push_back({*projectedX, *projectedY});
         current.sourceRowIds.push_back(row.stableId);
         ++adapted.finitePointCount;
     }

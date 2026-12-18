@@ -32,6 +32,16 @@ WorkflowInstanceStore& WorkflowInstanceStore::operator=(
         relationSamplingInstances_.emplace(id,
             state ? std::make_shared<RelationSamplingNodeState>(*state)
                   : std::shared_ptr<RelationSamplingNodeState>{});
+    datasetTransformationInstances_.clear();
+    for (const auto& [id, state] : other.datasetTransformationInstances_)
+        datasetTransformationInstances_.emplace(id,
+            state ? std::make_shared<DatasetTransformationNodeState>(*state)
+                  : std::shared_ptr<DatasetTransformationNodeState>{});
+    datasetStatisticsInstances_.clear();
+    for (const auto& [id, state] : other.datasetStatisticsInstances_)
+        datasetStatisticsInstances_.emplace(id,
+            state ? std::make_shared<DatasetStatisticsNodeState>(*state)
+                  : std::shared_ptr<DatasetStatisticsNodeState>{});
     return *this;
 }
 
@@ -46,7 +56,11 @@ bool WorkflowInstanceStore::RestorePersistentStateFrom(
         compositeInstances_.size() != source.compositeInstances_.size() ||
         transitionInstances_.size() != source.transitionInstances_.size() ||
         relationSamplingInstances_.size() !=
-            source.relationSamplingInstances_.size())
+            source.relationSamplingInstances_.size() ||
+        datasetTransformationInstances_.size() !=
+            source.datasetTransformationInstances_.size() ||
+        datasetStatisticsInstances_.size() !=
+            source.datasetStatisticsInstances_.size())
         return false;
     const auto sameKeys = [](const auto& left, const auto& right)
     {
@@ -60,7 +74,10 @@ bool WorkflowInstanceStore::RestorePersistentStateFrom(
         !sameKeys(matrixSourceInstances_, source.matrixSourceInstances_) ||
         !sameKeys(compositeInstances_, source.compositeInstances_) ||
         !sameKeys(transitionInstances_, source.transitionInstances_) ||
-        !sameKeys(relationSamplingInstances_, source.relationSamplingInstances_))
+        !sameKeys(relationSamplingInstances_, source.relationSamplingInstances_) ||
+        !sameKeys(datasetTransformationInstances_,
+            source.datasetTransformationInstances_) ||
+        !sameKeys(datasetStatisticsInstances_, source.datasetStatisticsInstances_))
         return false;
 
     dataResources_ = source.dataResources_;
@@ -75,6 +92,20 @@ bool WorkflowInstanceStore::RestorePersistentStateFrom(
     {
         const auto found = source.relationSamplingInstances_.find(id);
         if (!destination || found == source.relationSamplingInstances_.end() ||
+            !found->second) return false;
+        *destination = *found->second;
+    }
+    for (auto& [id, destination] : datasetTransformationInstances_)
+    {
+        const auto found = source.datasetTransformationInstances_.find(id);
+        if (!destination || found == source.datasetTransformationInstances_.end() ||
+            !found->second) return false;
+        *destination = *found->second;
+    }
+    for (auto& [id, destination] : datasetStatisticsInstances_)
+    {
+        const auto found = source.datasetStatisticsInstances_.find(id);
+        if (!destination || found == source.datasetStatisticsInstances_.end() ||
             !found->second) return false;
         *destination = *found->second;
     }
@@ -247,12 +278,38 @@ InstanceStateError WorkflowInstanceStore::RegisterRelationSamplingNode(
     return InstanceStateError::None;
 }
 
+InstanceStateError WorkflowInstanceStore::RegisterDatasetTransformationNode(
+    const NodeId& nodeId, std::shared_ptr<DatasetTransformationNodeState> state)
+{
+    if (!nodeId.IsValid()) return InstanceStateError::InvalidNodeId;
+    if (!state) return InstanceStateError::InvalidData;
+    if (datasetTransformationInstances_.contains(nodeId) ||
+        datasetStatisticsInstances_.contains(nodeId))
+        return InstanceStateError::DuplicateNode;
+    datasetTransformationInstances_.emplace(nodeId, std::move(state));
+    return InstanceStateError::None;
+}
+
+InstanceStateError WorkflowInstanceStore::RegisterDatasetStatisticsNode(
+    const NodeId& nodeId, std::shared_ptr<DatasetStatisticsNodeState> state)
+{
+    if (!nodeId.IsValid()) return InstanceStateError::InvalidNodeId;
+    if (!state) return InstanceStateError::InvalidData;
+    if (datasetTransformationInstances_.contains(nodeId) ||
+        datasetStatisticsInstances_.contains(nodeId))
+        return InstanceStateError::DuplicateNode;
+    datasetStatisticsInstances_.emplace(nodeId, std::move(state));
+    return InstanceStateError::None;
+}
+
 bool WorkflowInstanceStore::RemoveNode(const NodeId& nodeId)
 {
     if (visualInstances_.erase(nodeId) != 0) return true;
     if (compositeInstances_.erase(nodeId) != 0) return true;
     if (transitionInstances_.erase(nodeId) != 0) return true;
     if (relationSamplingInstances_.erase(nodeId) != 0) return true;
+    if (datasetTransformationInstances_.erase(nodeId) != 0) return true;
+    if (datasetStatisticsInstances_.erase(nodeId) != 0) return true;
     const auto source = matrixSourceInstances_.find(nodeId);
     if (source != matrixSourceInstances_.end())
     {
@@ -351,6 +408,20 @@ WorkflowInstanceStore::FindRelationSampling(const NodeId& nodeId) const noexcept
 {
     const auto found = relationSamplingInstances_.find(nodeId);
     return found == relationSamplingInstances_.end() ? nullptr : found->second;
+}
+
+std::shared_ptr<DatasetTransformationNodeState>
+WorkflowInstanceStore::FindDatasetTransformation(const NodeId& nodeId) const noexcept
+{
+    const auto found = datasetTransformationInstances_.find(nodeId);
+    return found == datasetTransformationInstances_.end() ? nullptr : found->second;
+}
+
+std::shared_ptr<DatasetStatisticsNodeState>
+WorkflowInstanceStore::FindDatasetStatistics(const NodeId& nodeId) const noexcept
+{
+    const auto found = datasetStatisticsInstances_.find(nodeId);
+    return found == datasetStatisticsInstances_.end() ? nullptr : found->second;
 }
 
 CompositeNodeState* WorkflowInstanceStore::FindComposite(const NodeId& nodeId) noexcept

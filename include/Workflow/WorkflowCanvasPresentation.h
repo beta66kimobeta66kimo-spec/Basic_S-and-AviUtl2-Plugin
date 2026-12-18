@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Workflow/WorkflowWorkspaceUI.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -258,19 +259,21 @@ struct WorkflowMaximizedBounds
 
 [[nodiscard]] inline WorkflowWindowLayout CalculateWorkflowWindowLayout(
     int clientWidth, int clientHeight, double dpiScale = 1.0,
-    int actionButtonCount = 2) noexcept
+    int actionButtonCount = 2,
+    WorkspaceUI::Density density = WorkspaceUI::Current::density,
+    double inspectorReveal = 1.0) noexcept
 {
     clientWidth = (std::max)(clientWidth, 0);
     clientHeight = (std::max)(clientHeight, 0);
-    const int leftWidth = (std::min)(ScaleWorkflowPixel(dpiScale, 170), clientWidth / 4);
-    const int rightWidth = (std::min)(ScaleWorkflowPixel(dpiScale, 250), clientWidth / 3);
+    const int leftWidth = (std::min)(ScaleWorkflowPixel(dpiScale, density==WorkspaceUI::Density::Compact?164:180), clientWidth / 4);
+    const int rightWidth = static_cast<int>((std::min)(ScaleWorkflowPixel(dpiScale, density==WorkspaceUI::Density::Compact?250:280), clientWidth / 3)*(std::clamp)(inspectorReveal,0.0,1.0));
     const int separator = ScaleWorkflowPixel(dpiScale, 1);
     const int canvasLeft = (std::min)(leftWidth + separator, clientWidth);
     const int canvasRight = (std::max)(canvasLeft, clientWidth - rightWidth - separator);
     const int rightLeft = (std::min)(canvasRight + separator, clientWidth);
     const int sidePadding = ScaleWorkflowPixel(dpiScale, 14);
     const int bottomPadding = ScaleWorkflowPixel(dpiScale, 12);
-    const int buttonHeight = ScaleWorkflowPixel(dpiScale, 30);
+    const int buttonHeight = ScaleWorkflowPixel(dpiScale, WorkspaceUI::ResolveMetrics(density).controlHeight);
     const int buttonGap = ScaleWorkflowPixel(dpiScale, 8);
     const int actionLeft = (std::min)(rightLeft + sidePadding, clientWidth);
     const int actionRight = (std::max)(actionLeft, clientWidth - sidePadding);

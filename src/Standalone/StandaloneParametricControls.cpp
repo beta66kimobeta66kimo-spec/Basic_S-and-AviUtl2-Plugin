@@ -1,3 +1,4 @@
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneParametricControls.h"
 
 #include "Animation/AnimationRefinement.h"
@@ -107,23 +108,23 @@ LRESULT CALLBACK DialProcedure(HWND window,UINT message,WPARAM wParam,LPARAM lPa
     case WM_PAINT:
     {
         PAINTSTRUCT paint{};HDC dc=BeginPaint(window,&paint);RECT r{};GetClientRect(window,&r);
-        const auto bg=Workflow::WorkspaceUI::ControlBackground;
+        const auto bg=Workflow::WorkspaceUI::Current::ControlBackground;
         HBRUSH brush=CreateSolidBrush(bg);FillRect(dc,&r,brush);DeleteObject(brush);
         const int cx=(r.right-r.left)/2,cy=(r.bottom-r.top)/2;
         const int radius=(std::max)(4,(std::min)(cx,cy)-4);
-        HPEN border=CreatePen(PS_SOLID,1,Workflow::WorkspaceUI::Border);
+        HPEN border=CreatePen(PS_SOLID,1,Workflow::WorkspaceUI::Current::Border);
         HGDIOBJ old=SelectObject(dc,border);SelectObject(dc,GetStockObject(NULL_BRUSH));
         Ellipse(dc,cx-radius,cy-radius,cx+radius+1,cy+radius+1);
         constexpr double pi=3.14159265358979323846;
         const double rad=DialAngle(window)*pi/180.0;
-        HPEN accent=CreatePen(PS_SOLID,2,Workflow::WorkspaceUI::Accent);
+        HPEN accent=CreatePen(PS_SOLID,2,Workflow::WorkspaceUI::Current::Accent);
         SelectObject(dc,accent);MoveToEx(dc,cx,cy,nullptr);
         LineTo(dc,cx+static_cast<int>(std::lround(std::cos(rad)*radius)),
             cy-static_cast<int>(std::lround(std::sin(rad)*radius)));
         if (r.right-r.left >= 150 && r.bottom-r.top >= 150)
         {
             SetBkMode(dc,TRANSPARENT);
-            SetTextColor(dc,Workflow::WorkspaceUI::Text);
+            SetTextColor(dc,Workflow::WorkspaceUI::Current::Text);
             RECT label=r;label.left=cx+radius-40;label.right=cx+radius+4;
             label.top=cy-10;label.bottom=cy+10;DrawTextW(dc,L"0 deg",-1,&label,
                 DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -152,11 +153,11 @@ struct AngleEditorState
 };
 
 HBRUSH BackgroundBrush()
-{static HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::Background);return brush;}
+{struct Cache { HBRUSH brush{}; COLORREF color=0xffffffff; ~Cache(){if(brush)DeleteObject(brush);} }; static Cache cache; if(cache.color!=Workflow::WorkspaceUI::Current::Background){if(cache.brush)DeleteObject(cache.brush);cache.color=Workflow::WorkspaceUI::Current::Background;cache.brush=CreateSolidBrush(cache.color);}return cache.brush;}
 HBRUSH PanelBrush()
-{static HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::Panel);return brush;}
+{struct Cache { HBRUSH brush{}; COLORREF color=0xffffffff; ~Cache(){if(brush)DeleteObject(brush);} }; static Cache cache; if(cache.color!=Workflow::WorkspaceUI::Current::Panel){if(cache.brush)DeleteObject(cache.brush);cache.color=Workflow::WorkspaceUI::Current::Panel;cache.brush=CreateSolidBrush(cache.color);}return cache.brush;}
 HBRUSH ControlBrush()
-{static HBRUSH brush=CreateSolidBrush(Workflow::WorkspaceUI::ControlBackground);return brush;}
+{struct Cache { HBRUSH brush{}; COLORREF color=0xffffffff; ~Cache(){if(brush)DeleteObject(brush);} }; static Cache cache; if(cache.color!=Workflow::WorkspaceUI::Current::ControlBackground){if(cache.brush)DeleteObject(cache.brush);cache.color=Workflow::WorkspaceUI::Current::ControlBackground;cache.brush=CreateSolidBrush(cache.color);}return cache.brush;}
 
 int DpiScale(HWND window,int value)
 {
@@ -270,12 +271,12 @@ LRESULT CALLBACK AngleEditorProcedure(HWND window,UINT message,WPARAM wParam,
     {RECT r{};GetClientRect(window,&r);FillRect(reinterpret_cast<HDC>(wParam),&r,
         BackgroundBrush());return 1;}
     case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:
-        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Text);
-        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Panel);
+        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Panel);
         return reinterpret_cast<LRESULT>(PanelBrush());
     case WM_CTLCOLOREDIT:
-        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Text);
-        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::ControlBackground);
+        SetTextColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::Text);
+        SetBkColor(reinterpret_cast<HDC>(wParam),Workflow::WorkspaceUI::Current::ControlBackground);
         return reinterpret_cast<LRESULT>(ControlBrush());
     }
     return DefWindowProcW(window,message,wParam,lParam);
@@ -324,7 +325,7 @@ bool RegisterAngleDialClass(HINSTANCE instance) noexcept
     WNDCLASSW editor{};editor.hInstance=instance;
     editor.lpfnWndProc=AngleEditorProcedure;editor.lpszClassName=kAngleEditorClass;
     editor.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
-    editor.hbrBackground=PanelBrush();
+    editor.hbrBackground=nullptr;
     return RegisterClassW(&editor)!=0||GetLastError()==ERROR_CLASS_ALREADY_EXISTS;
 }
 void SetAngleDialValue(HWND dial,double degrees) noexcept

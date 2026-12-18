@@ -12,6 +12,16 @@
 namespace Workflow
 {
 
+// IsWindowVisible() includes ancestor visibility. During Main Editor startup
+// the top-level window is still hidden, so it cannot tell whether a child has
+// its own WS_VISIBLE bit set. Visibility reconciliation must inspect the child
+// style directly or inactive-page controls survive until the parent is shown.
+[[nodiscard]] inline bool HasExplicitVisibleStyle(HWND control) noexcept
+{
+    return control &&
+        (GetWindowLongPtrW(control,GWL_STYLE)&WS_VISIBLE)!=0;
+}
+
 // Hosted projection roots deliberately have no class background brush or
 // WM_PAINT authority. After the final HWND placement snapshot is committed,
 // their existing WM_ERASEBKGND owner must restore old/new damage before the

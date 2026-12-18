@@ -64,7 +64,7 @@ TypedDataset FilterRows(const TypedDataset& source,
 {
     TypedDataset result = source;
     const std::unordered_set<std::uint64_t> ids(selected.begin(), selected.end());
-    std::erase_if(result.rows, [&](const auto& row)
+    result.rows.EraseIf([&](const auto& row)
         { return !ids.contains(row.stableId); });
     result.origin = DatasetOrigin::Derived;
     result.lineage.push_back({source.sourceId.empty() ? "dataset" : source.sourceId,

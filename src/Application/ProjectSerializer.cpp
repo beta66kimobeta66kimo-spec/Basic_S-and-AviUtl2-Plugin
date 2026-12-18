@@ -1,4 +1,5 @@
 #include "Application/ProjectSerializer.h"
+#include "BoardContentValidation.h"
 #include "Application/PersistentValueRecords.h"
 
 #include <algorithm>
@@ -25,9 +26,15 @@ namespace
 constexpr std::array<std::byte, 8> kMagic{
     std::byte{0x42}, std::byte{0x53}, std::byte{0x50}, std::byte{0x4a},
     std::byte{13}, std::byte{10}, std::byte{26}, std::byte{10}};
-constexpr std::size_t kMaximumProjectBytes = 64 * 1024 * 1024;
+// The current project format stores the chart snapshot alongside registered data.
+// Bound capacity for a 100K-row source + derived dataset + chart snapshot.
+// This is a reader/writer admission limit, not a wire-format change.
+// Source (3.2M cells), packed scores and one materialized score table can
+// coexist. Keep the encoded cap below the shared 512 MiB background budget.
+constexpr std::size_t kMaximumProjectBytes = 256 * 1024 * 1024;
 constexpr std::size_t kMaximumStringBytes = 1024 * 1024;
 constexpr std::size_t kMaximumCollectionEntries = 10000;
+constexpr std::size_t kMaximumDatasetRows = 1'000'000;
 
 enum class CodecFailure { None, Truncated, Limit, Invalid, Unsupported };
 
@@ -139,7 +146,9 @@ bool Io(A& archive, std::string& value)
     }
     else
     {
-        archive.bytes.reserve(archive.bytes.size() + size);
+        if(size>kMaximumProjectBytes-archive.bytes.size()){
+            archive.failure=CodecFailure::Limit;return false;
+        }
         for (const unsigned char character : value)
             archive.bytes.push_back(static_cast<std::byte>(character));
         if (archive.bytes.size() > kMaximumProjectBytes)
@@ -208,6 +217,27 @@ bool Io(A& archive, std::set<T>& values)
         if (values.size() != ordered.size())
         { archive.failure = CodecFailure::Invalid; return false; }
     }
+    return true;
+}
+template<typename A, typename K, typename V>
+bool Io(A& archive, std::map<K,V>& values)
+{
+    if constexpr(!A::reading)
+        if(values.size()>kMaximumCollectionEntries)
+        {archive.failure=CodecFailure::Limit;return false;}
+    std::uint32_t count=static_cast<std::uint32_t>(values.size());
+    if(!Io(archive,count)||count>kMaximumCollectionEntries)
+    {archive.failure=CodecFailure::Limit;return false;}
+    if constexpr(A::reading)
+    {
+        values.clear();for(std::uint32_t i=0;i<count;++i)
+        {K key;V value;if(!Io(archive,key)||!Io(archive,value))return false;
+            if(!values.emplace(std::move(key),std::move(value)).second)
+            {archive.failure=CodecFailure::Invalid;return false;}
+        }
+    }
+    else for(auto& [key,value]:values)
+    {auto copy=key;if(!Io(archive,copy)||!Io(archive,value))return false;}
     return true;
 }
 
@@ -749,6 +779,32 @@ template<typename A> bool Io(A& archive, DataModel::DatasetRow& value)
 }
 template<typename A> bool Io(A& archive, DataModel::DatasetLineageEntry& value)
 { IO_FIELD(value, sourceDatasetId); IO_FIELD(value, transformationId); return true; }
+template<typename A> bool Io(A& archive,
+    DataModel::DatasetRowStorage<DataModel::DatasetRow>& rows)
+{
+    if(rows.size()>kMaximumDatasetRows ||
+        rows.size()>(std::numeric_limits<std::uint32_t>::max)())
+    {archive.failure=CodecFailure::Limit;return false;}
+    std::uint32_t count=static_cast<std::uint32_t>(rows.size());
+    if(!Io(archive,count) || count>kMaximumDatasetRows)
+    {archive.failure=CodecFailure::Limit;return false;}
+    if constexpr(A::reading)
+    {
+        // Every encoded row needs at least ID + cell count + provenance count.
+        // Reject impossible counts before allocating chunk metadata.
+        if(count>(archive.bytes.size()-(std::min)(archive.offset,archive.bytes.size()))/16)
+        {archive.failure=CodecFailure::Truncated;return false;}
+        DataModel::DatasetRowStorage<DataModel::DatasetRow> decoded;
+        decoded.reserve(count);
+        for(std::uint32_t i=0;i<count;++i)
+        {DataModel::DatasetRow row;if(!Io(archive,row))return false;decoded.push_back(std::move(row));}
+        rows=std::move(decoded);
+    }
+    else
+        for(const auto& source:std::as_const(rows))
+        {auto row=source;if(!Io(archive,row))return false;}
+    return true;
+}
 template<typename A> bool Io(A& archive, DataModel::TypedDataset& value)
 {
     IO_FIELD(value, schemaVersion); IO_FIELD(value, columns); IO_FIELD(value, rows);
@@ -757,6 +813,7 @@ template<typename A> bool Io(A& archive, DataModel::TypedDataset& value)
     if constexpr (A::reading)
     {
         if (value.schemaVersion != DataModel::kTypedDatasetSchemaVersionV1 &&
+            value.schemaVersion != DataModel::kTypedDatasetSchemaVersionV2 &&
             value.schemaVersion != DataModel::kTypedDatasetSchemaVersion)
         { archive.failure = CodecFailure::Unsupported; return false; }
         if (!value.IsValid())
@@ -847,8 +904,60 @@ template<typename A> bool Io(A& archive,
     return true;
 }
 template<typename A> bool Io(A& archive,
+    DataModel::DatasetJoinSpecification& value)
+{
+    IO_FIELD(value,mode);IO_FIELD(value,leftKeyColumnIds);
+    IO_FIELD(value,rightKeyColumnIds);IO_FIELD(value,rightColumnIdSuffix);
+    IO_FIELD(value,rightDisplayNameSuffix);IO_FIELD(value,matchMissingKeys);
+    if constexpr(A::reading)
+        if(value.mode<DataModel::DatasetJoinMode::Inner||
+            value.mode>DataModel::DatasetJoinMode::Left||
+            value.leftKeyColumnIds.size()!=value.rightKeyColumnIds.size()||
+            value.rightColumnIdSuffix.empty()||value.matchMissingKeys)
+        {archive.failure=CodecFailure::Invalid;return false;}
+    return true;
+}
+template<typename A> bool Io(A& archive,
+    DataModel::GroupAggregationSpecification& value)
+{
+    IO_FIELD(value,kind);IO_FIELD(value,valueColumnId);
+    IO_FIELD(value,outputColumnId);IO_FIELD(value,outputDisplayName);
+    IO_FIELD(value,missingPolicy);
+    if constexpr(A::reading)
+        if(value.kind<DataModel::GroupAggregationKind::CountRows||
+            value.kind>DataModel::GroupAggregationKind::Median||
+            value.outputColumnId.empty()||value.outputDisplayName.empty()||
+            (value.kind!=DataModel::GroupAggregationKind::CountRows&&
+                value.valueColumnId.empty()))
+        {archive.failure=CodecFailure::Invalid;return false;}
+    return true;
+}
+template<typename A> bool Io(A& archive,
+    DataModel::DatasetGroupedAggregationSpecification& value)
+{
+    IO_FIELD(value,groupColumnIds);IO_FIELD(value,aggregations);
+    IO_FIELD(value,includeMissingGroups);
+    return true;
+}
+template<typename A> bool Io(A& archive,
+    DataModel::DatasetTemporalParseSpecification& value)
+{
+    IO_FIELD(value,sourceColumnId);IO_FIELD(value,outputColumnId);
+    IO_FIELD(value,outputDisplayName);IO_FIELD(value,format);
+    IO_FIELD(value,missingPolicy);
+    if constexpr(A::reading)
+        if(value.format<DataModel::TemporalInputFormat::IsoDate||
+            value.format>DataModel::TemporalInputFormat::IsoUtcDateTime)
+        {archive.failure=CodecFailure::Invalid;return false;}
+    return true;
+}
+template<typename A> bool Io(A& archive,
     DataModel::TransformationStep& value)
 {
+    if constexpr(!A::reading)
+        if(value.kind>DataModel::TransformationStepKind::ParseTemporal &&
+            archive.projectSchema<ProjectSerializer::kMindMapPagesSchemaVersion)
+        {archive.failure=CodecFailure::Unsupported;return false;}
     IO_FIELD(value,stableId);IO_FIELD(value,kind);IO_FIELD(value,enabled);
     IO_FIELD(value,columnIds);IO_FIELD(value,missingMethod);
     IO_FIELD(value,constant);IO_FIELD(value,filters);
@@ -860,15 +969,31 @@ template<typename A> bool Io(A& archive,
     IO_FIELD(value,logarithmBase);IO_FIELD(value,expression);
     IO_FIELD(value,scale);IO_FIELD(value,offset);IO_FIELD(value,binEdges);
     IO_FIELD(value,outlierRule);IO_FIELD(value,threshold);
+    if(archive.projectSchema>=ProjectSerializer::kRelationalTemporalSchemaVersion)
+    {IO_FIELD(value,join);IO_FIELD(value,grouping);IO_FIELD(value,temporal);}
+    else if constexpr(A::reading)
+    {value.join={};value.grouping={};value.temporal={};}
     if constexpr(A::reading)
         if(value.stableId.empty()||
             value.kind<DataModel::TransformationStepKind::MissingValues||
-            value.kind>DataModel::TransformationStepKind::BinNumeric||
+            value.kind>(archive.projectSchema>=ProjectSerializer::kMindMapPagesSchemaVersion?
+                DataModel::TransformationStepKind::ReverseCumulativeSum:
+                archive.projectSchema>=ProjectSerializer::kRelationalTemporalSchemaVersion?
+                DataModel::TransformationStepKind::ParseTemporal:DataModel::TransformationStepKind::BinNumeric)||
             !std::isfinite(value.constant)||!std::isfinite(value.outputMinimum)||
             !std::isfinite(value.outputMaximum)||!std::isfinite(value.scale)||
             !std::isfinite(value.offset)||!std::isfinite(value.threshold)||
             std::any_of(value.binEdges.begin(),value.binEdges.end(),
-                [](double edge){return !std::isfinite(edge);}))
+                [](double edge){return !std::isfinite(edge);})||
+            (value.kind==DataModel::TransformationStepKind::JoinDatasets&&
+                value.join.leftKeyColumnIds.empty())||
+            (value.kind==DataModel::TransformationStepKind::GroupAggregate&&
+                (value.grouping.groupColumnIds.empty()||
+                 value.grouping.aggregations.empty()))||
+            (value.kind==DataModel::TransformationStepKind::ParseTemporal&&
+                (value.temporal.sourceColumnId.empty()||
+                 value.temporal.outputColumnId.empty()||
+                 value.temporal.outputDisplayName.empty())))
         {archive.failure=CodecFailure::Invalid;return false;}
     return true;
 }
@@ -876,6 +1001,11 @@ template<typename A> bool Io(A& archive,
     DataModel::TransformationPipeline& value)
 {
     IO_FIELD(value,stableId);IO_FIELD(value,sourceDatasetId);
+    if(archive.projectSchema>=ProjectSerializer::kRelationalTemporalSchemaVersion)
+    {
+        IO_FIELD(value,secondarySourceDatasetId);
+    }
+    else if constexpr(A::reading)value.secondarySourceDatasetId.reset();
     IO_FIELD(value,outputDatasetId);IO_FIELD(value,outputDisplayName);
     IO_FIELD(value,steps);
     if constexpr(A::reading)
@@ -892,11 +1022,64 @@ template<typename A> bool Io(A& archive, DatasetRecord& value)
 {
     IO_FIELD(value,id);IO_FIELD(value,displayName);IO_FIELD(value,revision);
     IO_FIELD(value,dataset);IO_FIELD(value,dependencies);
+    if(archive.projectSchema>=ProjectSerializer::kAnalysisRecordSchemaVersion)
+    {
+        archive.context="analysis";
+        if constexpr(A::reading){
+            AnalysisPayload::Storage fields;
+            if(!Io(archive,fields))return false;
+            value.analysis=std::move(fields);
+        }else{
+            // Preserve the vector wire format. Bound scratch to a single field.
+            const auto& fields=value.analysis.Fields();
+            if(fields.size()>kMaximumCollectionEntries){archive.failure=CodecFailure::Limit;return false;}
+            auto count=static_cast<std::uint32_t>(fields.size());
+            if(!Io(archive,count))return false;
+            for(auto field:fields)if(!Io(archive,field))return false;
+        }
+    }
+    else if constexpr(A::reading)value.analysis=AnalysisPayload{};
     if constexpr(A::reading) if(value.revision==0||!value.dataset.IsValid())
     {archive.failure=CodecFailure::Invalid;return false;} return true;
 }
+template<typename A> bool Io(A& archive, ProbePin& value)
+{
+    IO_FIELD(value,id);IO_FIELD(value,x);IO_FIELD(value,y);
+    IO_FIELD(value,locked);IO_FIELD(value,visible);
+    return true;
+}
+template<typename A> bool Io(A& archive, ProbeRange& value)
+{
+    IO_FIELD(value,source.chart);IO_FIELD(value,source.dataset);
+    IO_FIELD(value,source.x);IO_FIELD(value,source.y);IO_FIELD(value,source.semantics);
+    IO_FIELD(value,left);IO_FIELD(value,right);IO_FIELD(value,bottom);IO_FIELD(value,top);
+    return true;
+}
+template<typename A> bool Io(A& archive, ChartProbe& value)
+{
+    IO_FIELD(value,source.chart);IO_FIELD(value,source.dataset);
+    IO_FIELD(value,source.x);IO_FIELD(value,source.y);IO_FIELD(value,source.semantics);
+    IO_FIELD(value,revision);IO_FIELD(value,id);IO_FIELD(value,x);IO_FIELD(value,y);
+    IO_FIELD(value,tick);IO_FIELD(value,locked);IO_FIELD(value,visible);IO_FIELD(value,anchor);
+    return true;
+}
 template<typename A> bool Io(A& archive, DatasetConsumerBindings& value)
 {
+    if(archive.projectSchema>=ProjectSerializer::kProbeSchemaVersion){
+        auto& probe=value.halfLife;
+        IO_FIELD(probe,initial);IO_FIELD(probe,period);IO_FIELD(probe,unit);
+        IO_FIELD(probe,nextId);
+        for(auto& label:probe.labels)if(!Io(archive,label))return false;
+        IO_FIELD(probe,points);
+        if(!probe.valid()){archive.failure=CodecFailure::Invalid;return false;}
+    }else if constexpr(A::reading)value.halfLife={};
+    if(archive.projectSchema>=ProjectSerializer::kChartProbeSchemaVersion){
+        IO_FIELD(value,probes.next);IO_FIELD(value,probes.items);
+        if(archive.projectSchema>=ProjectSerializer::kViewportSchemaVersion){
+            IO_FIELD(value,probes.ranges);
+        }else if constexpr(A::reading)value.probes.ranges.clear();
+        if(!value.probes.valid()){archive.failure=CodecFailure::Invalid;return false;}
+    }else if constexpr(A::reading)value.probes={};
     IO_FIELD(value,mainChart);IO_FIELD(value,mainAnalysis);
     IO_FIELD(value,statisticalInference);
     std::vector<std::string> dashboardKeys;
@@ -954,6 +1137,16 @@ template<typename A> bool Io(A& archive, DashboardCard& value)
     }
     else if constexpr(A::reading)
     {value.placement={};value.usesExplicitPlacement=false;}
+    if(archive.projectSchema>=ProjectSerializer::kDashboardPredicatesSchemaVersion){
+        IO_FIELD(value,predicateSource.value);
+        IO_FIELD(value,boardFilter);IO_FIELD(value,localFilter);
+    }
+    if(archive.projectSchema>=ProjectSerializer::kBoardContentSchemaVersion){
+        IO_FIELD(value,content);IO_FIELD(value,annotation);IO_FIELD(value,valueRow);
+        if(!ValidBoardContent(value))return false;
+    }else if constexpr(A::reading){
+        value.content=BoardContent::Chart;value.annotation.clear();value.valueRow.reset();
+    }
     return true;
 }
 template<typename A> bool Io(A& archive, DashboardState& value)
@@ -1065,6 +1258,17 @@ template<typename A> bool Io(A& archive, PersistentTransitionRecord& value)
 }
 template<typename A> bool Io(A& archive, PersistentRelationSamplingRecord& value)
 { IO_FIELD(value, version); IO_FIELD(value, nodeId); IO_FIELD(value, specification); return true; }
+template<typename A> bool Io(A& archive, PersistentDatasetTransformationRecord& value)
+{
+    IO_FIELD(value, version); IO_FIELD(value, nodeId); IO_FIELD(value, pipeline);
+    IO_FIELD(value, revision); return true;
+}
+template<typename A> bool Io(A& archive, PersistentDatasetStatisticsRecord& value)
+{
+    IO_FIELD(value, version); IO_FIELD(value, nodeId); IO_FIELD(value, columnId);
+    if (!Io(archive, value.percentiles, 64)) return false;
+    IO_FIELD(value, missingPolicy); IO_FIELD(value, revision); return true;
+}
 
 template<typename A> bool Io(A& archive, Workflow::WorkflowPoint& value)
 { IO_FIELD(value, x); IO_FIELD(value, y); return true; }
@@ -1129,6 +1333,16 @@ template<typename A> bool Io(A& archive, PersistentWorkflowInstanceRecord& value
         !Io(archive, value.matrixSources) || !Io(archive, value.composites) ||
         !Io(archive, value.transitions) || !Io(archive, value.relationSampling))
         return false;
+    if (archive.projectSchema >= ProjectSerializer::kWorkflowAnalysisSchemaVersion)
+    {
+        if (!Io(archive, value.datasetTransformations) ||
+            !Io(archive, value.datasetStatistics)) return false;
+    }
+    else if constexpr (A::reading)
+    {
+        value.datasetTransformations.clear();
+        value.datasetStatistics.clear();
+    }
     return true;
 }
 template<typename A> bool Io(A& archive, PersistentWorkflowDocumentRecord& value)
@@ -1136,6 +1350,112 @@ template<typename A> bool Io(A& archive, PersistentWorkflowDocumentRecord& value
     IO_FIELD(value, version); IO_FIELD(value, workflowId);
     if (!Io(archive, value.nodes) || !Io(archive, value.connections)) return false;
     IO_FIELD(value, instances); IO_FIELD(value, presentation); return true;
+}
+template<typename A> bool Io(A& archive, MindMap::Point& value)
+{ IO_FIELD(value,x);IO_FIELD(value,y);return true; }
+template<typename A> bool Io(A& archive, MindMap::Viewport& value)
+{
+    auto pan=value.Pan();auto zoom=value.Zoom();IO_FIELD(pan,x);IO_FIELD(pan,y);
+    archive.context="zoom";if(!Io(archive,zoom))return false;
+    if constexpr(A::reading)value.SetView(pan,zoom);return true;
+}
+template<typename A> bool Io(A& archive, MindMap::Geometry& value)
+{ IO_FIELD(value,width);IO_FIELD(value,height);return true; }
+template<typename A> bool Io(A& archive, MindMap::NodeStyle& value)
+{
+    IO_FIELD(value,fillColor);IO_FIELD(value,borderColor);IO_FIELD(value,textColor);
+    IO_FIELD(value,borderWidth);IO_FIELD(value,cornerRadius);IO_FIELD(value,fontSize);
+    IO_FIELD(value,alignment);return true;
+}
+template<typename A> bool Io(A& archive, MindMap::StaticTable& value)
+{ IO_FIELD(value,headerRow);IO_FIELD(value,cells);return true; }
+template<typename A> bool Io(A& archive, MindMap::EmbeddedImage& value)
+{
+    IO_FIELD(value,id);IO_FIELD(value,name);IO_FIELD(value,mediaType);
+    IO_FIELD(value,width);IO_FIELD(value,height);IO_FIELD(value,encodedBytes);return true;
+}
+template<typename A> bool Io(A& archive, MindMap::ConnectorStyle& value)
+{
+    IO_FIELD(value,routing);IO_FIELD(value,sourceAnchor);IO_FIELD(value,targetAnchor);
+    IO_FIELD(value,color);IO_FIELD(value,width);IO_FIELD(value,dash);
+    IO_FIELD(value,arrowhead);return true;
+}
+template<typename A> bool Io(A& archive, MindMap::ConnectorStyleOverrides& value)
+{
+    IO_FIELD(value,routing);IO_FIELD(value,sourceAnchor);IO_FIELD(value,targetAnchor);
+    IO_FIELD(value,color);IO_FIELD(value,width);IO_FIELD(value,dash);
+    IO_FIELD(value,arrowhead);return true;
+}
+template<typename A> bool Io(A& archive, MindMap::Node& value)
+{
+    IO_FIELD(value,id);IO_FIELD(value,title);IO_FIELD(value,position);
+    IO_FIELD(value,parent);IO_FIELD(value,collapsed);
+    if(archive.projectSchema>=ProjectSerializer::kMindMapAdvancedSchemaVersion)
+    {
+        IO_FIELD(value,geometry);IO_FIELD(value,shape);IO_FIELD(value,contentType);
+        IO_FIELD(value,style);IO_FIELD(value,table);IO_FIELD(value,image);
+        IO_FIELD(value,preserveImageAspect);IO_FIELD(value,members);
+        if(archive.projectSchema>=ProjectSerializer::kMindMapPagesSchemaVersion)
+        {IO_FIELD(value,sizeMode);IO_FIELD(value,lockAspectRatio);}
+        else if constexpr(A::reading)
+        {value.sizeMode=MindMap::NodeSizeMode::Manual;value.lockAspectRatio=value.preserveImageAspect;}
+    }
+    return true;
+}
+template<typename A> bool Io(A& archive, MindMap::ReferenceLink& value)
+{
+    IO_FIELD(value,id);IO_FIELD(value,source);IO_FIELD(value,target);
+    if(archive.projectSchema>=ProjectSerializer::kMindMapAdvancedSchemaVersion)
+        IO_FIELD(value,style);
+    return true;
+}
+template<typename A> bool Io(A& archive, MindMap::StoredPage& value)
+{
+    IO_FIELD(value,id);IO_FIELD(value,name);IO_FIELD(value,mapId);IO_FIELD(value,nodes);
+    IO_FIELD(value,referenceLinks);IO_FIELD(value,images);IO_FIELD(value,nextNodeOrdinal);
+    IO_FIELD(value,nextLinkOrdinal);IO_FIELD(value,nextImageOrdinal);IO_FIELD(value,viewport);
+    IO_FIELD(value,layoutMode);IO_FIELD(value,parentConnector);IO_FIELD(value,showGrid);
+    IO_FIELD(value,parentConnectorOverrides);return true;
+}
+template<typename A> bool Io(A& archive, MindMap::Document& value)
+{
+    IO_FIELD(value,version);IO_FIELD(value,id);IO_FIELD(value,nodes);
+    IO_FIELD(value,referenceLinks);IO_FIELD(value,nextNodeOrdinal);
+    IO_FIELD(value,nextLinkOrdinal);IO_FIELD(value,viewport);
+    if(archive.projectSchema>=ProjectSerializer::kMindMapAdvancedSchemaVersion)
+    {
+        IO_FIELD(value,images);IO_FIELD(value,nextImageOrdinal);
+        IO_FIELD(value,layoutMode);IO_FIELD(value,parentConnector);
+        if(archive.projectSchema>=ProjectSerializer::kMindMapConnectorOverridesSchemaVersion)
+        {
+            IO_FIELD(value,parentConnectorOverrides);
+            IO_FIELD(value,showGrid);
+        }
+        else if constexpr(A::reading){value.parentConnectorOverrides.clear();value.showGrid=false;}
+        if(archive.projectSchema>=ProjectSerializer::kMindMapPagesSchemaVersion)
+        {
+            IO_FIELD(value,activePageId);IO_FIELD(value,activePageName);
+            IO_FIELD(value,inactivePages);IO_FIELD(value,pageOrder);IO_FIELD(value,nextPageOrdinal);
+        }
+        else if constexpr(A::reading)
+        {
+            value.version=MindMap::Document::kVersion;
+            value.activePageId=MindMap::PageId{"mindmap.page.1"};
+            value.activePageName=L"Mind Map 1";value.inactivePages.clear();
+            value.pageOrder={value.activePageId};value.nextPageOrdinal=2;
+        }
+    }
+    else if constexpr(A::reading)
+    {
+        value.version=MindMap::Document::kVersion;
+        value.images.clear();value.nextImageOrdinal=1;
+        value.layoutMode=MindMap::LayoutMode::Rightward;
+        value.parentConnector={};
+        value.activePageId=MindMap::PageId{"mindmap.page.1"};
+        value.activePageName=L"Mind Map 1";value.inactivePages.clear();
+        value.pageOrder={value.activePageId};value.nextPageOrdinal=2;
+    }
+    return true;
 }
 template<typename A> bool Io(A& archive, BasicSProjectRecord& value)
 {
@@ -1168,6 +1488,11 @@ template<typename A> bool Io(A& archive, BasicSProjectRecord& value)
         IO_FIELD(value,transformationPipelines);
     }
     else if constexpr(A::reading)value.transformationPipelines.clear();
+    if(archive.projectSchema>=ProjectSerializer::kMindMapSchemaVersion)
+    {
+        IO_FIELD(value,mindMap);
+    }
+    else if constexpr(A::reading)value.mindMap.reset();
     return true;
 }
 
@@ -1242,9 +1567,83 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
         schemaVersion != kDashboardWorkspaceSchemaVersion &&
         schemaVersion != kDashboardResizableSchemaVersion &&
         schemaVersion != kDashboardTimelineSchemaVersion &&
+        schemaVersion != kTransformationPipelineSchemaVersion &&
+        schemaVersion != kWorkflowAnalysisSchemaVersion &&
+        schemaVersion != kRelationalTemporalSchemaVersion &&
+        schemaVersion != kMindMapSchemaVersion &&
+        schemaVersion != kMindMapAdvancedSchemaVersion &&
+        schemaVersion != kMindMapConnectorOverridesSchemaVersion &&
+        schemaVersion != kMindMapPagesSchemaVersion &&
+        schemaVersion != kAnalysisRecordSchemaVersion &&
+        schemaVersion != kDashboardPredicatesSchemaVersion &&
+        schemaVersion != kProbeSchemaVersion &&
+        schemaVersion != kChartProbeSchemaVersion &&
+        schemaVersion != kBoardContentSchemaVersion &&
         schemaVersion != kSchemaVersion)
         return {ProjectSerializerStatus::UnsupportedSchema,
             "unsupported compatibility project schema version"};
+    if(schemaVersion<kViewportSchemaVersion&&!snapshot.datasetBindings.probes.ranges.empty())
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Viewport requires schema 30"};
+    if(schemaVersion<kBoardContentSchemaVersion&&snapshot.dashboard)
+        for(const auto& c:snapshot.dashboard->cards)
+            if(c.content!=BoardContent::Chart||c.valueRow||!c.annotation.empty())
+                return {ProjectSerializerStatus::UnsupportedPersistentState,"Mixed board requires schema 29"};
+    if(schemaVersion<kChartProbeSchemaVersion && snapshot.datasetBindings.probes!=ProbeCollection{})
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Chart probes require schema 28"};
+    if(schemaVersion<kProbeSchemaVersion && snapshot.datasetBindings.halfLife!=HalfLifeBinding{})
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"ICIA model requires schema 27"};
+    if(schemaVersion<kDashboardPredicatesSchemaVersion)
+        for(const auto& [_,record]:snapshot.datasets.Records())
+            for(const auto& entry:record.dataset.lineage)
+                if(entry.transformationId.starts_with("basic.formula."))
+                    return {ProjectSerializerStatus::UnsupportedPersistentState,"Formula lineage requires schema 26"};
+    if(schemaVersion<kDashboardPredicatesSchemaVersion && snapshot.dashboard&&
+       snapshot.dashboard->layout==DashboardLayout::Research)
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Research board requires schema 26"};
+    if(schemaVersion<kDashboardPredicatesSchemaVersion && snapshot.dashboard)
+        for(const auto& card:snapshot.dashboard->cards)
+            if(card.boardFilter || card.localFilter)
+                return {ProjectSerializerStatus::UnsupportedPersistentState,"Dashboard predicates require schema 26"};
+    if(schemaVersion<kAnalysisRecordSchemaVersion)
+        for(const auto& item:snapshot.datasets.Records())
+            if(!item.second.analysis.empty())
+                return {ProjectSerializerStatus::UnsupportedPersistentState,"Analysis records require schema 25"};
+    if(schemaVersion<kMindMapSchemaVersion&&snapshot.mindMap)
+        return {ProjectSerializerStatus::UnsupportedPersistentState,
+            "project schema predates Mind Map documents"};
+    if(schemaVersion<kMindMapAdvancedSchemaVersion&&snapshot.mindMap)
+    {
+        const MindMap::Document defaults;
+        const auto& map=*snapshot.mindMap;
+        if(!map.images.empty()||map.nextImageOrdinal!=1||
+            map.layoutMode!=MindMap::LayoutMode::Rightward||
+            map.parentConnector!=defaults.parentConnector)
+            return {ProjectSerializerStatus::UnsupportedPersistentState,
+                "project schema predates advanced Mind Map state"};
+        for(const auto& [_,node]:map.nodes)
+            if(node.geometry!=MindMap::Geometry{}||
+                node.shape!=MindMap::NodeShape::RoundedRectangle||
+                node.contentType!=MindMap::ContentType::Text||
+                node.style!=MindMap::NodeStyle{}||node.table!=MindMap::StaticTable{}||
+                node.image||!node.preserveImageAspect||!node.members.empty())
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "project schema predates advanced Mind Map nodes"};
+        for(const auto& [_,link]:map.referenceLinks)
+            if(link.style!=MindMap::ConnectorStyle{})
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "project schema predates advanced Mind Map connectors"};
+    }
+    if(schemaVersion<kMindMapConnectorOverridesSchemaVersion&&snapshot.mindMap&&
+        (!snapshot.mindMap->parentConnectorOverrides.empty()||snapshot.mindMap->showGrid))
+        return {ProjectSerializerStatus::UnsupportedPersistentState,
+            "project schema predates Mind Map connector overrides"};
+    if(schemaVersion<kMindMapPagesSchemaVersion&&snapshot.mindMap&&
+        (snapshot.mindMap->pageOrder.size()!=1||!snapshot.mindMap->inactivePages.empty()||
+         snapshot.mindMap->nodes.end()!=std::find_if(snapshot.mindMap->nodes.begin(),
+            snapshot.mindMap->nodes.end(),[](const auto& item)
+            {return item.second.sizeMode!=MindMap::NodeSizeMode::Manual||item.second.lockAspectRatio;})))
+        return {ProjectSerializerStatus::UnsupportedPersistentState,
+            "project schema predates Mind Map pages and content sizing"};
     if (schemaVersion == kLegacySchemaVersion)
         for (const auto& [id, resource] : snapshot.workflow.instances.DataResources())
         {
@@ -1317,6 +1716,64 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
          !snapshot.dashboard->animationTracks.empty()))
         return {ProjectSerializerStatus::UnsupportedPersistentState,
             "project schema predates Dashboard timeline state"};
+    if (schemaVersion < kWorkflowAnalysisSchemaVersion &&
+        (!snapshot.workflow.instances.DatasetTransformationInstances().empty() ||
+         !snapshot.workflow.instances.DatasetStatisticsInstances().empty()))
+        return {ProjectSerializerStatus::UnsupportedPersistentState,
+            "project schema predates Workflow Dataset analysis nodes"};
+    if (schemaVersion < kRelationalTemporalSchemaVersion)
+    {
+        const auto usesLocalDateTime = [](const DataModel::TypedDataset& dataset)
+        {
+            return std::any_of(dataset.columns.begin(), dataset.columns.end(),
+                [](const auto& column)
+                {
+                    return column.valueType == DataModel::DatasetValueType::Temporal &&
+                        column.temporalKind ==
+                            DataModel::DatasetTemporalKind::LocalDateTimeNanoseconds;
+                });
+        };
+        for (const auto& [id, record] : snapshot.datasets.Records())
+        {
+            (void)id;
+            if (usesLocalDateTime(record.dataset))
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "project schema predates local datetime Dataset values"};
+        }
+        for (const auto& [id, resource] :
+            snapshot.workflow.instances.DataResources())
+        {
+            (void)id;
+            if (resource.dataset && usesLocalDateTime(*resource.dataset))
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "project schema predates Workflow local datetime Dataset values"};
+        }
+        const auto usesRelationalTemporalPipeline = [](const auto& pipeline)
+        {
+            return pipeline.secondarySourceDatasetId.has_value() ||
+                std::any_of(pipeline.steps.begin(), pipeline.steps.end(),
+                    [](const auto& step)
+                    {
+                        return step.kind >
+                            DataModel::TransformationStepKind::BinNumeric;
+                    });
+        };
+        for (const auto& [id, pipeline] : snapshot.datasets.Pipelines())
+        {
+            (void)id;
+            if (usesRelationalTemporalPipeline(pipeline))
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "project schema predates relational and temporal transformations"};
+        }
+        for (const auto& [id, state] :
+            snapshot.workflow.instances.DatasetTransformationInstances())
+        {
+            (void)id;
+            if (state && usesRelationalTemporalPipeline(state->pipeline))
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "project schema predates Workflow relational and temporal transformations"};
+        }
+    }
     if(schemaVersion<kTransformationPipelineSchemaVersion&&
         !snapshot.datasets.Pipelines().empty())
         return {ProjectSerializerStatus::UnsupportedPersistentState,
@@ -1509,7 +1966,9 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
     writer.bytes.insert(writer.bytes.end(), kMagic.begin(), kMagic.end());
     auto schema = schemaVersion;
     if (!Io(writer, schema) || !Io(writer, record))
-        return CodecError(writer.failure, "failed to encode project record");
+        return CodecError(writer.failure, "failed to encode project record at " +
+            std::string(writer.context) + " after " + std::to_string(writer.bytes.size()) +
+            " bytes" + (writer.failure==CodecFailure::Limit ? " (configured size/count limit)" : ""));
     bytes = std::move(writer.bytes);
     return {ProjectSerializerStatus::Success, {}};
 }
@@ -1544,6 +2003,18 @@ ProjectSerializerResult ProjectSerializer::Decode(
         schema != kDashboardWorkspaceSchemaVersion &&
         schema != kDashboardResizableSchemaVersion &&
         schema != kDashboardTimelineSchemaVersion &&
+        schema != kTransformationPipelineSchemaVersion &&
+        schema != kWorkflowAnalysisSchemaVersion &&
+        schema != kRelationalTemporalSchemaVersion &&
+        schema != kMindMapSchemaVersion &&
+        schema != kMindMapAdvancedSchemaVersion &&
+        schema != kMindMapConnectorOverridesSchemaVersion &&
+        schema != kMindMapPagesSchemaVersion &&
+        schema != kAnalysisRecordSchemaVersion &&
+        schema != kDashboardPredicatesSchemaVersion &&
+        schema != kProbeSchemaVersion &&
+        schema != kChartProbeSchemaVersion &&
+        schema != kBoardContentSchemaVersion &&
         schema != kSchemaVersion)
         return {ProjectSerializerStatus::UnsupportedSchema,
             "unsupported project schema version"};
@@ -1700,14 +2171,11 @@ ProjectSerializerResult ProjectSerializer::Load(
     if (!stream)
         return {ProjectSerializerStatus::IoError,
             "could not open project file"};
-    std::vector<char> fileBytes(static_cast<std::size_t>(size));
-    stream.read(fileBytes.data(), static_cast<std::streamsize>(fileBytes.size()));
-    if (!stream && !fileBytes.empty())
+    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+    stream.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+    if ((!stream && !bytes.empty())||stream.peek()!=std::char_traits<char>::eof()||stream.bad())
         return {ProjectSerializerStatus::IoError,
             "could not read complete project file"};
-    std::vector<std::byte> bytes(fileBytes.size());
-    std::transform(fileBytes.begin(), fileBytes.end(), bytes.begin(),
-        [](unsigned char value) { return static_cast<std::byte>(value); });
     return Decode(bytes, snapshot);
 }
 }

@@ -11,7 +11,7 @@ namespace
 {
 constexpr double kEpsilon = 3.0e-14;
 constexpr double kFloor = 1.0e-300;
-constexpr int kMaximumIterations = 256;
+constexpr int kMaximumIterations = 8192;
 
 ProbabilityResult Invalid(std::string diagnostic)
 { return {false, std::numeric_limits<double>::quiet_NaN(), std::move(diagnostic)}; }
@@ -34,9 +34,9 @@ double BetaContinuedFraction(double a, double b, double x)
         d=1.0+aa*d;if(std::abs(d)<kFloor)d=kFloor;
         c=1.0+aa/c;if(std::abs(c)<kFloor)c=kFloor;
         d=1.0/d;const double delta=d*c;h*=delta;
-        if(std::abs(delta-1.0)<=kEpsilon)break;
+        if(std::abs(delta-1.0)<=kEpsilon)return h;
     }
-    return h;
+    return std::numeric_limits<double>::quiet_NaN();
 }
 
 double RegularizedBeta(double x,double a,double b)
@@ -58,20 +58,53 @@ double RegularizedBetaComplement(double x,double a,double b)
         a*std::log(x)+b*std::log1p(-x))*BetaContinuedFraction(b,a,1.0-x)/b;
 }
 
+// H34-GAMMA. Form the log prefactor around the mode without subtracting
+// terms of order a log(a). Stirling remainder after a^-9 is < 6e-20 at 32.
+double LogGammaFactor(double a,double x)
+{
+    if(a<32 || x<a*.5 || x>1.5*a)return a*std::log(x)-x-std::lgamma(a);
+    double u=(x-a)/a;
+    double delta=std::log1p(u)-u;
+    if(std::abs(u)<.125){
+        double sum=0;
+        for(int j=22;j>=2;--j)sum=-1.0/j-u*sum;
+        delta=u*u*sum;
+    }
+    const double t=1/(a*a);
+    double correction=(1./12+t*(-1./360+t*(1./1260+t*(-1./1680+t/1188))))/a;
+    return a*delta+.5*std::log(a/(2*std::numbers::pi))-correction;
+}
+
+constexpr int gammaLimit=100000;
 double GammaSeries(double a,double x)
 {
-    double sum=1.0/a,term=sum,ap=a;
-    for(int n=1;n<=kMaximumIterations;++n){++ap;term*=x/ap;sum+=term;if(std::abs(term)<std::abs(sum)*kEpsilon)break;}
-    return sum*std::exp(-x+a*std::log(x)-std::lgamma(a));
+    double sum=1,term=1,carry=0;
+    for(int n=1;n<=gammaLimit;++n){
+        double ratio=x/(a+n);
+        term*=ratio;
+        double y=term-carry,next=sum+y;
+        carry=(next-sum)-y;sum=next;
+        if(term<=sum*1e-15*(1-ratio))
+            return std::exp(LogGammaFactor(a,x)+std::log(sum/a));
+    }
+    return std::numeric_limits<double>::quiet_NaN();
 }
 
 double GammaContinuedFractionQ(double a,double x)
 {
-    double b=x+1.0-a,c=1.0/kFloor,d=1.0/b,h=d;
-    for(int i=1;i<=kMaximumIterations;++i){const double an=-i*(i-a);b+=2.0;d=an*d+b;if(std::abs(d)<kFloor)d=kFloor;c=b+an/c;if(std::abs(c)<kFloor)c=kFloor;d=1.0/d;const double delta=d*c;h*=delta;if(std::abs(delta-1.0)<=kEpsilon)break;}
-    return std::exp(-x+a*std::log(x)-std::lgamma(a))*h;
+    if(std::isinf(x))return 0;
+    double b=x+1-a,c=1/kFloor,d=1/b,h=d;
+    for(int i=1;i<=gammaLimit;++i){
+        double an=i*(a-i);b+=2;
+        d=an*d+b;if(std::abs(d)<kFloor)d=kFloor;
+        c=b+an/c;if(std::abs(c)<kFloor)c=kFloor;
+        d=1/d;
+        double delta=d*c;h*=delta;
+        if(std::abs(delta-1)<=2e-15 && h>0)
+            return std::exp(LogGammaFactor(a,x)+std::log(h));
+    }
+    return std::numeric_limits<double>::quiet_NaN();
 }
-
 double RegularizedGammaP(double a,double x)
 { if(x<=0.0)return 0.0;return x<a+1.0?GammaSeries(a,x):1.0-GammaContinuedFractionQ(a,x); }
 double RegularizedGammaQ(double a,double x)
@@ -121,8 +154,11 @@ ProbabilityResult BisectQuantile(const DistributionParameters& p,double probabil
     for(int i=0;i<128;++i){const auto value=upper?SurvivalProbability(p,high):CumulativeProbability(p,high);if(!value.valid)return value;if((!upper&&value.value>=target)||(upper&&value.value<=target))break;high=high*2.0+(p.kind==DistributionKind::Normal?p.scale:1.0);}
     if(p.kind==DistributionKind::Normal||p.kind==DistributionKind::StudentT)
         for(int i=0;i<128;++i){const auto value=upper?SurvivalProbability(p,low):CumulativeProbability(p,low);if(!value.valid)return value;if((!upper&&value.value<=target)||(upper&&value.value>=target))break;low=low*2.0-(p.kind==DistributionKind::Normal?p.scale:1.0);}
-    for(int i=0;i<180;++i){const double mid=low+(high-low)/2.0;const auto value=upper?SurvivalProbability(p,mid):CumulativeProbability(p,mid);if(!value.valid)return value;if((!upper&&value.value<target)||(upper&&value.value>target))low=mid;else high=mid;}
-    return Ready(low+(high-low)/2.0);
+    for(int i=0;i<1100;++i){const double mid=std::midpoint(low,high);if(mid==low||mid==high)break;const auto value=upper?SurvivalProbability(p,mid):CumulativeProbability(p,mid);if(!value.valid)return value;if((!upper&&value.value<target)||(upper&&value.value>target))low=mid;else high=mid;}
+    const auto x=std::midpoint(low,high);
+    if(p.kind==DistributionKind::ChiSquare && (!std::isnormal(x)||x<=0))
+        return Invalid("Chi-square quantile outside representable range.");
+    return Ready(x);
 }
 
 struct Moments{std::size_t n{};double mean{},variance{},sd{};};
@@ -180,13 +216,45 @@ ProbabilityResult Quantile(const DistributionParameters& p,double probability) n
     std::string diagnostic;if(!ValidateDistribution(p,diagnostic))return Invalid(diagnostic);if(std::isnan(probability)||probability<0.0||probability>1.0)return Invalid("Probability must be from 0 to 1.");if(p.kind==DistributionKind::Normal&&probability>0.0&&probability<1.0)return Ready(p.location+p.scale*StandardNormalQuantile(probability));return BisectQuantile(p,probability);
 }
 
+namespace {
+std::optional<double> ExactObservation(const DataModel::DatasetCell& cell)
+{
+    if(cell.HasFiniteValue())return cell.value;
+    const auto integer=cell.IntegerValue();
+    if(integer && *integer>=-9007199254740992LL && *integer<=9007199254740992LL)return static_cast<double>(*integer);
+    return std::nullopt;
+}
+}
 std::optional<NumericSample> ExtractNumericSample(const DataModel::TypedDataset& dataset,const std::string& columnId,std::string& diagnostic)
 {
-    if(!dataset.IsValid()){diagnostic="Dataset is invalid.";return std::nullopt;}const auto it=std::find_if(dataset.columns.begin(),dataset.columns.end(),[&](const auto& c){return c.id==columnId;});if(it==dataset.columns.end()){diagnostic="The selected column does not exist.";return std::nullopt;}if(it->valueType!=DataModel::DatasetValueType::Numeric){diagnostic="Inference requires a numeric column.";return std::nullopt;}const auto index=static_cast<std::size_t>(it-dataset.columns.begin());NumericSample result{dataset.sourceId,columnId};for(const auto& row:dataset.rows){const auto& cell=row.cells[index];if(cell.HasFiniteValue()){result.rowIds.push_back(row.stableId);result.values.push_back(cell.value);}else ++result.excludedObservations;}diagnostic.clear();return result;
+    if(!dataset.IsValid()){diagnostic="Dataset is invalid.";return std::nullopt;}
+    const auto column=std::find_if(dataset.columns.begin(),dataset.columns.end(),[&](const auto& c){return c.id==columnId;});
+    if(column==dataset.columns.end()){diagnostic="The selected column does not exist.";return std::nullopt;}
+    if(column->valueType!=DataModel::DatasetValueType::Numeric && column->valueType!=DataModel::DatasetValueType::Int64)
+    {diagnostic="Inference requires a numeric column.";return std::nullopt;}
+    const auto index=std::size_t(column-dataset.columns.begin());NumericSample result{dataset.sourceId,columnId};
+    for(const auto& row:dataset.rows) {
+        const auto& cell=row.cells[index];const auto value=ExactObservation(cell);
+        if(value){result.rowIds.push_back(row.stableId);result.values.push_back(*value);}
+        else if(cell.IntegerValue()){diagnostic="Int64 observations exceed the exact Float64 analytical range; source integers are unchanged.";return std::nullopt;}
+        else ++result.excludedObservations;
+    }
+    diagnostic.clear();return result;
 }
 std::optional<PairedNumericSample> ExtractPairedNumericSample(const DataModel::TypedDataset& dataset,const std::string& firstColumnId,const std::string& secondColumnId,std::string& diagnostic)
 {
-    if(firstColumnId==secondColumnId){diagnostic="Paired inference requires two distinct columns.";return std::nullopt;}const auto first=ExtractNumericSample(dataset,firstColumnId,diagnostic);if(!first)return std::nullopt;const auto second=ExtractNumericSample(dataset,secondColumnId,diagnostic);if(!second)return std::nullopt;const auto a=std::find_if(dataset.columns.begin(),dataset.columns.end(),[&](const auto& c){return c.id==firstColumnId;});const auto b=std::find_if(dataset.columns.begin(),dataset.columns.end(),[&](const auto& c){return c.id==secondColumnId;});const auto ai=static_cast<std::size_t>(a-dataset.columns.begin()),bi=static_cast<std::size_t>(b-dataset.columns.begin());PairedNumericSample result{dataset.sourceId,firstColumnId,secondColumnId};for(const auto& row:dataset.rows){const auto& av=row.cells[ai];const auto& bv=row.cells[bi];if(av.HasFiniteValue()&&bv.HasFiniteValue()){result.rowIds.push_back(row.stableId);result.first.push_back(av.value);result.second.push_back(bv.value);}else ++result.excludedPairs;}diagnostic.clear();return result;
+    if(firstColumnId==secondColumnId){diagnostic="Paired inference requires two distinct columns.";return std::nullopt;}
+    const auto first=ExtractNumericSample(dataset,firstColumnId,diagnostic);if(!first)return std::nullopt;
+    const auto second=ExtractNumericSample(dataset,secondColumnId,diagnostic);if(!second)return std::nullopt;
+    const auto a=std::find_if(dataset.columns.begin(),dataset.columns.end(),[&](const auto& c){return c.id==firstColumnId;});
+    const auto b=std::find_if(dataset.columns.begin(),dataset.columns.end(),[&](const auto& c){return c.id==secondColumnId;});
+    const auto ai=std::size_t(a-dataset.columns.begin()),bi=std::size_t(b-dataset.columns.begin());
+    PairedNumericSample result{dataset.sourceId,firstColumnId,secondColumnId};
+    for(const auto& row:dataset.rows) {
+        const auto av=ExactObservation(row.cells[ai]),bv=ExactObservation(row.cells[bi]);
+        if(av && bv){result.rowIds.push_back(row.stableId);result.first.push_back(*av);result.second.push_back(*bv);}else ++result.excludedPairs;
+    }
+    diagnostic.clear();return result;
 }
 
 StatisticalResult OneSampleMeanConfidenceInterval(const NumericSample& sample,double level)

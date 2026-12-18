@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <charconv>
 
 namespace
 {
@@ -103,6 +104,7 @@ float MultiSeriesChart::NumericX(double value) const noexcept
 
 void MultiSeriesChart::LayoutComponents()
 {
+    if(visibleRange&&plotArea.height>48){plotArea.y+=20;plotArea.height-=20;}
     grid_->SetBounds(plotArea);
     const bool baselineChart = kind_ == MultiSeriesChartKind::Bar ||
         kind_ == MultiSeriesChartKind::Area ||
@@ -142,6 +144,7 @@ void MultiSeriesChart::LayoutComponents()
         }
     if (!std::isfinite(low) || !std::isfinite(high)) { low = 0.0; high = 1.0; }
     if (!(high > low)) { low -= 0.5; high += 0.5; }
+    if(visibleRange){low=visibleRange->bottom;high=visibleRange->top;}
     scale_.SetRange(static_cast<float>(low), static_cast<float>(high));
     scale_.SetArea(plotArea.y, plotArea.height);
     yLayout_ = BuildNumericYAxisTicks(scale_, plotArea,
@@ -160,17 +163,25 @@ void MultiSeriesChart::LayoutComponents()
           xMaximum_ = (std::max)(xMaximum_, *category.numericX); }
         if (!(xMaximum_ > xMinimum_)) { xMinimum_ -= .5; xMaximum_ += .5; }
     }
+    if(visibleRange){xMinimum_=visibleRange->left;xMaximum_=visibleRange->right;}
     ConfigureAxisPlacement(*xAxis_, *yAxis_, low, high,
         numericX_ ? xMinimum_ : 0.0,
         numericX_ ? xMaximum_ : static_cast<double>(
             presentation_.categories.empty() ? 0 : presentation_.categories.size() - 1));
 }
 
+// Measurement and drawing must visit exactly the same tick labels.
+static std::size_t VisibleLabelStride(std::size_t count)
+{
+    return count > 12 ? (count + 11) / 12 : 1;
+}
+
 void MultiSeriesChart::PrepareAxisTextLayout(ChartRenderer& renderer)
 {
     std::vector<std::wstring> xLabels, yLabels;
-    for (const auto& category : presentation_.categories)
-        xLabels.push_back(Utf8AxisLabel(category.displayLabel));
+    const auto stride = VisibleLabelStride(presentation_.categories.size());
+    for (std::size_t i = 0; i < presentation_.categories.size(); i += stride)
+        xLabels.push_back(Utf8AxisLabel(presentation_.categories[i].displayLabel));
     for (const auto& tick : yLayout_.visibleTicks)
         yLabels.push_back(Utf8AxisLabel(tick.label));
     ConfigureAxisTextLayout(renderer, xLabels, yLabels, *xAxis_, *yAxis_);
@@ -235,6 +246,12 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
     const auto drawSeriesLine=[&](float x0,float y0,float x1,float y1,
         float thickness,Color color,int pattern)
     {
+        if(visibleRange){
+            Rendering::VisibleRange box{plotArea.x,plotArea.x+plotArea.width,plotArea.y,plotArea.y+plotArea.height};
+            double ax=x0,ay=y0,bx=x1,by=y1;
+            if(!box.clip(ax,ay,bx,by))return;
+            x0=float(ax);y0=float(ay);x1=float(bx);y1=float(by);
+        }
         if(pattern<=0){renderer.DrawLine(x0,y0,x1,y1,thickness,color);return;}
         const float dx=x1-x0,dy=y1-y0,length=std::hypot(dx,dy);
         if(length<=0.001f)return;
@@ -264,8 +281,34 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
         const float barWidth = stacked ? groupWidth :
             groupWidth / static_cast<float>(visibleSeries);
         const float baseline = scale_.ValueToY(0.0f);
+        // A dense single series already has a one-pixel minimum bar width.
+        // Keep its signed envelope per screen column only at rest. Leave
+        // stacked totals, histogram bins and per-item animations untouched.
+        const bool envelope = seriesCount == 1 && !stacked && !histogram &&
+            slot > 0 && slot < .25f && animation.progress >= 1.0f;
+        std::size_t low = categoryCount, high = categoryCount, next = 0;
         for (std::size_t category = 0; category < categoryCount; ++category)
         {
+            if (envelope)
+            {
+                if (category == next)
+                {
+                    const auto& values = presentation_.series.front().alignedValues;
+                    low = high = categoryCount;
+                    const float pixel = std::floor((category + .5f) * slot);
+                    while (next < categoryCount &&
+                        std::floor((next + .5f) * slot) == pixel)
+                    {
+                        const auto index = next++;
+                        if (index >= values.size() || !Finite(values[index])) continue;
+                        if (low == categoryCount || values[index].value < values[low].value)
+                            low = index;
+                        if (high == categoryCount || values[index].value > values[high].value)
+                            high = index;
+                    }
+                }
+                if (category != low && category != high) continue;
+            }
             double positive = 0.0, negative = 0.0;
             std::size_t visibleIndex=0;
             for (std::size_t seriesIndex = 0; seriesIndex < seriesCount; ++seriesIndex)
@@ -326,9 +369,34 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
             const auto drawSegment = [&]
             {
                 if (segment.empty()) return;
-                const auto animated = Animation::BuildAnimatedLineGeometry(
+                auto animated = Animation::BuildAnimatedLineGeometry(
                     segment, animation, plotArea.x, plotArea.x + plotArea.width,
                     scale_.ValueToY(0.0f), 0.0f);
+                // Reduce only the animated screen path. Keep gaps and order:
+                // never connect across missing rows or sort by numeric X.
+                if(interactiveDetail_ && animated.size()>10000 &&
+                    animated.size()>plotArea.width*8)
+                {
+                    std::size_t write=0;
+                    for(std::size_t first=0;first<animated.size();)
+                    {
+                        auto end=first+1,lo=first,hi=first;
+                        const auto pixel=std::floor(animated[first].x);
+                        while(end<animated.size() && std::floor(animated[end].x)==pixel)
+                        {
+                            if(animated[end].y<animated[lo].y)lo=end;
+                            if(animated[end].y>animated[hi].y)hi=end;
+                            ++end;
+                        }
+                        if(lo>hi)std::swap(lo,hi);
+                        animated[write++]=animated[first];
+                        if(lo>first && lo+1<end)animated[write++]=animated[lo];
+                        if(hi!=lo && hi>first && hi+1<end)animated[write++]=animated[hi];
+                        if(end>first+1)animated[write++]=animated[end-1];
+                        first=end;
+                    }
+                    animated.resize(write);
+                }
                 for (std::size_t index = 1; index < animated.size(); ++index)
                     drawSeriesLine(animated[index - 1].x,
                         animated[index - 1].y, animated[index].x,
@@ -336,6 +404,8 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
                             lineWidth_, color,seriesStyle?seriesStyle->strokePattern:0);
                 if (markerVisible_)
                     for (const auto& point : animated)
+                        if(!visibleRange||(point.x>=plotArea.x&&point.x<=plotArea.x+plotArea.width&&
+                           point.y>=plotArea.y&&point.y<=plotArea.y+plotArea.height))
                         DrawMarker(renderer,seriesStyle?seriesStyle->markerShape:
                             markerShape_,point.x,point.y,seriesStyle?
                             seriesStyle->markerSize:markerSize_,color);
@@ -422,6 +492,19 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
             const auto& series = presentation_.series[seriesIndex];
             const auto* seriesStyle=StyleFor(series);
             if(seriesStyle&&!seriesStyle->visible)continue;
+            // Opaque overlapping marker centres within half a marker diameter
+            // share a screen cell. Never merge across series or fade levels.
+            const float step=(std::clamp)((seriesStyle?seriesStyle->markerSize:markerSize_)*.5f,1.f,4.f);
+            int cols=0,rows=0;
+            std::vector<unsigned char> occupied;
+            if(interactiveDetail_ && markerVisible_ && categoryCount>=10000 &&
+                plotArea.width>0 && plotArea.height>0 &&
+                plotArea.width<=8192 && plotArea.height<=8192)
+            {
+                cols=1+int(plotArea.width/step);
+                rows=1+int(plotArea.height/step);
+                if(cols*rows<=4194304)occupied.resize(cols*rows);
+            }
             for (std::size_t category = 0; category < categoryCount; ++category)
             {
                 if (category >= series.alignedValues.size() ||
@@ -446,6 +529,19 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
                 }
                 Color color = colorFor(seriesIndex);
                 color.a *= animation.GetItemAlpha(category, categoryCount);
+                if(visibleRange&&!(px>=plotArea.x&&px<=plotArea.x+plotArea.width&&
+                    py>=plotArea.y&&py<=plotArea.y+plotArea.height))continue;
+                if (!occupied.empty() && color.a>=.999f &&
+                    px>=plotArea.x && px<=plotArea.x+plotArea.width &&
+                    py>=plotArea.y && py<=plotArea.y+plotArea.height)
+                {
+                    const int col=int((px-plotArea.x)/step),row=int((py-plotArea.y)/step);
+                    if(col<cols && row<rows) {
+                        auto& used=occupied[row*cols+col];
+                        if(used)continue;
+                        used=1;
+                    }
+                }
                 if (markerVisible_)
                     DrawMarker(renderer,seriesStyle?seriesStyle->markerShape:
                         markerShape_,px,py,seriesStyle?seriesStyle->markerSize:
@@ -507,8 +603,15 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
                 scale_.ValueToY(static_cast<float>(intercept + slope * lastX)),
                 lineWidth_, color);
         }
-    const Color labelColor = Colors::FromInt(static_cast<int>(
+    Color labelColor = Colors::FromInt(static_cast<int>(
         ResolveAxisLabelColor(axisPresentationStyle)));
+    if(visibleRange&&axisPresentationStyle.followAxisColorForLabels&&background.IsVisible()&&
+       !background.IsImageEnabled()&&background.GetOpacity()==100){
+        auto light=[](Color c){return .2126*c.r+.7152*c.g+.0722*c.b;};
+        const auto bg=light(background.GetFillColor());
+        if(std::abs(bg-light(labelColor))<.28)
+            labelColor=Colors::FromInt(bg>.5?0x383347:0xefe9fa);
+    }
     if (axisTextLayout.drawYLabels)
         DrawNumericYAxisLabels(renderer,
             kind_ == MultiSeriesChartKind::Bar ? NumericYAxisChartKind::Bar :
@@ -523,10 +626,16 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
         if (auto* text = renderer.GetTextRenderBackend())
         {
             const float alpha = renderer.GetRenderState().alpha;
-            const std::size_t skip = presentation_.categories.size() > 12
-                ? (presentation_.categories.size() + 11) / 12 : 1;
+            const std::size_t skip = VisibleLabelStride(presentation_.categories.size());
+            // A regular row stride need not yield regularly spaced X positions.
+            // At most twelve candidates, in source order, independent of point LOD.
+            std::pair<float,float> occupied[12]{};
+            size_t used=0;
+            // Local X ticks use the visible domain. Sampling every Nth
+            // source row can miss the entire zoomed interval.
+            const size_t divisions=std::clamp(size_t(plotArea.width/78),size_t(1),size_t(10));
             for (std::size_t index = 0;
-                index < presentation_.categories.size(); index += skip)
+                index < (visibleRange?divisions+1:presentation_.categories.size()); index += visibleRange?1:skip)
             {
                 TextStyle style;
                 style.fontSize = axisPresentationStyle.labelSize;
@@ -536,11 +645,26 @@ void MultiSeriesChart::DrawChart(ChartRenderer& renderer)
                 style.horizontalAlignment = TextHorizontalAlignment::Center;
                 style.verticalAlignment = TextVerticalAlignment::Top;
                 style.clipRect = {x, y, x + width, y + height};
-                const float px = numericX_
-                    ? NumericX(*presentation_.categories[index].numericX)
-                    : CategoryX(index);
-                text->DrawFormalText({Utf8AxisLabel(
-                    presentation_.categories[index].displayLabel),
+                float px;
+                std::wstring label;
+                if(visibleRange){
+                    double tick=std::lerp(xMinimum_,xMaximum_,double(index)/divisions);
+                    px=NumericX(tick);
+                    char buf[64];
+                    auto end=std::to_chars(buf,buf+sizeof(buf),tick).ptr;
+                    label.assign(buf,end);
+                }else{
+                    px=numericX_?NumericX(*presentation_.categories[index].numericX):CategoryX(index);
+                    label=Utf8AxisLabel(presentation_.categories[index].displayLabel);
+                }
+                if(numericX_){
+                    const float half=text->MeasureText(label,style).width*.5f+3.f;
+                    if(std::any_of(occupied,occupied+used,[&](auto span){
+                        return px+half>span.first && px-half<span.second;
+                    }))continue;
+                    occupied[used++]={px-half,px+half};
+                }
+                text->DrawFormalText({label,
                     {px, xAxis_->GetBaselineY() + xAxis_->GetTickLength() + 3.0f},
                     style});
             }

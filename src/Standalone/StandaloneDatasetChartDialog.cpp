@@ -1,4 +1,6 @@
+﻿#include "DatasetInspection.h"
 #define WIN32_LEAN_AND_MEAN
+#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneDatasetChartDialog.h"
 #include "Standalone/StandaloneDataOperationsDialog.h"
 #include "Standalone/StandaloneDataPipelineDialog.h"
@@ -31,7 +33,7 @@ enum : int
     IdView, IdOrdering, IdMissing, IdTransition, IdTransitionDuration,
     IdTransitionEasing, IdBars, IdHistogram, IdBins, IdLegend, IdLabels,
     IdStatus, IdOk, IdCancel, IdSourceIdentity, IdOperations, IdPipeline,
-    IdPreview, IdPreviewMeta, IdInspector
+    IdPreview, IdPreviewMeta, IdInspector, IdPartition
 };
 
 const wchar_t* Tr(const wchar_t* english,
@@ -106,7 +108,7 @@ struct Session
     std::optional<Application::EditorStateSession::DatasetChartState> accepted;
     DataModel::TypedDataset resolvedDataset;
     StandaloneDatasetChartUI::DialogModel model;
-    HWND window{}, tabs{}, source{}, x{}, y{}, values{}, presentation{}, tabType{}, dimension{},
+    HWND window{}, tabs{}, source{}, x{}, y{}, values{}, partition{}, presentation{}, tabType{}, dimension{},
         view{}, ordering{}, missing{}, transition{}, transitionDuration{},
         transitionEasing{}, bars{}, histogram{}, bins{}, legend{}, labels{},
         sourceIdentity{}, operations{}, inspector{}, pipeline{}, preview{}, previewMeta{},
@@ -114,8 +116,10 @@ struct Session
     std::array<std::vector<HWND>, 4> pageControls;
     std::vector<std::string> columnChoiceIds;
     std::vector<Workflow::DatasetAdditionalValueChoice> choices;
-    std::vector<DataModel::ChartSeriesPresentation> resolvedSeries;
+
     std::vector<std::string> viewIdentities;
+    std::optional<DataModel::DatasetChartMapping> validatedCombined;
+    bool initialized=false;
     int chartType = 0;
     bool done = false;
 };
@@ -132,9 +136,8 @@ HWND Add(HWND parent, const wchar_t* kind, const wchar_t* text,
         GetModuleHandleW(nullptr), nullptr);
     if (control)
     {
-        SendMessageW(control, WM_SETFONT,
-            reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        SetWindowTheme(control, L"DarkMode_Explorer", nullptr);
+        Workflow::WorkspaceUI::Native::ApplyControl(control);
+        SetWindowTheme(control, Workflow::WorkspaceUI::Native::ThemeName(), nullptr);
     }
     return control;
 }
@@ -209,13 +212,26 @@ bool ApplyAxisSelections(const Session& state,
 {
     const auto xId = ComboColumnId(state, state.x);
     const auto yId = ComboColumnId(state, state.y);
-    if (!xId || !yId)
+    const bool rowAxis = SendMessageW(state.x, CB_GETCURSEL, 0, 0) ==
+        SendMessageW(state.x, CB_GETCOUNT, 0, 0)-1;
+    if ((!xId && !rowAxis) || !yId)
     {
         error = Tr(L"Select valid X and Y columns.",
             L"\u8acb\u9078\u64c7\u6709\u6548\u7684 X \u8207 Y \u6b04\u3002");
         return false;
     }
-    if (const auto* xColumn = FindColumn(state.resolvedDataset, *xId))
+    if (const auto* y = FindColumn(state.resolvedDataset, *yId);
+        y && !DataModel::IsAnalyticalNumeric(y->valueType))
+    {
+        error = Tr(L"Y needs an Int64 or Float64 measure.", L"Y 請選擇 Int64 或 Float64 數值欄位。");
+        return false;
+    }
+    if (rowAxis)
+    {
+        mapping.xColumnId.clear();
+        mapping.categoryColumnId.clear();
+    }
+    else if (const auto* xColumn = FindColumn(state.resolvedDataset, *xId))
     {
         mapping.xColumnId = xColumn->id;
         mapping.categoryColumnId.clear();
@@ -225,7 +241,7 @@ bool ApplyAxisSelections(const Session& state,
             mapping.xColumnId.clear();
             mapping.categoryColumnId = xColumn->id;
         }
-        else if (xColumn->valueType != DataModel::DatasetValueType::Numeric)
+        else if (!DataModel::IsAnalyticalNumeric(xColumn->valueType))
         {
             error = Tr(L"X must be numeric, categorical, or ordinal.",
                 L"X \u5fc5\u9808\u662f\u6578\u503c\u3001\u985e\u5225\u6216\u5e8f\u4f4d\u6b04\u4f4d\u3002");
@@ -317,41 +333,19 @@ void Move(HWND control, int x, int y, int width, int height)
 
 void StyleList(HWND list)
 {
-    SetWindowTheme(list, L"DarkMode_Explorer", nullptr);
+    SetWindowTheme(list, Workflow::WorkspaceUI::Native::ThemeName(), nullptr);
     ListView_SetExtendedListViewStyle(list,
         LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-    ListView_SetBkColor(list, Workflow::WorkspaceUI::Input);
-    ListView_SetTextBkColor(list, Workflow::WorkspaceUI::Input);
-    ListView_SetTextColor(list, Workflow::WorkspaceUI::Text);
+    ListView_SetBkColor(list, Workflow::WorkspaceUI::Current::Input);
+    ListView_SetTextBkColor(list, Workflow::WorkspaceUI::Current::Input);
+    ListView_SetTextColor(list, Workflow::WorkspaceUI::Current::Text);
 }
 
 
 std::wstring CellText(const DataModel::DatasetColumn& column,
     const DataModel::DatasetCell& cell)
 {
-    using Status = DataModel::DatasetCellStatus;
-    if (cell.status == Status::Missing)
-        return Tr(L"<missing>", L"\u7f3a\u5931");
-    if (cell.status == Status::Undefined)
-        return Tr(L"<undefined>", L"\u672a\u5b9a\u7fa9");
-    if (cell.status == Status::DoesNotExist)
-        return Tr(L"<absent>", L"\u4e0d\u5b58\u5728");
-    if (cell.status == Status::PositiveInfinity) return L"+inf";
-    if (cell.status == Status::NegativeInfinity) return L"-inf";
-    if (cell.status != Status::Finite)
-        return Tr(L"<invalid>", L"\u7121\u6548");
-    if (cell.payloadKind == DataModel::DatasetCellPayloadKind::Numeric)
-    {
-        std::wostringstream stream;
-        stream << std::setprecision(10) << cell.value;
-        return stream.str();
-    }
-    if (cell.payloadKind == DataModel::DatasetCellPayloadKind::Temporal)
-        return std::to_wstring(cell.temporalValue);
-    if (cell.payloadKind == DataModel::DatasetCellPayloadKind::Category)
-        for (const auto& category : column.categories)
-            if (category.id == cell.textValue) return Wide(category.displayName);
-    return Wide(cell.textValue);
+    return Wide(DataModel::FormatDatasetCell(column,cell));
 }
 
 std::wstring SourceName(DataModel::DatasetChartSource source)
@@ -484,7 +478,7 @@ std::wstring BuildPipelineSummary(const Session& state, bool mappingValid,
             << Wide(state.candidate.grouping->dimensionColumnId) << L"; "
             << AggregationName(state.candidate.grouping->aggregation) << L"("
             << Wide(state.candidate.grouping->valueColumnId) << L")";
-    if (state.resolvedDataset.IsValid())
+    if (!state.resolvedDataset.columns.empty())
         output << L"\r\n- " << Tr(L"Resolved: ", L"\u89e3\u6790\u7d50\u679c\uff1a")
             << state.resolvedDataset.rows.size() << Tr(L" rows x ", L" \u5217 \u00d7 ")
             << state.resolvedDataset.columns.size() << Tr(L" columns", L" \u6b04");
@@ -599,6 +593,17 @@ bool ReadCandidate(Session& state, std::wstring& error)
     if (!ApplyAxisSelections(state, mapping, axisError))
         return fail(std::move(axisError));
     mapping.additionalValueColumnIds = SelectedValueIds(state);
+    const auto partition = ComboColumnId(state, state.partition);
+    if (SendMessageW(state.partition, CB_GETCURSEL, 0, 0) == 0)
+    {
+        mapping.seriesColumnId.clear();
+        mapping.groupColumnId.clear();
+    }
+    else if (partition)
+    {
+        if (!mapping.groupColumnId.empty()) mapping.groupColumnId = *partition;
+        else mapping.seriesColumnId = *partition;
+    }
     mapping.parallelPresentationMode = static_cast<
         DataModel::DatasetParallelPresentationMode>(ComboData(state.presentation));
     mapping.tabType = static_cast<DataModel::DatasetTabType>(
@@ -653,6 +658,11 @@ bool ReadCandidate(Session& state, std::wstring& error)
     // Validation, the pipeline summary, and the Inspector all consume this
     // exact dialog-local snapshot.  Promotion still occurs only through OK.
     state.candidate.mapping = mapping;
+    // No active-view selection is read in a combined series presentation.
+    // Only reuse a successful check for this exact resolved source.
+    if(state.validatedCombined && *state.validatedCombined==mapping)
+        return true;
+    state.validatedCombined.reset();
     const auto mappingValidation = DataModel::ValidateDatasetChartMapping(
         state.resolvedDataset, state.candidate.mapping);
     if (!mappingValidation.IsValid())
@@ -665,7 +675,7 @@ bool ReadCandidate(Session& state, std::wstring& error)
     if (previousView >= 0 &&
         static_cast<std::size_t>(previousView) < state.viewIdentities.size())
         selectedIdentity = state.viewIdentities[static_cast<std::size_t>(previousView)];
-    state.resolvedSeries.clear();
+
     state.viewIdentities.clear();
     SendMessageW(state.view, CB_RESETCONTENT, 0, 0);
     int selectedView = -1;
@@ -696,17 +706,17 @@ bool ReadCandidate(Session& state, std::wstring& error)
             state.resolvedDataset, mapping, state.candidate.dataset.sourceId);
         if (!resolved.IsReady())
             return fail(LocalizedDiagnostic(resolved.diagnostic));
-        state.resolvedSeries = resolved.series;
-        for (std::size_t index = 0; index < state.resolvedSeries.size(); ++index)
+
+        for (std::size_t index = 0; index < resolved.series.size(); ++index)
         {
-            const auto name = Wide(state.resolvedSeries[index].displayName);
+            const auto name = Wide(resolved.series[index].displayName);
             ComboAdd(state.view, name.c_str(), 0);
             state.viewIdentities.push_back(
-                state.resolvedSeries[index].stableSeriesIdentity);
-            if (state.resolvedSeries[index].stableSeriesIdentity == selectedIdentity)
+                resolved.series[index].stableSeriesIdentity);
+            if (resolved.series[index].stableSeriesIdentity == selectedIdentity)
                 selectedView = static_cast<int>(index);
         }
-        if (selectedView < 0 && !state.resolvedSeries.empty()) selectedView = 0;
+        if (selectedView < 0 && !resolved.series.empty()) selectedView = 0;
         SendMessageW(state.view, CB_SETCURSEL, selectedView, 0);
         if (mapping.parallelPresentationMode ==
             DataModel::DatasetParallelPresentationMode::Tabbed)
@@ -721,16 +731,25 @@ bool ReadCandidate(Session& state, std::wstring& error)
         else mapping.activeSeriesIdentity.clear();
         mapping.activeDataViewIdentity.clear();
     }
-    const auto selectedPresentation = DataModel::ResolveDatasetChartView(
-        state.resolvedDataset, mapping, state.candidate.dataset.sourceId);
-    if (!selectedPresentation.IsReady())
-        return fail(LocalizedDiagnostic(selectedPresentation.diagnostic));
+    // The series branch already resolved every value and checked the tab ID.
+    // A data-view tab additionally needs the selected partition projected.
+    if (mapping.tabType == DataModel::DatasetTabType::DataView)
+    {
+        const auto selectedPresentation = DataModel::ResolveDatasetChartView(
+            state.resolvedDataset, mapping, state.candidate.dataset.sourceId);
+        if (!selectedPresentation.IsReady())
+            return fail(LocalizedDiagnostic(selectedPresentation.diagnostic));
+    }
+    if(mapping.parallelPresentationMode==DataModel::DatasetParallelPresentationMode::Combined &&
+       mapping.tabType==DataModel::DatasetTabType::Series)
+        state.validatedCombined=mapping;
     state.candidate.mapping = std::move(mapping);
     return true;
 }
 
 bool RefreshResolvedDataset(Session& state, std::wstring& error)
 {
+    state.validatedCombined.reset();
     const auto source = static_cast<DataModel::DatasetChartSource>(
         ComboData(state.source));
     const auto resolved = DataModel::ResolveAnalysisData(state.candidate.dataset,
@@ -747,8 +766,10 @@ bool RefreshResolvedDataset(Session& state, std::wstring& error)
         return false;
     }
     state.resolvedDataset = resolved.dataset;
-    for (HWND combo : {state.x, state.y, state.dimension})
+    for (HWND combo : {state.x, state.y, state.dimension, state.partition})
         SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    ComboAdd(state.partition, Tr(L"None",L"無"), 0);
+    SendMessageW(state.partition, CB_SETCURSEL, 0, 0);
     state.columnChoiceIds.clear();
     state.columnChoiceIds.reserve(state.resolvedDataset.columns.size() + 3);
     for (const auto& column : state.resolvedDataset.columns)
@@ -758,19 +779,30 @@ bool RefreshResolvedDataset(Session& state, std::wstring& error)
     {
         const auto& column = state.resolvedDataset.columns[index];
         const auto name = Wide(column.displayName.empty() ? column.id :
-            column.displayName);
+            column.displayName)+L"  ["+Wide(column.valueType==DataModel::DatasetValueType::Numeric?"Float64":DataModel::DatasetValueTypeName(column.valueType))+L"]"+
+            (column.unit ? L" · "+Wide(*column.unit) : L"");
         const auto token = static_cast<LPARAM>(
             StandaloneDatasetChartUI::EncodeColumnChoiceToken(index));
         ComboAdd(state.x, name.c_str(), token);
         ComboAdd(state.y, name.c_str(), token);
         ComboAdd(state.dimension, name.c_str(), token);
+        if (DataModel::IsAnalyticalNumeric(column.valueType) ||
+            column.valueType == DataModel::DatasetValueType::Categorical ||
+            column.valueType == DataModel::DatasetValueType::Ordinal)
+            ComboAdd(state.partition, name.c_str(), token);
     }
     const auto selectedX = state.candidate.mapping.xColumnId.empty()
         ? state.candidate.mapping.categoryColumnId
         : state.candidate.mapping.xColumnId;
     const auto ensureVisible = [&](HWND combo, const std::string& id)
     {
-        if (id.empty() || FindColumn(state.resolvedDataset, id)) return;
+        if (id.empty()) return;
+        if (combo == state.partition)
+        {
+            SelectColumn(state, combo, id);
+            if (SendMessageW(combo, CB_GETCURSEL, 0, 0) > 0) return;
+        }
+        else if (FindColumn(state.resolvedDataset, id)) return;
         auto found = std::find(state.columnChoiceIds.begin(),
             state.columnChoiceIds.end(), id);
         if (found == state.columnChoiceIds.end())
@@ -787,10 +819,15 @@ bool RefreshResolvedDataset(Session& state, std::wstring& error)
     };
     // Invalid persisted IDs remain visible for diagnosis and explicit repair;
     // a source rebuild never silently substitutes a different column.
+    const auto& partition = state.candidate.mapping.seriesColumnId.empty()
+        ? state.candidate.mapping.groupColumnId : state.candidate.mapping.seriesColumnId;
+    ensureVisible(state.partition, partition);
+    if (!partition.empty()) SelectColumn(state, state.partition, partition);
     ensureVisible(state.x, selectedX);
     ensureVisible(state.y, state.candidate.mapping.yColumnId);
     ensureVisible(state.dimension,
         state.candidate.mapping.dataViewDimensionColumnId);
+    ComboAdd(state.x, Tr(L"Row order", L"資料列順序"), 0);
     SelectColumn(state, state.x, selectedX);
     SelectColumn(state, state.y, state.candidate.mapping.yColumnId);
     SelectColumn(state, state.dimension,
@@ -799,7 +836,9 @@ bool RefreshResolvedDataset(Session& state, std::wstring& error)
     // not silently replace a stable column identity that is unavailable in
     // the selected analysis result.
     if (selectedX.empty() && SendMessageW(state.x, CB_GETCURSEL, 0, 0) < 0)
-        SendMessageW(state.x, CB_SETCURSEL, 0, 0);
+        SendMessageW(state.x, CB_SETCURSEL,
+            state.candidate.mapping.yColumnId.empty()?0:
+                SendMessageW(state.x,CB_GETCOUNT,0,0)-1, 0);
     if (state.candidate.mapping.yColumnId.empty() &&
         SendMessageW(state.y, CB_GETCURSEL, 0, 0) < 0)
         SendMessageW(state.y, CB_SETCURSEL,
@@ -855,8 +894,8 @@ void Layout(Session& state)
 {
     RECT client{}; GetClientRect(state.window, &client);
     const int margin = Scale(state.window, 14), gap = Scale(state.window, 8);
-    const int row = Scale(state.window, 27), labelWidth = Scale(state.window, 176);
-    const int buttonHeight = Scale(state.window, 29), buttonWidth = Scale(state.window, 120);
+    const int row = Scale(state.window, Workflow::WorkspaceUI::Current::metrics.controlHeight), labelWidth = Scale(state.window, 176);
+    const int buttonHeight = Scale(state.window, Workflow::WorkspaceUI::Current::metrics.controlHeight), buttonWidth = Scale(state.window, 120);
     const int dropdown = Scale(state.window, 150);
     const int bottom = client.bottom - margin - buttonHeight;
     const int statusHeight = Scale(state.window, 38);
@@ -907,6 +946,7 @@ void Layout(Session& state)
     Move(state.values, page.left + labelWidth, y,
         page.right - page.left - labelWidth, valuesHeight);
     y += valuesHeight + gap;
+    pair(GetDlgItem(state.window, 118), state.partition, y, true);
     pair(GetDlgItem(state.window, 104), state.presentation, y, true);
     pair(GetDlgItem(state.window, 116), state.legend, y, true);
     Move(GetDlgItem(state.window, 117), page.left, y, labelWidth - gap, row);
@@ -1007,6 +1047,8 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         state->values=AddPage(*state,Page::Series,L"LISTBOX",L"",
             LBS_EXTENDEDSEL|WS_VSCROLL|WS_BORDER|WS_TABSTOP,IdValues,
             WS_EX_CLIENTEDGE);
+        AddPageLabel(*state,Page::Series,Tr(L"Series / group", L"數列／分組"),118);
+        state->partition=AddPage(*state,Page::Series,WC_COMBOBOXW,L"",combo,IdPartition);
         state->presentation=AddPage(*state,Page::Series,WC_COMBOBOXW,L"",combo,IdPresentation);
         state->tabType=AddPage(*state,Page::DataViews,WC_COMBOBOXW,L"",combo,IdTabType);
         state->dimension=AddPage(*state,Page::DataViews,WC_COMBOBOXW,L"",combo,IdDimension);
@@ -1079,6 +1121,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         std::wstring custom;
         for(const auto& item:state->candidate.mapping.seriesLabelOverrides){if(!custom.empty())custom+=L", ";custom+=Wide(item.displayName);}
         SetWindowTextW(state->labels,custom.c_str());
+        state->initialized=true;
         ShowActivePage(*state);
         RefreshValidation(*state); Layout(*state); return 0;
     }
@@ -1115,7 +1158,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         }
         break;
     case WM_COMMAND:
-        if(!state)break;
+        if(!state || !state->initialized)break;
         if(LOWORD(wParam)==IdCancel){state->done=true;DestroyWindow(window);return 0;}
         if(LOWORD(wParam)==IdOk)
         {
@@ -1154,6 +1197,8 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             }
             return 0;
         }
+        // Focus, dropdown open/close and edit redraws do not change the mapping.
+        if(HIWORD(wParam)!=CBN_SELCHANGE && HIWORD(wParam)!=EN_CHANGE)return 0;
         if (LOWORD(wParam) == IdSource && HIWORD(wParam) == CBN_SELCHANGE)
         {
             state->candidate.mapping.source = static_cast<
@@ -1171,9 +1216,9 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     {
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam))
-            ? Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
-        SetBkColor(dc, Workflow::WorkspaceUI::Panel);
-        SetDCBrushColor(dc, Workflow::WorkspaceUI::Panel);
+            ? Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Panel);
+        SetDCBrushColor(dc, Workflow::WorkspaceUI::Current::Panel);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_CTLCOLOREDIT:
@@ -1181,15 +1226,15 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     {
         HDC dc = reinterpret_cast<HDC>(wParam);
         SetTextColor(dc, IsWindowEnabled(reinterpret_cast<HWND>(lParam))
-            ? Workflow::WorkspaceUI::Text : Workflow::WorkspaceUI::DisabledText);
-        SetBkColor(dc, Workflow::WorkspaceUI::Input);
-        SetDCBrushColor(dc, Workflow::WorkspaceUI::Input);
+            ? Workflow::WorkspaceUI::Current::Text : Workflow::WorkspaceUI::Current::DisabledText);
+        SetBkColor(dc, Workflow::WorkspaceUI::Current::Input);
+        SetDCBrushColor(dc, Workflow::WorkspaceUI::Current::Input);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
     case WM_ERASEBKGND:
     {
         RECT client{}; GetClientRect(window, &client);
-        HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Panel);
+        HBRUSH brush = CreateSolidBrush(Workflow::WorkspaceUI::Current::Panel);
         FillRect(reinterpret_cast<HDC>(wParam), &client, brush);
         DeleteObject(brush);
         return 1;

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <future>
 
 namespace
 {
@@ -231,6 +232,86 @@ void TestExtendedChartMappingContract()
 
 int main()
 {
+    {
+        using namespace DataModel;
+        TypedDataset live;
+        live.columns={{"value","Value",DatasetColumnRole::Value,DatasetValueType::Numeric}};
+        for(std::uint64_t i=0;i<1024;++i)live.rows.push_back({i+1,{DatasetCell::Finite(double(i))}});
+        std::vector<TypedDataset> history;
+        auto firstReader=std::async(std::launch::async,[snapshot=live]
+        {
+            double sum=0;for(const auto& row:snapshot.rows)sum+=row.cells[0].value;
+            return sum;
+        });
+        auto secondReader=std::async(std::launch::async,[snapshot=live]
+        {
+            std::uint64_t sum=0;for(const auto& row:snapshot.rows)sum+=row.stableId;
+            return sum;
+        });
+        for(std::size_t revision=0;revision<64;++revision)
+        {
+            history.push_back(live);
+            for(const auto index:{std::size_t{255},std::size_t{256},std::size_t{700}})
+            {
+                auto row=std::as_const(live).rows[index];
+                row.cells[0]=DatasetCell::Finite(-double(revision+1));
+                live.rows.ReplaceRow(index,std::move(row));
+            }
+            Require(std::as_const(history.back()).rows[255].cells[0].value==
+                (revision?-double(revision):255.0),"retained history version unchanged");
+            Require(&std::as_const(live).rows[900]==&std::as_const(history.front()).rows[900],
+                "untouched chunk shared across history");
+        }
+        Require(firstReader.get()==523776.0,"background numeric snapshot isolated");
+        Require(secondReader.get()==524800,"background identity snapshot isolated");
+        live.rows.push_back({1025,{DatasetCell::Finite(1024)}});
+        Require(history.back().rows.size()==1024,"append leaves old history size unchanged");
+        live.rows.erase(live.rows.begin()+255,live.rows.begin()+257);
+        Require(std::as_const(live).rows[255].stableId==258,"cross-chunk erase preserves identity");
+        Require(std::as_const(history.front()).rows[255].stableId==256,"erase leaves old version intact");
+        history.clear();
+        Require(live.rows.size()==1023,"history release leaves live data valid");
+    }
+    {
+        using namespace DataModel;
+        TypedDataset original;
+        original.columns={{"value","Value",DatasetColumnRole::Value,DatasetValueType::Numeric}};
+        for(std::uint64_t i=0;i<1000;++i)
+            original.rows.push_back({i+1,{DatasetCell::Finite(static_cast<double>(i))}});
+        auto version=original;
+        Require(original.rows.SharedChunkCount()==4,"initial row buffers actually shared");
+        const auto& before=std::as_const(original);
+        const auto& after=std::as_const(version);
+        const auto* unchanged=&before.rows[700];
+        version.rows[20].cells[0]=DatasetCell::Finite(-1);
+        Require(before.rows[20].cells[0].value==20,"old version isolated");
+        Require(&after.rows[700]==unchanged,"untouched chunk remains shared");
+        Require(&after.rows[20]!=&before.rows[20],"edited chunk detached");
+        Require(original.rows.SharedChunkCount()==3,"exactly one of four chunks detached");
+        auto& escaped=version.rows[700];
+        auto frozen=version;
+        escaped.cells[0]=DatasetCell::Finite(-2);
+        Require(std::as_const(frozen).rows[700].cells[0].value==700,
+            "reference acquired before snapshot cannot mutate snapshot");
+        Require(before.rows.ContiguousRows(250,30).size()==6,"row batch stops at physical boundary");
+        version.rows.erase(version.rows.begin()+10,version.rows.begin()+12);
+        Require(version.rows.size()==998 && before.rows.size()==1000,"structural edit isolated");
+        Require(std::as_const(version).rows[10].stableId==13,"erase preserves survivor identities");
+    }
+    {
+        using namespace DataModel;
+        auto dataset=NumericDataset(kTypedDatasetSchemaVersion);
+        dataset.rows[0].cells[0]=DatasetCell::Invalid("not a number");
+        Require(dataset.IsValid(),"invalid lexeme retained as explicit status");
+        Require(dataset.rows[0].cells[0].status!=DatasetCell::Finite(
+            std::numeric_limits<double>::quiet_NaN()).status,"invalid is distinct from NaN");
+        Require(dataset.rows[0].cells[0].status!=DatasetCell::Missing().status,
+            "invalid is distinct from missing");
+        dataset.schemaVersion=kTypedDatasetSchemaVersionV2;
+        Require(!dataset.IsValid(),"schema 2 rejects new invalid status");
+        dataset=NumericDataset(kTypedDatasetSchemaVersionV2);
+        Require(dataset.IsValid(),"schema 2 still accepted");
+    }
     TestNumericV1Compatibility();
     TestAllPhysicalTypesAndMetadata();
     TestMissingUndefinedAndNonFinite();

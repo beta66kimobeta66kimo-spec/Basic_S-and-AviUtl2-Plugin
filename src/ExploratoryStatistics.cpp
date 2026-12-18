@@ -1,6 +1,8 @@
+#include "AverageRanks.h"
 #include "ExploratoryStatistics.h"
 
 #include "Statistics.h"
+#include "DatasetInspection.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +26,18 @@ bool NumericColumn(const TypedDataset& dataset, std::size_t index)
 {
     return index < dataset.columns.size() &&
         dataset.columns[index].valueType == DatasetValueType::Numeric;
+}
+
+bool CorrelationColumn(const TypedDataset& dataset, std::size_t index)
+{
+    if (!IsMeasureCandidate(dataset.columns.at(index))) return false;
+    for (const auto& row : dataset.rows) {
+        const auto& cell=row.cells[index];
+        if(cell.status==DatasetCellStatus::Missing)continue;
+        const auto projected=ExactNumericProjection(cell);
+        if(!projected || !std::isfinite(*projected))return false;
+    }
+    return true;
 }
 
 std::string CellLabel(const DatasetColumn& column, const DatasetCell& cell,
@@ -57,6 +71,55 @@ std::string CellIdentity(const DatasetCell& cell, std::size_t ordinal)
     return "missing:" + std::to_string(ordinal);
 }
 
+struct Products { std::size_t count; double xx,yy,xy; int exponent; };
+template<class Scan>
+Products CenteredProducts(Scan scan)
+{
+    // Independently scale each axis by a power of two before centering.
+    // A translated origin preserves small differences at large offsets.
+    double maxX=0, maxY=0;
+    std::size_t n=0;
+    scan([&](double x,double y){
+        if(!std::isfinite(x)||!std::isfinite(y))return;
+        maxX=(std::max)(maxX,std::abs(x));
+        maxY=(std::max)(maxY,std::abs(y));
+        ++n;
+    });
+    if(n==0)return {};
+    int ex=0,ey=0;
+    std::frexp(maxX,&ex);
+    std::frexp(maxY,&ey);
+    struct Sum {
+        double value=0, correction=0;
+        void add(double term){
+            const double adjusted=term-correction;
+            const double next=value+adjusted;
+            correction=(next-value)-adjusted;
+            value=next;
+        }
+    };
+    Sum sx,sy,xx,yy,xy;
+    double ox=0,oy=0;
+    bool first=true;
+    scan([&](double x,double y){
+        if(!std::isfinite(x)||!std::isfinite(y))return;
+        const double a=std::ldexp(x,-ex), b=std::ldexp(y,-ey);
+        if(first){ox=a;oy=b;first=false;}
+        sx.add(a-ox);
+        sy.add(b-oy);
+    });
+    const double mx=sx.value/n,my=sy.value/n;
+    scan([&](double x,double y){
+        if(!std::isfinite(x)||!std::isfinite(y))return;
+        const double dx=(std::ldexp(x,-ex)-ox)-mx;
+        const double dy=(std::ldexp(y,-ey)-oy)-my;
+        xx.add(dx*dx);
+        yy.add(dy*dy);
+        xy.add(dx*dy);
+    });
+    return {n,xx.value,yy.value,xy.value,ex+ey};
+}
+
 PearsonCorrelationResult PearsonFromPairs(const TypedDataset& dataset,
     const std::string& xId, const std::string& yId,
     std::size_t xIndex, std::size_t yIndex)
@@ -67,8 +130,8 @@ PearsonCorrelationResult PearsonFromPairs(const TypedDataset& dataset,
     {
         const auto& x = row.cells[xIndex];
         const auto& y = row.cells[yIndex];
-        if (!x.HasFiniteValue() || !y.HasFiniteValue()) continue;
-        pairs.emplace_back(x.value, y.value);
+        const auto a=ExactNumericProjection(x), b=ExactNumericProjection(y);
+        if (a && b) pairs.emplace_back(*a,*b);
     }
     auto result = ComputePearsonFromFinitePairs(pairs, dataset.rows.size());
     result.provenance.sourceDatasetId = dataset.sourceId;
@@ -85,23 +148,9 @@ PearsonCorrelationResult ComputePearsonFromFinitePairs(
     result.provenance.method = "Pearson product-moment correlation";
     result.provenance.parameters = "pairwise-complete";
     result.provenance.sourceObservationCount = candidateObservationCount;
-    result.provenance.validObservationCount = pairs.size();
-    result.provenance.excludedObservationCount = candidateObservationCount >= pairs.size()
-        ? candidateObservationCount - pairs.size() : 0;
-    double meanX = 0.0, meanY = 0.0, sumXX = 0.0, sumYY = 0.0, sumXY = 0.0;
-    std::size_t n = 0;
-    for (const auto& [x, y] : pairs)
-    {
-        if (!std::isfinite(x) || !std::isfinite(y)) continue;
-        ++n;
-        const double dx = x - meanX;
-        meanX += dx / static_cast<double>(n);
-        const double dy = y - meanY;
-        meanY += dy / static_cast<double>(n);
-        sumXX += dx * (x - meanX);
-        sumYY += dy * (y - meanY);
-        sumXY += dx * (y - meanY);
-    }
+    const auto [n,sumXX,sumYY,sumXY,scale]=CenteredProducts([&](auto visit){
+        for(const auto& [x,y]:pairs)visit(x,y);
+    });
     result.provenance.validObservationCount = n;
     result.provenance.excludedObservationCount = candidateObservationCount >= n
         ? candidateObservationCount - n : 0;
@@ -113,7 +162,7 @@ PearsonCorrelationResult ComputePearsonFromFinitePairs(
     { result.status = StatisticalStatus::InvalidParameter;
       result.diagnostic = "Pearson correlation is undefined for a constant column.";
       return result; }
-    const double r = sumXY / std::sqrt(sumXX * sumYY);
+    const double r = sumXY / std::sqrt(sumXX) / std::sqrt(sumYY);
     if (!std::isfinite(r))
     { result.status = StatisticalStatus::InvalidParameter;
       result.diagnostic = "Pearson correlation produced a non-finite result.";
@@ -172,9 +221,9 @@ PearsonCorrelationResult ComputePearsonCorrelation(const TypedDataset& dataset,
     if (!x || !y)
     { result.status = StatisticalStatus::MissingColumn;
       result.diagnostic = "A Pearson correlation column does not exist."; return result; }
-    if (!NumericColumn(dataset, *x) || !NumericColumn(dataset, *y))
+    if (!CorrelationColumn(dataset, *x) || !CorrelationColumn(dataset, *y))
     { result.status = StatisticalStatus::IncompatibleType;
-      result.diagnostic = "Pearson correlation requires numeric columns."; return result; }
+      result.diagnostic = "Expected numeric measures. Check ID roles, invalid or nonfinite values and Int64 precision."; return result; }
     return PearsonFromPairs(dataset, xColumnId, yColumnId, *x, *y);
 }
 
@@ -186,22 +235,17 @@ PearsonCorrelationResult ComputeSpearmanCorrelation(const TypedDataset& dataset,
     const auto x=FindColumn(dataset,xColumnId),y=FindColumn(dataset,yColumnId);
     if(!x||!y){result.status=StatisticalStatus::MissingColumn;
         result.diagnostic="A Spearman correlation column does not exist.";return result;}
-    if(!NumericColumn(dataset,*x)||!NumericColumn(dataset,*y))
+    if(!CorrelationColumn(dataset,*x)||!CorrelationColumn(dataset,*y))
     {result.status=StatisticalStatus::IncompatibleType;
-     result.diagnostic="Spearman correlation requires numeric columns.";return result;}
+     result.diagnostic="Expected numeric measures. Check ID roles, invalid or nonfinite values and Int64 precision.";return result;}
     std::vector<std::pair<double,double>> pairs;
-    for(const auto& row:dataset.rows)if(row.cells[*x].HasFiniteValue()&&
-        row.cells[*y].HasFiniteValue())pairs.emplace_back(row.cells[*x].value,row.cells[*y].value);
-    auto ranks=[](const std::vector<double>& values)
-    {std::vector<std::size_t> order(values.size());std::iota(order.begin(),order.end(),0);
-     std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return values[a]<values[b];});
-     std::vector<double> result(values.size());std::size_t begin=0;
-     while(begin<order.size()){std::size_t end=begin+1;while(end<order.size()&&
-       values[order[end]]==values[order[begin]])++end;
-       const double rank=(static_cast<double>(begin+1)+static_cast<double>(end))/2.0;
-       for(std::size_t i=begin;i<end;++i)result[order[i]]=rank;begin=end;}return result;};
+    for(const auto& row:dataset.rows)
+    {
+        auto a=ExactNumericProjection(row.cells[*x]), b=ExactNumericProjection(row.cells[*y]);
+        if(a && b)pairs.emplace_back(*a,*b);
+    }
     std::vector<double> xv,yv;for(const auto& pair:pairs){xv.push_back(pair.first);yv.push_back(pair.second);}
-    const auto xr=ranks(xv),yr=ranks(yv);std::vector<std::pair<double,double>> ranked;
+    const auto xr=AverageRanks(xv),yr=AverageRanks(yv);std::vector<std::pair<double,double>> ranked;
     for(std::size_t i=0;i<xr.size();++i)ranked.emplace_back(xr[i],yr[i]);
     result=ComputePearsonFromFinitePairs(ranked,dataset.rows.size());
     result.provenance.sourceDatasetId=dataset.sourceId;
@@ -218,16 +262,25 @@ CovarianceResult ComputeCovariance(const TypedDataset& dataset,
     const auto x=FindColumn(dataset,xColumnId),y=FindColumn(dataset,yColumnId);
     if(!dataset.IsValid()){result.diagnostic="Dataset is invalid.";return result;}
     if(!x||!y){result.status=StatisticalStatus::MissingColumn;result.diagnostic="A covariance column does not exist.";return result;}
-    if(!NumericColumn(dataset,*x)||!NumericColumn(dataset,*y)){result.status=StatisticalStatus::IncompatibleType;result.diagnostic="Covariance requires numeric columns.";return result;}
-    std::size_t n=0;double meanX=0.0,meanY=0.0,c=0.0;
-    for(const auto& row:dataset.rows){const auto& a=row.cells[*x];const auto& b=row.cells[*y];
-      if(!a.HasFiniteValue()||!b.HasFiniteValue())continue;++n;const double dx=a.value-meanX;
-      meanX+=dx/static_cast<double>(n);const double dy=b.value-meanY;meanY+=dy/static_cast<double>(n);
-      c+=dx*(b.value-meanY);}
+    if(!CorrelationColumn(dataset,*x)||!CorrelationColumn(dataset,*y)){result.status=StatisticalStatus::IncompatibleType;result.diagnostic="Expected numeric measures. Check ID roles, invalid or nonfinite values and Int64 precision.";return result;}
+    const auto moments=CenteredProducts([&](auto visit){
+        for(const auto& row:dataset.rows){
+            auto a=ExactNumericProjection(row.cells[*x]), b=ExactNumericProjection(row.cells[*y]);
+            if(a&&b)visit(*a,*b);
+        }
+    });
+    const auto n=moments.count;
     result.provenance.validObservationCount=n;result.provenance.excludedObservationCount=dataset.rows.size()-n;
     if(n==0){result.status=StatisticalStatus::InsufficientSample;result.diagnostic="Covariance requires at least one finite pair.";return result;}
-    result.populationCovariance=c/static_cast<double>(n);
-    if(n>=2)result.sampleCovariance=c/static_cast<double>(n-1);
+    const double population=std::ldexp(moments.xy/n,moments.exponent);
+    const double sample=n>1?std::ldexp(moments.xy/(n-1),moments.exponent):0;
+    if(!std::isfinite(population)||!std::isfinite(sample)||(population==0 && moments.xy!=0)){
+        result.status=StatisticalStatus::InvalidParameter;
+        result.diagnostic="Covariance outside binary64 range.";
+        return result;
+    }
+    result.populationCovariance=population;
+    if(n>=2)result.sampleCovariance=sample;
     result.status=StatisticalStatus::Ready;return result;
 }
 
@@ -255,8 +308,8 @@ CorrelationMatrixResult ComputeCorrelationMatrix(const TypedDataset& dataset,
         const auto index = FindColumn(dataset, id);
         if (!index) { result.status = StatisticalStatus::MissingColumn;
             result.diagnostic = "A correlation column does not exist."; return result; }
-        if (!NumericColumn(dataset, *index)) { result.status = StatisticalStatus::IncompatibleType;
-            result.diagnostic = "Correlation matrix columns must be numeric."; return result; }
+        if (!CorrelationColumn(dataset, *index)) { result.status = StatisticalStatus::IncompatibleType;
+            result.diagnostic = "Expected numeric measures. Check ID roles, invalid or nonfinite values and Int64 precision."; return result; }
         indices.push_back(*index);
         result.displayNames.push_back(dataset.columns[*index].displayName);
     }

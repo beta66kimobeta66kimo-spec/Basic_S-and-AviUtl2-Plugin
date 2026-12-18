@@ -498,7 +498,7 @@ void TestImportedDatasetNewReplaceAndHistory()
     const ResourceId resourceId = resource->resourceId;
 
     auto replacement = imported.dataset;
-    replacement.rows[0].cells[2] = DatasetCell::Finite(151.0);
+    replacement.rows[0].cells[2] = DatasetCell::Integer(151);
     Require(DataImport::CheckDatasetReplacementCompatibility(
             *resource->dataset, replacement) ==
             DataImport::DatasetReplacementCompatibility::Compatible &&
@@ -508,11 +508,11 @@ void TestImportedDatasetNewReplaceAndHistory()
                 InstanceStateError::None;
         }), "compatible Replace preserves node/resource identity and history");
     Require(model.InstanceStore().FindDataForNode(*node)->resourceId == resourceId &&
-        model.InstanceStore().FindData(resourceId)->dataset->rows[0].cells[2].value ==
-            151.0, "replacement updates the selected resource rather than creating a node");
+        model.InstanceStore().FindData(resourceId)->dataset->rows[0].cells[2].IntegerValue() ==
+            151, "replacement updates the selected resource rather than creating a node");
     Require(history.Undo() &&
-        model.InstanceStore().FindData(resourceId)->dataset->rows[0].cells[2].value ==
-            150.0 && history.Redo(),
+        model.InstanceStore().FindData(resourceId)->dataset->rows[0].cells[2].IntegerValue() ==
+            150 && history.Redo(),
         "Dataset replacement round-trips through canonical Undo/Redo");
 
     auto incompatible = replacement;

@@ -550,6 +550,11 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
     const auto policy = ResolveWorkflowCanvasPresentation(
         options.transform.scale, options.dpiScale);
     const bool editorDecorations = ShouldDrawWorkflowEditorDecorations(options.target);
+    const auto theme=[&](WorkspaceUI::Color WorkspaceUI::DesignTokens::*role,WorkflowSceneColor fallback) {
+        if(!editorDecorations||!options.tokens)return fallback;
+        const auto value=options.tokens->*role;
+        return Color(value&255,(value>>8)&255,(value>>16)&255);
+    };
     if (options.showGrid)
     {
         WorkflowSceneCommand grid;
@@ -559,7 +564,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
         grid.gridOrigin = TransformWorkflowScenePoint(options.transform, {0, 0});
         grid.gridSpacing = 32.0 * options.transform.scale * policy.gridStepMultiplier;
         grid.color = policy.lod == WorkflowCanvasLod::Overview
-            ? Color(38, 41, 48) : Color(42, 45, 53);
+            ? theme(&WorkspaceUI::DesignTokens::separator,Color(38, 41, 48)) : theme(&WorkspaceUI::DesignTokens::separator,Color(42, 45, 53));
         grid.strokeWidth = ScaleWorkflowPixel(options.dpiScale, 1);
         if (grid.gridSpacing >= 12.0) scene.commands.push_back(std::move(grid));
     }
@@ -597,7 +602,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
                 style.borderWidth * options.dpiScale);
         if (selected && editorDecorations)
             AddRectangle(scene, WorkflowScenePrimitive::StrokedRectangle,
-                WorkflowSceneRole::Section, rectangle, Color(110, 180, 255),
+                WorkflowSceneRole::Section, rectangle, theme(&WorkspaceUI::DesignTokens::focus,Color(110, 180, 255)),
                 policy.selectionWidth);
         if (content.showTitle)
             AddText(scene, WorkflowSceneRole::Section, PixelRect(content.title),
@@ -611,7 +616,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
             AddRectangle(scene, WorkflowScenePrimitive::FilledRectangle,
                 WorkflowSceneRole::Section,
                 {rectangle.right - handle, rectangle.bottom - handle,
-                    rectangle.right, rectangle.bottom}, Color(110, 180, 255));
+                    rectangle.right, rectangle.bottom}, theme(&WorkspaceUI::DesignTokens::focus,Color(110, 180, 255)));
         }
         ++scene.sectionCount;
     }
@@ -632,7 +637,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
             command.role = WorkflowSceneRole::Connection;
             command.points = route.points;
             command.pointCount = route.pointCount;
-            command.color = selected ? Color(170, 215, 255) : Color(94, 158, 230);
+            command.color = selected ? theme(&WorkspaceUI::DesignTokens::focus,Color(170, 215, 255)) : theme(&WorkspaceUI::DesignTokens::accent,Color(94, 158, 230));
             command.strokeWidth = selected
                 ? policy.connectionWidth + policy.selectionWidth
                 : policy.connectionWidth;
@@ -647,7 +652,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
             proxy.role = WorkflowSceneRole::BoundaryProxy;
             proxy.points[0] = presentation.boundaryProxies[index];
             proxy.radius = ScaleWorkflowPixel(options.dpiScale, 5);
-            proxy.color = Color(94, 158, 230);
+            proxy.color = theme(&WorkspaceUI::DesignTokens::accent,Color(94, 158, 230));
             scene.commands.push_back(std::move(proxy));
         }
         if (selected)
@@ -699,10 +704,10 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
         const bool selected = options.selectedNodes &&
             options.selectedNodes->contains(nodeId);
         AddRectangle(scene, WorkflowScenePrimitive::FilledRectangle,
-            WorkflowSceneRole::Node, rectangle, Color(50, 54, 64));
+            WorkflowSceneRole::Node, rectangle, theme(&WorkspaceUI::DesignTokens::panelSurface,Color(50, 54, 64)));
         AddRectangle(scene, WorkflowScenePrimitive::StrokedRectangle,
             WorkflowSceneRole::Node, rectangle,
-            selected && editorDecorations ? Color(90, 170, 255) : Color(90, 95, 108),
+            selected && editorDecorations ? theme(&WorkspaceUI::DesignTokens::accent,Color(90, 170, 255)) : theme(&WorkspaceUI::DesignTokens::controlBorder,Color(90, 95, 108)),
             selected && editorDecorations ? policy.selectionWidth
                 : ScaleWorkflowPixel(options.dpiScale, 1));
         const NodeExecutionStatus* status = model.Runtime().Status(nodeId);
@@ -716,14 +721,14 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
         const double fontSize = ScaleWorkflowPixel(options.dpiScale, 14);
         if (content.showTitle)
             AddText(scene, WorkflowSceneRole::Node, PixelRect(content.title),
-                node->Name(), Color(248, 248, 250), fontSize,
+                node->Name(), theme(&WorkspaceUI::DesignTokens::primaryText,Color(248, 248, 250)), fontSize,
                 WorkflowSceneTextAlignment::Left, rectangle);
         if (content.showSecondary)
         {
             std::string label = textProvider.secondaryLabel
                 ? textProvider.secondaryLabel(*node) : node->Label();
             AddText(scene, WorkflowSceneRole::Node, PixelRect(content.secondary),
-                std::move(label), Color(155, 180, 215), fontSize,
+                std::move(label), theme(&WorkspaceUI::DesignTokens::secondaryText,Color(155, 180, 215)), fontSize,
                 WorkflowSceneTextAlignment::Left, rectangle);
         }
         if (content.showStatus)
@@ -731,7 +736,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
             std::string text = textProvider.statusText
                 ? textProvider.statusText(status) : DefaultStatusText(status);
             AddText(scene, WorkflowSceneRole::Node, PixelRect(content.status),
-                std::move(text), Color(145, 150, 162), fontSize,
+                std::move(text), theme(&WorkspaceUI::DesignTokens::secondaryText,Color(145, 150, 162)), fontSize,
                 WorkflowSceneTextAlignment::Left, rectangle);
         }
         for (const auto& port : node->Ports())
@@ -777,7 +782,7 @@ WorkflowScene BuildWorkflowScene(const WorkflowCanvasModel& model,
             AddRectangle(scene, WorkflowScenePrimitive::FilledRectangle,
                 WorkflowSceneRole::Node,
                 {rectangle.right - handle, rectangle.bottom - handle,
-                    rectangle.right, rectangle.bottom}, Color(90, 170, 255));
+                    rectangle.right, rectangle.bottom}, theme(&WorkspaceUI::DesignTokens::accent,Color(90, 170, 255)));
         }
         ++scene.nodeCount;
     }

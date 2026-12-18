@@ -183,7 +183,23 @@ const auto kEnglish = std::to_array<std::wstring_view>({
     L"File",L"New",L"Open...",L"Save",L"Save As...",L"Basic_S Project",
     L"Untitled",L"Unsaved Changes",L"Save changes before continuing?",
     L"Don't Save",L"Open failed",L"Save failed",L"Invalid Basic_S project",
-    L"Unsupported project version"
+    L"Unsupported project version",
+    L"Data Table Editor",L"Set Cell",L"Set Missing",L"Delete Row",
+    L"Rename Column",L"Select a row",L"Select a row and column",
+    L"Dataset validation failed",L"Missing",L"Absent",L"Undefined",
+    L"+Infinity",L"-Infinity",L"Invalid",L"Invalid request: ",
+    L"Distribution parameters are outside their mathematical domain.",
+    L"Probability must be from 0 to 1.",
+    L"Reset View",L"Inputs",L"Outputs",L"Data Preview",L"Rows",L"Columns",
+    L"Diagnostic",L"Not evaluated",L"Stale / needs evaluation",L"Evaluating",
+    L"Completed",L"Failed",L"Blocked",L"Compatible connection",L"Invalid connection",
+    L"Scalar",L"Mathematical relation",L"Series",L"Matrix",L"Dataset",
+    L"Statistics",L"Visual output",L"Number",L"Category",L"Ordinal",L"Time",L"Text",
+    L"Mind Map",L"Basic_S - Mind Map",L"Add root",L"Add child",
+    L"Add sibling",L"Rename",L"Delete subtree",L"Collapse",L"Expand",
+    L"Auto layout",L"Fit to content",L"Zoom in",L"Zoom out",L"Undo",L"Redo",
+    L"New topic",L"Delete the selected node and all descendants?",
+    L"The Mind Map operation could not be completed."
 });
 const auto kTraditionalChinese = std::to_array<std::wstring_view>({
     L"導覽",L"資料",L"圖表",L"樣式",L"動畫",L"設定",L"檢視器",L"狀態：",L"已連線至 Basic_S",L"請選取 Basic_S 物件",
@@ -365,7 +381,24 @@ const auto kTraditionalChinese = std::to_array<std::wstring_view>({
     L"\u6a94\u6848",L"\u65b0\u589e",L"\u958b\u555f...",L"\u5132\u5b58",L"\u53e6\u5b58\u65b0\u6a94...",L"Basic_S \u5c08\u6848",
     L"\u672a\u547d\u540d",L"\u672a\u5132\u5b58\u7684\u8b8a\u66f4",L"\u7e7c\u7e8c\u524d\u8981\u5132\u5b58\u8b8a\u66f4\u55ce\uff1f",
     L"\u4e0d\u5132\u5b58",L"\u958b\u555f\u5931\u6557",L"\u5132\u5b58\u5931\u6557",L"\u7121\u6548\u7684 Basic_S \u5c08\u6848",
-    L"\u4e0d\u652f\u63f4\u7684\u5c08\u6848\u7248\u672c"
+    L"\u4e0d\u652f\u63f4\u7684\u5c08\u6848\u7248\u672c",
+    L"\u8cc7\u6599\u8868\u7de8\u8f2f\u5668",L"\u8a2d\u5b9a\u5132\u5b58\u683c",L"\u8a2d\u70ba\u7f3a\u5931\u503c",L"\u522a\u9664\u8cc7\u6599\u5217",
+    L"\u91cd\u65b0\u547d\u540d\u6b04\u4f4d",L"\u8acb\u9078\u53d6\u4e00\u5217\u8cc7\u6599",L"\u8acb\u9078\u53d6\u8cc7\u6599\u5217\u8207\u6b04\u4f4d",
+    L"\u8cc7\u6599\u96c6\u9a57\u8b49\u5931\u6557",L"\u7f3a\u5931",L"\u4e0d\u5b58\u5728",L"\u672a\u5b9a\u7fa9",
+    L"\u6b63\u7121\u7aae\u5927",L"\u8ca0\u7121\u7aae\u5927",L"\u7121\u6548",
+    L"\u7121\u6548\u7684\u8acb\u6c42\uff1a",
+    L"\u5206\u914d\u53c3\u6578\u8d85\u51fa\u6578\u5b78\u5b9a\u7fa9\u57df\u3002",
+    L"\u6a5f\u7387\u5fc5\u9808\u4ecb\u65bc 0 \u8207 1 \u4e4b\u9593\u3002",
+    L"\u91cd\u8a2d\u8996\u5716",L"\u8f38\u5165",L"\u8f38\u51fa",L"\u8cc7\u6599\u9810\u89bd",L"\u5217\u6578",L"\u6b04\u6578",
+    L"\u8a3a\u65b7",L"\u5c1a\u672a\u8a55\u4f30",L"\u5df2\u904e\u671f\uff0f\u9700\u91cd\u65b0\u8a55\u4f30",L"\u8a55\u4f30\u4e2d",
+    L"\u5df2\u5b8c\u6210",L"\u5931\u6557",L"\u5df2\u963b\u64cb",L"\u53ef\u76f8\u5bb9\u9023\u7dda",L"\u7121\u6548\u9023\u7dda",
+    L"\u6a19\u91cf",L"\u6578\u5b78\u95dc\u4fc2",L"\u6578\u5217",L"\u77e9\u9663",L"\u8cc7\u6599\u96c6",
+    L"\u7d71\u8a08\u7d50\u679c",L"\u8996\u89ba\u8f38\u51fa",L"\u6578\u503c",L"\u985e\u5225",L"\u5e8f\u4f4d",L"\u6642\u9593",L"\u6587\u5b57",
+    L"\u5fc3\u667a\u5716",L"Basic_S - \u5fc3\u667a\u5716",L"\u65b0\u589e\u6839\u7bc0\u9ede",L"\u65b0\u589e\u5b50\u7bc0\u9ede",
+    L"\u65b0\u589e\u540c\u5c64\u7bc0\u9ede",L"\u91cd\u65b0\u547d\u540d",L"\u522a\u9664\u5206\u652f",L"\u6536\u5408",L"\u5c55\u958b",
+    L"\u81ea\u52d5\u6392\u7248",L"\u7e2e\u653e\u81f3\u5168\u90e8\u5167\u5bb9",L"\u653e\u5927",L"\u7e2e\u5c0f",L"\u5fa9\u539f",L"\u91cd\u505a",
+    L"\u65b0\u4e3b\u984c",L"\u8981\u522a\u9664\u9078\u53d6\u7684\u7bc0\u9ede\u53ca\u6240\u6709\u5f8c\u4ee3\u55ce\uff1f",
+    L"\u7121\u6cd5\u5b8c\u6210\u5fc3\u667a\u5716\u64cd\u4f5c\u3002"
 });
 static_assert(kEnglish.size() == kCount, "English localization table must match UIStringKey::Count");
 static_assert(kTraditionalChinese.size() == kCount, "Traditional Chinese localization table must match UIStringKey::Count");
