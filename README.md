@@ -1,20 +1,105 @@
-# 產品定位以及專案架構圖
+# Basic_S
+
+**Statistical Analysis & Scientific Visualization**
+
+*From Mathematics to Life.*
+
 Basic_S 是一款 Windows 統計分析與科學資料視覺化軟體，整合資料處理、統計分析、圖表製作與研究工作空間，協助使用者將資料轉化為可解讀、可驗證的研究成果。
 
-<img width="3600" height="2430" alt="Basic_S_Data_Lifecycle" src="https://github.com/user-attachments/assets/2815b2cc-4e68-4619-a634-5b3c2f5e4e97" />
+同一個專案可以管理多個資料集。你可以先做統計，核對樣本和資料版本，再決定哪些結果值得畫成圖。生物統計與流行病學是其中兩個應用方向。
 
-# Basic_S · From Mathematics to Life
+**開發中 · Windows x64**　核心統計功能已完成階段性驗證。正式發行與授權仍待審查，目前沒有公開穩定版下載。
 
-Basic_S 是 Windows 桌面統計分析與資料視覺化軟體。可直接管理多個資料集，在沒有圖表的情況下執行分析，再將保存結果映射到圖表。生物統計與流行病學為專業應用方向。合成範例只供功能驗證，沒有臨床有效性主張。
+[快速開始](docs/getting-started/README.md) · [使用者手冊](docs/user/README.md) · [操作教學](docs/user/TUTORIALS.md) · [科學方法](docs/scientific/README.md) · [開發者指南](docs/developer/README.md) · [已知限制](docs/user/KNOWN_LIMITATIONS.md) · [專案歷程](docs/PROJECT_HISTORY.md)
 
-**開發中** · Phase H 有條件驗收。Phase I 與公開發行均暫緩。尚未選定正式授權，本目錄不構成可自由再散布的發行包。
+## 快速開始 · Quick start
 
-- [第一次操作](docs/getting-started/README.md) · [統計方法手冊](docs/statistics/README.md) · [文件總索引](docs/README.md)
-- [從原始碼建置](BUILDING.md) · [開發規範](CONTRIBUTING.md) · [安全通報](SECURITY.md)
-- [版本紀錄](CHANGELOG.md) · [第三方聲明](THIRD_PARTY_NOTICES.md) · [驗收限制](docs/research/PHASE_H_FINAL_ACCEPTANCE.md)
+**量測值不超過 4 的比例是多少？** 用[六筆合成資料](docs/getting-started/README.md)就能核對答案。
 
-## English quick start
+1. 依[建置指南](BUILDING.md)啟動獨立版 `BasicS.exe`，到 **Data → Import** 匯入 `hfD1.csv`。
+2. 在 **Statistics** 選 **Descriptive statistics** 和 `Measure`，排除缺失值，勾選 **Fixed** 後執行並保存。
+3. 切換到 **Empirical CDF**，輸入 `4`。五筆有效量測中有三筆不超過 4，因此 **F(4) = 0.6**。第六筆是缺失值，不計入分母。
 
-Basic_S is a Windows desktop application for statistical analysis and visualization. Build the standalone target using the [Windows build guide](BUILDING.md). Import the [synthetic CSV](docs/research/benchmarks/phase_h/maturity/hfD1.csv) in Data. Open Statistics, select Descriptive statistics, choose Measure, exclude missing values and save a fixed result. In the empirical CDF view enter 4. The expected proportion is 3/5. Check the sample and revision before exporting. The public release and licensing decision are pending.
+**English quick start.** Basic_S is a Windows desktop application for statistical analysis and visualization. [Build the standalone app](BUILDING.md), then import the [sample CSV](docs/getting-started/README.md) in Data. Run Descriptive statistics on Measure, exclude missing values and save a fixed result. In the empirical CDF view, enter 4 to verify that 3 of 5 valid observations are at or below 4. Check the sample and revision before exporting. Public release and licensing are pending.
 
-[使用者手冊](docs/user/README.md) · [操作練習](docs/user/TUTORIALS.md) · [使用規範](docs/user/USAGE_GUIDELINES.md) · [科學方法](docs/scientific/README.md) · [開發者指南](docs/developer/README.md) · [本機候選版驗收](docs/validation/RESTRUCTURE.md)
+## 軟體展示 · Software showcase
+
+以下是 Basic_S v2.0 RC47b 的 Windows 原生畫面。案例採用[合成的 48 週量測資料](docs/user/images/showcase/Study.csv)，僅供操作練習，不代表臨床研究結果。
+
+### Statistics · 哪些量測一起變化？
+
+在[主成分分析](docs/user/TUTORIALS.md)中選取收縮壓、舒張壓與脈搏，週次只用來辨識觀測。以共變異數矩陣計算，前兩個主成分合計解釋約 **95.31%** 的變異。雙標圖中的點代表每週觀測的得分，線段表示變數載荷，兩者使用不同尺度。
+
+![Statistics 的 PCA 雙標圖，左側為分析歷史，中央呈現 48 筆觀測，右側為三個選取變數](docs/user/images/showcase/statistics.png)
+
+[查看同一次分析的完整視窗與數值表](docs/user/images/showcase/results.png) · [查閱統計方法手冊](docs/statistics/README.md)
+
+### Dashboard · 對照兩種血壓量測
+
+用[儀表板](docs/user/README.md)對照同一資料集的兩個欄位。橫軸都是週次，上圖用折線呈現收縮壓，下圖用散點呈現舒張壓，縱軸單位皆為 mmHg。兩圖的縱軸範圍不同。
+
+![Dashboard 上下排列收縮壓折線圖與舒張壓散點圖，右側列出兩張圖卡的欄位配對](docs/user/images/showcase/dashboard.png)
+
+### Mind Map · 整理研究問題
+
+用[心智圖](docs/user/README.md)把血壓追蹤研究拆成研究設計、資料整理與統計分析，再逐層列出量測時程、缺失值檢查和分析問題。
+
+![血壓追蹤研究的三層心智圖，含懸浮工具列及選取節點的屬性面板](docs/user/images/showcase/mindmap.png)
+
+[截圖來源、重現步驟與圖檔清冊](docs/user/images/showcase/README.md)
+
+## 產品架構 · Product architecture
+
+Basic_S 以統一資料模型連結資料輸入、統計運算、視覺化與研究工作空間。
+
+[![資料生命週期，從 CSV、手動輸入或函數取樣，經資料引擎與統計分析，送往圖表、儀表板、專案保存及資料輸出](docs/user/images/showcase/Basic_S_Data_Lifecycle.png)](docs/user/images/showcase/Basic_S_Data_Lifecycle.png)
+
+[開啟原圖（3600 × 2430）](docs/user/images/showcase/Basic_S_Data_Lifecycle.png) · [架構與資料流](docs/developer/README.md)
+
+這張圖記錄 H.3–H.4 的設計。實線表示當時已有功能基礎，虛線表示當時仍在規劃或尚未完成。後續版本已支援部分數學推論與 ICIA 查詢，實際適用範圍請查閱[方法驗收矩陣](docs/research/H_FINAL_METHOD_MATRIX.md)。
+
+## 核心功能 · Core features
+
+| 工作區或工具 | 適合的工作 |
+| --- | --- |
+| Data | 匯入 CSV／TSV，管理多個資料集，編輯欄位與處理缺失值。 |
+| Statistics | 執行描述統計、推論、迴歸、存活分析與多變量分析，查看結果與警告。 |
+| Visualization | 將欄位映射到二維圖表，設定圖表樣式及動畫。 |
+| Dashboard | 並列多張圖卡，比較不同變數或分析輸出。 |
+| Mind Map | 組織研究假設、筆記與概念關係。 |
+| Workflow | 以節點及連線組合可執行的資料處理流程。 |
+| Math Pad | 預覽公式計算、資料轉換、機率與矩陣運算。 |
+| ICIA | 在支援的圖表上查詢座標與結果，區分實際觀測、內插與階梯值。 |
+
+## 專案演進 · From AviUtl2 Plugin to Standalone Scientific Software
+
+Basic_S 起源於 AviUtl2 資料視覺化外掛，早期包含 `DataVisualization.auf2` 及 `DataVisualizationUI.aux2`。隨著資料管理與統計分析需求增加，開發重心移至獨立的 Windows 軟體。AviUtl2 外掛已停止維護。
+
+[專案發展紀錄](docs/PROJECT_HISTORY.md) · [版本紀錄](CHANGELOG.md)
+
+## 科學驗證 · Scientific validation
+
+**2026-12-18 · Basic_S v2.0 RC47b · Windows x64**。下列結果僅適用於該次測試環境及案例。
+
+- 47 個正式統計方法均有原生執行紀錄，47 張指定 PNG 與基準逐像素一致。對應原始碼的 Debug 與 Release 回歸各通過 105/105。
+- 階層式分群以 NumPy 獨立核對合併距離、成員與投影，並檢查結果傳遞及專案重開。
+- 將範例最大值由 9 改為 19，舊版 **F(9) = 1**，重算後 **F(9) = 0.8**。Fixed 保留舊結果，Live 會檢查來源版本。引用前請確認結果未過期。
+
+[RC47 驗收報告](docs/validation/RC47.md) · [數值驗證](docs/research/STATISTICAL_VALIDATION.md) · [驗收範圍與限制](docs/research/PHASE_H_FINAL_ACCEPTANCE.md)
+
+## 文件導覽 · Documentation
+
+- **使用軟體**　[使用者手冊](docs/user/README.md) · [快速開始](docs/getting-started/README.md) · [十個操作練習](docs/user/TUTORIALS.md) · [已知限制](docs/user/KNOWN_LIMITATIONS.md)
+- **核對方法**　[科學參考](docs/scientific/README.md) · [統計方法手冊](docs/statistics/README.md) · [技術白皮書](docs/research/WHITE_PAPER.md)
+- **參與開發**　[開發者指南](docs/developer/README.md) · [架構決策](docs/research/ARCHITECTURE_DECISIONS.md) · [開發規範](CONTRIBUTING.md) · [安全通報](SECURITY.md)
+- **追溯版本**　[專案歷程](docs/PROJECT_HISTORY.md) · [本機候選版驗收](docs/validation/RESTRUCTURE.md) · [文件總索引](docs/README.md)
+
+## 後續方向 · Roadmap
+
+核心統計驗證與專案整理已完成。下一階段預計先評估三維科學視覺化，目前尚未啟動。科學數值運算與生物數學是長期研究方向。
+
+## 授權與限制 · License and limitations
+
+尚未選定正式開源授權，也未核准公開發行。請勿假定現有程式、圖片或其他資產可自由再散布。用於研究時，請保留資料版本、樣本排除規則與分析參數，並核對各方法的適用條件。
+
+[使用規範](docs/user/USAGE_GUIDELINES.md) · [第三方聲明](THIRD_PARTY_NOTICES.md) · [隱私說明](docs/user/PRIVACY.md)

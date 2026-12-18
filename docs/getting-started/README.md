@@ -1,6 +1,18 @@
 # 第一個可重現的分析
 
-1. 啟動 BasicS.exe。使用新的測試專案，勿覆寫研究資料。到 Data 匯入 [hfD1.csv](../research/benchmarks/phase_h/maturity/hfD1.csv)，首列為欄名。確認 Measure 依序為 2、4、4、6、9 與一個缺失，Keep 保持文字。若有草稿先 Apply。
+將以下內容儲存為 hfD1.csv。這是六筆合成資料，最後一列的 Measure 留空。
+
+~~~csv
+Measure,Keep
+2,a
+4,b
+4,c
+6,d
+9,e
+,f
+~~~
+
+1. 啟動 BasicS.exe。使用新的測試專案，勿覆寫研究資料。到 Data 匯入 `hfD1.csv`，首列為欄名。確認 Measure 依序為 2、4、4、6、9 與一個缺失，Keep 保持文字。若有草稿先 Apply。
 2. 前往 Statistics，選該資料集、Descriptive statistics 和 Measure。缺失策略選 Exclude，勾 Fixed，再執行並保存。確認有效 5、缺失 1、平均 5。
 3. 切換 Overview 與 Empirical CDF。輸入 4 得 0.6，輸入 9 得 1。F8 可查樣本範圍內的階梯值。回到綜合圖匯出 PNG，另存專案以保留版本和表格。
 4. 在 Data 將第五列 9 改成 19 並 Apply。建立第二筆分析。歷史結果為舊資料的快照，不應拿舊結果回答新版問題。重開專案，兩版 F(9) 應為 1 與 0.8。若版本不明，停止引用結果並檢查來源。
