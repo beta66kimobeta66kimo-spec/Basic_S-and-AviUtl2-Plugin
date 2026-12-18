@@ -1,0 +1,576 @@
+{
+  "scope": "Core import chain, not GUI end-to-end",
+  "runs": {
+    "before_debug": {
+      "sample": {
+        "median": 1.0,
+        "p95_nearest_rank": 2.0,
+        "variance": 0.6666666666666666,
+        "samples": 3
+      },
+      "io_ms": {
+        "median": 308.908,
+        "p95_nearest_rank": 418.59,
+        "variance": 3078.1035428888868,
+        "samples": 3
+      },
+      "parse_utf8_ms": {
+        "median": 6810.2,
+        "p95_nearest_rank": 7296.79,
+        "variance": 302469.9244666666,
+        "samples": 3
+      },
+      "inference_ms": {
+        "median": 5212.67,
+        "p95_nearest_rank": 5631.94,
+        "variance": 343164.89282222226,
+        "samples": 3
+      },
+      "categories_ms": {
+        "median": 413.805,
+        "p95_nearest_rank": 489.846,
+        "variance": 4580.31511488889,
+        "samples": 3
+      },
+      "cells_storage_ms": {
+        "median": 5416.02,
+        "p95_nearest_rank": 6102.13,
+        "variance": 305377.94762222207,
+        "samples": 3
+      },
+      "validation_ms": {
+        "median": 369.356,
+        "p95_nearest_rank": 387.802,
+        "variance": 2638.112006222222,
+        "samples": 3
+      },
+      "snapshot_ms": {
+        "median": 0.6757,
+        "p95_nearest_rank": 0.8523,
+        "variance": 0.03818816888888888,
+        "samples": 3
+      },
+      "registry_ms": {
+        "median": 384.555,
+        "p95_nearest_rank": 394.575,
+        "variance": 563.5017575555557,
+        "samples": 3
+      },
+      "history_ms": {
+        "median": 374.425,
+        "p95_nearest_rank": 404.452,
+        "variance": 1544.5949508888898,
+        "samples": 3
+      },
+      "total_ms": {
+        "median": 19977.4,
+        "p95_nearest_rank": 20441.2,
+        "variance": 3112870.675555556,
+        "samples": 3
+      },
+      "peak_working_set": {
+        "median": 457945088.0,
+        "p95_nearest_rank": 457945088.0,
+        "variance": 15270994830.222221,
+        "samples": 3
+      },
+      "rows": {
+        "median": 100000.0,
+        "p95_nearest_rank": 100000.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "columns": {
+        "median": 12.0,
+        "p95_nearest_rank": 12.0,
+        "variance": 0.0,
+        "samples": 3
+      }
+    },
+    "before_release": {
+      "sample": {
+        "median": 1.0,
+        "p95_nearest_rank": 2.0,
+        "variance": 0.6666666666666666,
+        "samples": 3
+      },
+      "io_ms": {
+        "median": 80.4463,
+        "p95_nearest_rank": 83.7154,
+        "variance": 5.717145380000014,
+        "samples": 3
+      },
+      "parse_utf8_ms": {
+        "median": 146.714,
+        "p95_nearest_rank": 147.453,
+        "variance": 0.1293846666666667,
+        "samples": 3
+      },
+      "inference_ms": {
+        "median": 482.893,
+        "p95_nearest_rank": 507.145,
+        "variance": 205.1425895555552,
+        "samples": 3
+      },
+      "categories_ms": {
+        "median": 51.8797,
+        "p95_nearest_rank": 58.0213,
+        "variance": 13.524539628888874,
+        "samples": 3
+      },
+      "cells_storage_ms": {
+        "median": 491.523,
+        "p95_nearest_rank": 504.014,
+        "variance": 35.00287622222229,
+        "samples": 3
+      },
+      "validation_ms": {
+        "median": 58.7004,
+        "p95_nearest_rank": 115.714,
+        "variance": 724.0246638955555,
+        "samples": 3
+      },
+      "snapshot_ms": {
+        "median": 0.0275,
+        "p95_nearest_rank": 0.0434,
+        "variance": 0.0001022688888888889,
+        "samples": 3
+      },
+      "registry_ms": {
+        "median": 61.9122,
+        "p95_nearest_rank": 62.6628,
+        "variance": 0.9763119022222181,
+        "samples": 3
+      },
+      "history_ms": {
+        "median": 63.1876,
+        "p95_nearest_rank": 68.8814,
+        "variance": 20.134094682222226,
+        "samples": 3
+      },
+      "total_ms": {
+        "median": 1433.05,
+        "p95_nearest_rank": 1537.4,
+        "variance": 2503.643888888895,
+        "samples": 3
+      },
+      "peak_working_set": {
+        "median": 158580736.0,
+        "p95_nearest_rank": 158580736.0,
+        "variance": 248168579072.0,
+        "samples": 3
+      },
+      "rows": {
+        "median": 100000.0,
+        "p95_nearest_rank": 100000.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "columns": {
+        "median": 12.0,
+        "p95_nearest_rank": 12.0,
+        "variance": 0.0,
+        "samples": 3
+      }
+    },
+    "after_debug": {
+      "sample": {
+        "median": 1.0,
+        "p95_nearest_rank": 2.0,
+        "variance": 0.6666666666666666,
+        "samples": 3
+      },
+      "io_ms": {
+        "median": 487.041,
+        "p95_nearest_rank": 551.785,
+        "variance": 3088.4780802222217,
+        "samples": 3
+      },
+      "parse_utf8_ms": {
+        "median": 5634.57,
+        "p95_nearest_rank": 6614.25,
+        "variance": 358328.1592888891,
+        "samples": 3
+      },
+      "inference_ms": {
+        "median": 1477.25,
+        "p95_nearest_rank": 1858.39,
+        "variance": 38566.24006666667,
+        "samples": 3
+      },
+      "categories_ms": {
+        "median": 241.863,
+        "p95_nearest_rank": 268.628,
+        "variance": 617.7582246666661,
+        "samples": 3
+      },
+      "cells_storage_ms": {
+        "median": 6766.81,
+        "p95_nearest_rank": 7877.1,
+        "variance": 2236261.6896222234,
+        "samples": 3
+      },
+      "validation_ms": {
+        "median": 340.833,
+        "p95_nearest_rank": 435.129,
+        "variance": 10356.539474000003,
+        "samples": 3
+      },
+      "snapshot_ms": {
+        "median": 0.1571,
+        "p95_nearest_rank": 0.1808,
+        "variance": 0.0015823755555555553,
+        "samples": 3
+      },
+      "registry_ms": {
+        "median": 432.566,
+        "p95_nearest_rank": 436.616,
+        "variance": 17201.42868422222,
+        "samples": 3
+      },
+      "history_ms": {
+        "median": 414.345,
+        "p95_nearest_rank": 514.817,
+        "variance": 21696.039442666668,
+        "samples": 3
+      },
+      "total_ms": {
+        "median": 16477.9,
+        "p95_nearest_rank": 17348.3,
+        "variance": 4354110.302222224,
+        "samples": 3
+      },
+      "peak_working_set": {
+        "median": 457383936.0,
+        "p95_nearest_rank": 457383936.0,
+        "variance": 13872893496.88889,
+        "samples": 3
+      },
+      "rows": {
+        "median": 100000.0,
+        "p95_nearest_rank": 100000.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "columns": {
+        "median": 12.0,
+        "p95_nearest_rank": 12.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "cpp_new_calls": {
+        "median": 10077997.0,
+        "p95_nearest_rank": 10077997.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "cpp_new_bytes": {
+        "median": 493600616.0,
+        "p95_nearest_rank": 493600616.0,
+        "variance": 0.0,
+        "samples": 3
+      }
+    },
+    "after_release": {
+      "sample": {
+        "median": 1.0,
+        "p95_nearest_rank": 2.0,
+        "variance": 0.6666666666666666,
+        "samples": 3
+      },
+      "io_ms": {
+        "median": 52.7776,
+        "p95_nearest_rank": 54.7851,
+        "variance": 1.5402819755555575,
+        "samples": 3
+      },
+      "parse_utf8_ms": {
+        "median": 73.419,
+        "p95_nearest_rank": 74.8208,
+        "variance": 3.8426449488888865,
+        "samples": 3
+      },
+      "inference_ms": {
+        "median": 95.4247,
+        "p95_nearest_rank": 97.8565,
+        "variance": 4.699874515555546,
+        "samples": 3
+      },
+      "categories_ms": {
+        "median": 10.2502,
+        "p95_nearest_rank": 13.8042,
+        "variance": 3.5355696466666666,
+        "samples": 3
+      },
+      "cells_storage_ms": {
+        "median": 73.2465,
+        "p95_nearest_rank": 97.3909,
+        "variance": 139.93745859555554,
+        "samples": 3
+      },
+      "validation_ms": {
+        "median": 23.8753,
+        "p95_nearest_rank": 25.3431,
+        "variance": 0.9837367088888882,
+        "samples": 3
+      },
+      "snapshot_ms": {
+        "median": 0.0072,
+        "p95_nearest_rank": 0.0075,
+        "variance": 8.222222222222225e-08,
+        "samples": 3
+      },
+      "registry_ms": {
+        "median": 21.8496,
+        "p95_nearest_rank": 21.895,
+        "variance": 0.08082424666666689,
+        "samples": 3
+      },
+      "history_ms": {
+        "median": 23.0106,
+        "p95_nearest_rank": 23.7621,
+        "variance": 0.21078597555555578,
+        "samples": 3
+      },
+      "total_ms": {
+        "median": 373.064,
+        "p95_nearest_rank": 406.866,
+        "variance": 318.7814426666661,
+        "samples": 3
+      },
+      "peak_working_set": {
+        "median": 157347840.0,
+        "p95_nearest_rank": 157347840.0,
+        "variance": 2922963854.2222223,
+        "samples": 3
+      },
+      "rows": {
+        "median": 100000.0,
+        "p95_nearest_rank": 100000.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "columns": {
+        "median": 12.0,
+        "p95_nearest_rank": 12.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "cpp_new_calls": {
+        "median": 1106544.0,
+        "p95_nearest_rank": 1106544.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "cpp_new_bytes": {
+        "median": 294791080.0,
+        "p95_nearest_rank": 294791080.0,
+        "variance": 0.0,
+        "samples": 3
+      }
+    },
+    "debug_roundtrip_recheck": {
+      "sample": {
+        "median": 0.0,
+        "p95_nearest_rank": 0.0,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "io_ms": {
+        "median": 253.577,
+        "p95_nearest_rank": 253.577,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "parse_utf8_ms": {
+        "median": 1631.99,
+        "p95_nearest_rank": 1631.99,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "inference_ms": {
+        "median": 846.96,
+        "p95_nearest_rank": 846.96,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "categories_ms": {
+        "median": 102.885,
+        "p95_nearest_rank": 102.885,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "cells_storage_ms": {
+        "median": 2049.47,
+        "p95_nearest_rank": 2049.47,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "validation_ms": {
+        "median": 133.304,
+        "p95_nearest_rank": 133.304,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "snapshot_ms": {
+        "median": 0.0586,
+        "p95_nearest_rank": 0.0586,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "registry_ms": {
+        "median": 149.562,
+        "p95_nearest_rank": 149.562,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "history_ms": {
+        "median": 140.712,
+        "p95_nearest_rank": 140.712,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "total_ms": {
+        "median": 5308.58,
+        "p95_nearest_rank": 5308.58,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "peak_working_set": {
+        "median": 457527296.0,
+        "p95_nearest_rank": 457527296.0,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "rows": {
+        "median": 100000.0,
+        "p95_nearest_rank": 100000.0,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "columns": {
+        "median": 12.0,
+        "p95_nearest_rank": 12.0,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "cpp_new_calls": {
+        "median": 10077997.0,
+        "p95_nearest_rank": 10077997.0,
+        "variance": 0.0,
+        "samples": 1
+      },
+      "cpp_new_bytes": {
+        "median": 493600616.0,
+        "p95_nearest_rank": 493600616.0,
+        "variance": 0.0,
+        "samples": 1
+      }
+    },
+    "after_debug_verified": {
+      "sample": {
+        "median": 1.0,
+        "p95_nearest_rank": 2.0,
+        "variance": 0.6666666666666666,
+        "samples": 3
+      },
+      "io_ms": {
+        "median": 321.424,
+        "p95_nearest_rank": 383.827,
+        "variance": 2528.092174888888,
+        "samples": 3
+      },
+      "parse_utf8_ms": {
+        "median": 2211.94,
+        "p95_nearest_rank": 4396.75,
+        "variance": 1147646.556288889,
+        "samples": 3
+      },
+      "inference_ms": {
+        "median": 951.028,
+        "p95_nearest_rank": 1821.43,
+        "variance": 226509.02619822224,
+        "samples": 3
+      },
+      "categories_ms": {
+        "median": 132.478,
+        "p95_nearest_rank": 220.743,
+        "variance": 2747.8819340688883,
+        "samples": 3
+      },
+      "cells_storage_ms": {
+        "median": 2485.15,
+        "p95_nearest_rank": 6583.23,
+        "variance": 3869491.1372666657,
+        "samples": 3
+      },
+      "validation_ms": {
+        "median": 147.737,
+        "p95_nearest_rank": 311.502,
+        "variance": 6442.77507088889,
+        "samples": 3
+      },
+      "snapshot_ms": {
+        "median": 0.0649,
+        "p95_nearest_rank": 0.1297,
+        "variance": 0.0009552200000000003,
+        "samples": 3
+      },
+      "registry_ms": {
+        "median": 142.351,
+        "p95_nearest_rank": 299.086,
+        "variance": 5975.58739088889,
+        "samples": 3
+      },
+      "history_ms": {
+        "median": 149.558,
+        "p95_nearest_rank": 320.351,
+        "variance": 7423.627922000001,
+        "samples": 3
+      },
+      "total_ms": {
+        "median": 6481.02,
+        "p95_nearest_rank": 14337.1,
+        "variance": 14786972.183822224,
+        "samples": 3
+      },
+      "peak_working_set": {
+        "median": 457764864.0,
+        "p95_nearest_rank": 457764864.0,
+        "variance": 16240345088.0,
+        "samples": 3
+      },
+      "rows": {
+        "median": 100000.0,
+        "p95_nearest_rank": 100000.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "columns": {
+        "median": 12.0,
+        "p95_nearest_rank": 12.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "cpp_new_calls": {
+        "median": 10077997.0,
+        "p95_nearest_rank": 10077997.0,
+        "variance": 0.0,
+        "samples": 3
+      },
+      "cpp_new_bytes": {
+        "median": 493600616.0,
+        "p95_nearest_rank": 493600616.0,
+        "variance": 0.0,
+        "samples": 3
+      }
+    }
+  },
+  "limitations": [
+    "Three samples only; first-in-process is not cold disk cache.",
+    "Baseline runs overlapped other build/benchmark activity; no controlled speedup claim.",
+    "Optimized runs add C++ new counters absent in baseline; counts exclude aligned/OS allocations.",
+    "after_debug completed import/history measurements but failed the old serializer row bound; see separate corrected recheck.",
+    "Cells/storage and parser/UTF-8 validation stages are combined; GUI performance remains pending."
+  ]
+}

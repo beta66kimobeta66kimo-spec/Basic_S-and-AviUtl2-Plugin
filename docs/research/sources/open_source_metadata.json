@@ -1,0 +1,77 @@
+[
+  {
+    "repository": "https://github.com/apache/arrow",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "b46313940c4160f5c088cbcd2ae4518ab6ce9ab5",
+    "commit_date": "2026-12-03T09:39:36Z",
+    "latest_release_metadata": "apache-arrow-26.0.1",
+    "version": "HEAD snapshot b46313940c4160f5c088cbcd2ae4518ab6ce9ab5 (not release checkout)",
+    "license": "Apache-2.0",
+    "license_url": "https://github.com/apache/arrow/blob/b46313940c4160f5c088cbcd2ae4518ab6ce9ab5/LICENSE.txt"
+  },
+  {
+    "repository": "https://github.com/duckdb/duckdb",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "f1e6482546937191881508a375a387ef3d2899ba",
+    "commit_date": "2026-12-03T15:04:12Z",
+    "latest_release_metadata": "v2.0.1",
+    "version": "HEAD snapshot f1e6482546937191881508a375a387ef3d2899ba (not release checkout)",
+    "license": "MIT",
+    "license_url": "https://github.com/duckdb/duckdb/blob/f1e6482546937191881508a375a387ef3d2899ba/LICENSE"
+  },
+  {
+    "repository": "https://github.com/pola-rs/polars",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "e230da69cb07d8cdafd3af0ef4a5e07f229030c0",
+    "commit_date": "2026-12-03T14:50:21Z",
+    "latest_release_metadata": "py-2.2.0",
+    "version": "HEAD snapshot e230da69cb07d8cdafd3af0ef4a5e07f229030c0 (not release checkout)",
+    "license": "MIT",
+    "license_url": "https://github.com/pola-rs/polars/blob/e230da69cb07d8cdafd3af0ef4a5e07f229030c0/LICENSE"
+  },
+  {
+    "repository": "https://github.com/sqlite/sqlite",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "bdb1d84eef6e21c4c736c1ef3138b843a267b234",
+    "commit_date": "2026-12-03T15:28:40Z",
+    "latest_release_metadata": "unavailable: HTTP Error 404: Not Found",
+    "version": "HEAD snapshot bdb1d84eef6e21c4c736c1ef3138b843a267b234 (not release checkout)",
+    "license": "NOASSERTION",
+    "license_url": "https://github.com/sqlite/sqlite/blob/bdb1d84eef6e21c4c736c1ef3138b843a267b234/LICENSE.md"
+  },
+  {
+    "repository": "https://github.com/uxlfoundation/oneTBB",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "fa888ba9c64e8986a1bae98d97042e3dde505d1b",
+    "commit_date": "2026-12-03T10:09:15Z",
+    "latest_release_metadata": "v2023.2.0",
+    "version": "HEAD snapshot fa888ba9c64e8986a1bae98d97042e3dde505d1b (not release checkout)",
+    "license": "Apache-2.0",
+    "license_url": "https://github.com/uxlfoundation/oneTBB/blob/fa888ba9c64e8986a1bae98d97042e3dde505d1b/LICENSE.txt"
+  },
+  {
+    "repository": "https://github.com/HDFGroup/hdf5",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "77c856b333c6e80ae7fde36983a9176ff682569f",
+    "commit_date": "2026-12-02T19:55:56Z",
+    "latest_release_metadata": "2.3.0",
+    "version": "HEAD snapshot 77c856b333c6e80ae7fde36983a9176ff682569f (not release checkout)",
+    "license": "NOASSERTION",
+    "license_url": "https://github.com/HDFGroup/hdf5/blob/77c856b333c6e80ae7fde36983a9176ff682569f/LICENSE"
+  },
+  {
+    "repository": "https://gitlab.com/libeigen/eigen",
+    "accessed": "2026-12-03",
+    "dependency_added": false,
+    "sha": "486a718ce6d0d34e3febf8b94bd8a0dbfbc8c7cd",
+    "version": "HEAD snapshot",
+    "commit_date": "2026-12-03T01:31:18.000-08:00",
+    "license": "MPL-2.0"
+  }
+]

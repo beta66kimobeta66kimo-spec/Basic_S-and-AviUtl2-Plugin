@@ -1,0 +1,37 @@
+﻿{
+    "samples":  9,
+    "warm_samples":  8,
+    "rows":  100000,
+    "configuration":  "Release",
+    "p95_method":  "nearest rank",
+    "metrics":  {
+                    "draft_apply_ms":  {
+                                           "median":  12.22935,
+                                           "p95":  23.3095,
+                                           "min":  11.1942,
+                                           "max":  23.3095,
+                                           "sample_stdev":  5.1595372038965719
+                                       },
+                    "history_commit_ms":  {
+                                              "median":  13.831800000000001,
+                                              "p95":  21.3204,
+                                              "min":  11.1254,
+                                              "max":  21.3204,
+                                              "sample_stdev":  3.9955601953024948
+                                          },
+                    "undo_ms":  {
+                                    "median":  0.0073,
+                                    "p95":  0.0156,
+                                    "min":  0.007,
+                                    "max":  0.0156,
+                                    "sample_stdev":  0.002932545213389118
+                                },
+                    "redo_ms":  {
+                                    "median":  0.005,
+                                    "p95":  0.0103,
+                                    "min":  0.0047,
+                                    "max":  0.0103,
+                                    "sample_stdev":  0.0019078316038297061
+                                }
+                }
+}
