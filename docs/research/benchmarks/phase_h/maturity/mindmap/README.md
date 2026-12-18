@@ -1,10 +1,18 @@
 # hMapRail · native Mind Map evidence · 2026-12-16
 
-[Reference, full shortcut table and before/after review](../../../../../design/MIND_MAP_FLOATING.md) · [Dashboard, Math Pad and selection evidence](../interaction/README.md) · [Samples](checked.csv) · [P50/P95/max](summary.csv) · [Release process](release.log)
+[Reference, full shortcut table and before/after review](../../../../../design/MIND_MAP_FLOATING.md) · [Dashboard, Math Pad and selection evidence](../interaction/README.md)
+
+These are historical observations from the 2026-12-16 Release build. The
+documentation audit checked file identity only. For the original samples,
+P50/P95/max and process trace, use the private local research archive.
+In the [evidence index](../../../EVIDENCE.md), use the project key prefix
+`docs/research/benchmarks/phase_h/maturity/mindmap/` followed by
+`checked.csv`, `summary.csv` or `release.log`. These are inventory IDs.
+The repository omits the raw captures.
 
 ## Replay
 
-Windows 11, i5-12450HX (12 logical processors), approximately 15.7 GiB usable, x64 MSVC Release, shared interactive desktop with uncontrolled power, thermal and foreground load. Run from repository root on an isolated desktop. Use a fresh result name. The driver creates a disposable BasicS process, temporarily switches theme/language there and discards only its own unsaved synthetic document. Do not interact with that test process. No clipboard access. The pure test binary has the same production window procedure compiled with runtime diagnostics enabled.
+Windows 11, i5-12450HX (12 logical processors), approximately 15.7 GiB usable, x64 MSVC Release, shared interactive desktop with uncontrolled power, thermal and foreground load. Run from repository root on an isolated desktop. Use a disposable copy and a fresh result name. The driver creates a disposable BasicS process, temporarily switches theme/language there and discards only its own unsaved synthetic document. Do not interact with that test process. No clipboard access. The pure test binary has the same production window procedure compiled with runtime diagnostics enabled.
 
 ```powershell
 cmake --build build_pr120 --config Release --target BasicSStandalone MindMapWindowRuntimeTests
@@ -15,7 +23,8 @@ try {
     & build_pr120/Release/MindMapWindowRuntimeTests.exe | Set-Content -Encoding Ascii "$dir/replay.csv"
 } finally { $env:BASICS_MAP_BENCH = $null }
 # summarize.py writes summary.csv. Use a copy of the evidence folder for new runs.
-python "$dir/summarize.py" prePan visible checked replay
+python "$dir/summarize.py" replay
+# Historical comparison also requires archived prePan.csv, visible.csv and checked.csv.
 # In a fresh Windows PowerShell process
 Add-Type -TypeDefinition ([IO.File]::ReadAllText("$dir/Map.cs")) -ReferencedAssemblies System.Drawing
 [DashboardSmoke]::Run((Resolve-Path build_pr120/Release/BasicS.exe).Path, "", "$dir/replay", $true)
@@ -48,7 +57,15 @@ GDI 77, handles 202–204 overall. Peak working set 67,411,968 bytes. At 1,000 n
 
 ## hMapFlow · 2026-12-16
 
-Native map build after rail changes, before the final Dashboard cache change. Compare [light](refined-light.png), [dark](refined-dark.png), [right](refined-right.png), [folded](refined-compact.png), [small](refined-small.png), [English overview](refined-keys.png), [Chinese](refined-zh.png) and [Chinese overview](refined-zh-keys.png). Folded is not a density test. See mapRefineFocus.log and ../interaction/railFlowTests*.log. The runtime suite exercises link picking/deletion and history, editing, search, tools, F1 return and simulated composition. Document round trips are automated. Hardware keys, actual IME candidate selection, older user files, native save dialogs and 100/125/150/200% monitor changes remain MANUAL PENDING. Repeat the preceding disposable-project walkthrough.
+Native map build after rail changes, before the final Dashboard cache change.
+
+The same private inventory prefix identifies the original comparisons.
+Light and dark use `refined-light.png` and `refined-dark.png`, right dock
+uses `refined-right.png`, folded uses `refined-compact.png`, and small uses
+`refined-small.png`. The English overview is `refined-keys.png`. Chinese
+view and overview use `refined-zh.png` and `refined-zh-keys.png`.
+
+Folded is not a density test. See mapRefineFocus.log and ../interaction/railFlowTests*.log. The runtime suite exercises link picking/deletion and history, editing, search, tools, F1 return and simulated composition. Document round trips are automated. Hardware keys, actual IME candidate selection, older user files, native save dialogs and 100/125/150/200% monitor changes remain MANUAL PENDING. Repeat the preceding disposable-project walkthrough.
 
 Set BASICS_MAP_BENCH and BASICS_MAP_CONTINUOUS to 1 for Release MindMapWindowRuntimeTests.exe. Keep each run separate. See heldBefore.csv, heldAfter.csv and continuous.py → continuous.csv. Star topology, one warm-up then 60 intervals per action and size. P95 in ms between successive DWM fences includes pumping and scheduling. Counts over budget are proxies only. The driver cannot measure physical input or displayed frame loss.
 
