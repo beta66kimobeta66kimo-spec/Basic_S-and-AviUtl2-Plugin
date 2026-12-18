@@ -1,3 +1,4 @@
+Basic_S 是一款 Windows 統計分析與科學資料視覺化軟體，整合資料處理、統計分析、圖表製作與研究工作空間，協助使用者將資料轉化為可解讀、可驗證的研究成果。
 <img width="3600" height="2430" alt="Basic_S_Data_Lifecycle" src="https://github.com/user-attachments/assets/2815b2cc-4e68-4619-a634-5b3c2f5e4e97" />
 
 # Basic_S · From Mathematics to Life
