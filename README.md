@@ -1,3 +1,5 @@
+<img width="3600" height="2430" alt="Basic_S_Data_Lifecycle" src="https://github.com/user-attachments/assets/2815b2cc-4e68-4619-a634-5b3c2f5e4e97" />
+
 # Basic_S · From Mathematics to Life
 
 Basic_S 是 Windows 桌面統計分析與資料視覺化軟體。可直接管理多個資料集，在沒有圖表的情況下執行分析，再將保存結果映射到圖表。生物統計與流行病學為專業應用方向。合成範例只供功能驗證，沒有臨床有效性主張。
