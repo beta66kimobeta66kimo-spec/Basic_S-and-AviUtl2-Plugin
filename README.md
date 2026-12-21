@@ -111,7 +111,7 @@ Basic_S 定位為通用統計分析與科學資料視覺化工具。目前不應
 
 第三方程式碼、函式庫及其他資產依其各自適用的授權條款處理。
 
-[授權全文](LICENSE.txt) · [使用規範] (docs/user/USAGE_GUIDELINES.md) · [第三方聲明](THIRD_PARTY_NOTICES.md) · "隱私說明" (docs/user/PRIVACY.md)
+[授權全文](LICENSE.txt) · [使用規範](docs/user/USAGE_GUIDELINES.md) · [第三方聲明](THIRD_PARTY_NOTICES.md) · [隱私說明](docs/user/PRIVACY.md)
 
 English
 
