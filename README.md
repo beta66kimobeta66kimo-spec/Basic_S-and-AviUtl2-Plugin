@@ -8,7 +8,7 @@ Basic_S 是一款 Windows 統計分析與科學資料視覺化軟體，整合資
 
 同一個專案可以管理多個資料集。你可以先做統計，核對樣本和資料版本，再決定哪些結果值得畫成圖。生物統計與流行病學是其中兩個應用方向。
 
-**開發中 · Windows x64**　核心統計功能已完成階段性驗證。正式發行與授權仍待審查，目前沒有公開穩定版下載。
+開發中 · Windows x64 · GNU GPL v3.0　核心統計功能已完成階段性驗證。原始碼已採用 GNU GPL v3.0 授權，目前尚未提供正式穩定版下載。
 
 [快速開始](docs/getting-started/README.md) · [使用者手冊](docs/user/README.md) · [操作教學](docs/user/TUTORIALS.md) · [科學方法](docs/scientific/README.md) · [開發者指南](docs/developer/README.md) · [已知限制](docs/user/KNOWN_LIMITATIONS.md) · [專案歷程](docs/PROJECT_HISTORY.md)
 
@@ -20,8 +20,7 @@ Basic_S 是一款 Windows 統計分析與科學資料視覺化軟體，整合資
 2. 在 **Statistics** 選 **Descriptive statistics** 和 `Measure`，排除缺失值，勾選 **Fixed** 後執行並保存。
 3. 切換到 **Empirical CDF**，輸入 `4`。五筆有效量測中有三筆不超過 4，因此 **F(4) = 0.6**。第六筆是缺失值，不計入分母。
 
-**English quick start.** Basic_S is a Windows desktop application for statistical analysis and visualization. [Build the standalone app](BUILDING.md), then import the [sample CSV](docs/getting-started/README.md) in Data. Run Descriptive statistics on Measure, exclude missing values and save a fixed result. In the empirical CDF view, enter 4 to verify that 3 of 5 valid observations are at or below 4. Check the sample and revision before exporting. Public release and licensing are pending.
-
+**English quick start.** Basic_S is a Windows desktop application for statistical analysis and visualization. [Build the standalone app](BUILDING.md), then import the [sample CSV](docs/getting-started/README.md) in Data. Run Descriptive statistics on Measure, exclude missing values and save a fixed result. In the empirical CDF view, enter 4 to verify that 3 of 5 valid observations are at or below 4. Check the sample and revision before exporting. The source code is licensed under the GNU General Public License version 3 (GPLv3). A stable binary release is not yet available.
 ## 軟體展示 · Software showcase
 
 以下是 Basic_S v2.0 RC47b 的 Windows 原生畫面。案例採用[合成的 48 週量測資料](docs/user/images/showcase/Study.csv)，僅供操作練習，不代表臨床研究結果。
@@ -100,6 +99,24 @@ Basic_S 起源於 AviUtl2 資料視覺化外掛，早期包含 `DataVisualizatio
 
 ## 授權與限制 · License and limitations
 
-尚未選定正式開源授權，也未核准公開發行。請勿假定現有程式、圖片或其他資產可自由再散布。用於研究時，請保留資料版本、樣本排除規則與分析參數，並核對各方法的適用條件。
+Basic_S 採用 "GNU General Public License version 3 (GPLv3)" (LICENSE.txt) 授權。
 
-[使用規範](docs/user/USAGE_GUIDELINES.md) · [第三方聲明](THIRD_PARTY_NOTICES.md) · [隱私說明](docs/user/PRIVACY.md)
+使用者得依 GPLv3 條款使用、研究、修改及再散布本軟體，包括商業及非商業用途。
+
+本軟體依現狀提供，不附帶任何明示或默示之擔保，詳細條件以授權原文為準。
+
+Basic_S 定位為通用統計分析與科學資料視覺化工具。目前不應視為經臨床驗證或主管機關核准的醫療軟體。
+
+使用於學術研究時，建議保留軟體版本、資料來源、分析參數及驗證紀錄，以確保研究結果的可重現性。
+
+第三方程式碼、函式庫及其他資產依其各自適用的授權條款處理。
+
+[授權全文](LICENSE.txt) · [使用規範] (docs/user/USAGE_GUIDELINES.md) · [第三方聲明](THIRD_PARTY_NOTICES.md) · "隱私說明" (docs/user/PRIVACY.md)
+
+English
+
+Basic_S is licensed under the GNU General Public License version 3 (GPLv3). You may use, study, modify, and redistribute the software under the terms of the license.
+
+The software is provided without warranty. Basic_S is intended for statistical analysis and scientific visualization and is not represented as a clinically validated or regulatory-approved medical device.
+
+Third-party components remain subject to their respective licenses.
