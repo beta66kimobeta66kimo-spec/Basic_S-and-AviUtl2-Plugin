@@ -93,13 +93,29 @@ Basic_S 起源於 AviUtl2 資料視覺化外掛，早期包含 `DataVisualizatio
 - **參與開發**　[開發者指南](docs/developer/README.md) · [架構決策](docs/research/ARCHITECTURE_DECISIONS.md) · [開發規範](CONTRIBUTING.md) · [安全通報](SECURITY.md)
 - **追溯版本**　[專案歷程](docs/PROJECT_HISTORY.md) · [本機候選版驗收](docs/validation/RESTRUCTURE.md) · [文件總索引](docs/README.md)
 
+## 專案治理與規範 · Governance and Policies
+
+| 文件 | 說明 |
+| --- | --- |
+| [License](LICENSE.txt) | GNU GPL v3.0 授權全文 |
+| [Governance](GOVERNANCE.md) | 專案治理及維護者權責 |
+| [Constitution](CONSTITUTION.md) | 核心開發規約與架構原則 |
+| [Contributing](CONTRIBUTING.md) | 開發及貢獻規範 |
+| [Code of Conduct](CODE_OF_CONDUCT.md) | 社群行為準則 |
+| [Scientific Integrity](SCIENTIFIC_INTEGRITY.md) | 科學研究誠信與數值驗證 |
+| [Security](SECURITY.md) | 安全政策及漏洞通報 |
+| [Privacy](docs/user/PRIVACY.md) | 資料與隱私保護 |
+| [Usage Guidelines](docs/user/USAGE_GUIDELINES.md) | 使用及研究指引 |
+| [Third-Party Notices](THIRD_PARTY_NOTICES.md) | 第三方授權與著作權聲明 |
+| [Citation](CITATION.cff) | 學術引用資訊 |
+
 ## 後續方向 · Roadmap
 
 核心統計驗證與專案整理已完成。下一階段預計先評估三維科學視覺化，目前尚未啟動。科學數值運算與生物數學是長期研究方向。
 
 ## 授權與限制 · License and limitations
 
-Basic_S 採用 "GNU General Public License version 3 (GPLv3)" (LICENSE.txt) 授權。
+Basic_S 採用 [GNU General Public License version 3 (GPLv3)](LICENSE.txt) 授權。
 
 使用者得依 GPLv3 條款使用、研究、修改及再散布本軟體，包括商業及非商業用途。
 
