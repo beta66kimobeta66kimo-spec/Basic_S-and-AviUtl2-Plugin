@@ -1,8 +1,17 @@
 cff-version: 1.2.0
 message: "Cite this software together with the executable SHA-256, analysis method and version used."
-title: "Basic_S"
+title: "Basic_S: Statistical Analysis and Scientific Visualization"
 type: software
 authors:
   - name: "Basic_S contributors"
-abstract: "Desktop statistical analysis, data processing and scientific visualization."
-keywords: [statistics, visualization]
+repository-code: "https://github.com/beta66kimobeta66kimo-spec/Basic_S-and-AviUtl2-Plugin"
+abstract: "An open-source desktop software platform for statistical analysis, data processing, scientific visualization, and reproducible research."
+keywords:
+  - statistics
+  - biostatistics
+  - epidemiology
+  - scientific visualization
+  - data analysis
+  - mathematical modeling
+  - scientific computing
+  - reproducible research
