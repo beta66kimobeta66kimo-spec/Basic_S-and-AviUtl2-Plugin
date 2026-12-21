@@ -1,202 +1,204 @@
+# Basic_S Project Constitution
 
-# Basic_S AI Constitution
+**Version:** 2.0
 
-Version: 1.0
+**License:** [GNU GPL v3.0](LICENSE.txt)
 
-## 1. Project Overview
+## Article 1 — 專案定位
 
-Basic_S 是一個以 C++ 開發的圖表繪製專案。
+Basic_S 是以 C++ 為主要開發語言的通用統計分析、資料處理及科學視覺化軟體。
 
-本專案最重視：
-- 可維護性
-- 可擴充性
-- 漸進式開發
-- 每個版本都能正常編譯
+專案定位分為三個層次：
 
-Architecture 的穩定性比一次完成所有功能更重要。
+- **產品核心：** 通用統計分析、資料處理與資料視覺化。
+- **長期技術目標：** 整合數學建模、科學運算、多維資料處理及科學視覺化。
+- **長期學術願景：** 促進數理醫學及跨領域科學研究與教育的發展。
 
----
+統計分析應持續作為專案核心。生物統計、流行病學、生物數學及計算醫學屬於專業應用及長期擴充方向。
 
-## 2. Development Philosophy
+## Article 2 — 核心價值
 
-所有修改必須遵守：
+專案開發應優先考量：
 
-1. Incremental Development
-2. One PR = One Goal
-3. Build First
-4. Preserve Existing Architecture
-5. Avoid Over Engineering
-6. API First
-7. Wrapper API over Internal Components
+1. 科學正確性。
+2. 資料完整性。
+3. 研究可重現性。
+4. 軟體穩定性。
+5. 架構可維護性。
+6. 功能可擴充性。
+7. 使用者體驗及可及性。
+8. 開源合作與知識共享。
 
-任何修改都應盡可能小。
+不得為追求短期開發速度而犧牲科學正確性或資料安全。
 
----
+## Article 3 — 架構原則
 
-## 3. Architecture Principles
+- 資料模型、數值運算、統計分析、視覺化與使用者介面應維持清楚的職責邊界。
+- 資料處理不得強制依附於圖表功能。
+- 統計及數學運算核心應盡可能獨立於呈現層。
+- 各工作空間應透過明確的介面與資料契約交換資訊。
+- Workflow 負責可執行的研究與資料處理流程。
+- Mind Map 負責知識組織、研究假設與概念關係。
+- 不得無故引入循環依賴。
+- 新架構應符合既有設計方向，重大調整須記錄架構決策。
 
-高層架構：
+相關文件：
 
-FrameProcessor
-    ↓
-Chart
-    ├── BarChart
-    ├── LineChart
-    └── (Future Charts)
+- [開發者指南](docs/developer/README.md)
+- [架構決策紀錄](docs/research/ARCHITECTURE_DECISIONS.md)
 
-Chart 內部可包含：
+## Article 4 — 開發原則
 
-- Background
-- Region
-- Component
-- Series
-- Grid
-- Axis
+- Incremental Development
+- One PR, One Primary Goal
+- Build and Test First
+- Preserve Existing Behavior
+- API and Data Contract First
+- Avoid Unnecessary Complexity
+- Evidence-Based Development
 
-Chart 負責管理自己的 Component。
+修改應以滿足實際需求的最小合理範圍為原則。
 
-FrameProcessor 不應依賴各種內部 Component。
+重大重構須具有明確理由、遷移方案、測試計畫及回復機制。
 
----
+開發流程應遵循[貢獻規範](CONTRIBUTING.md)。
 
-## 4. Dependency Rules
+## Article 5 — 科學及數值品質
 
-允許：
+所有統計方法、數學模型及科學運算功能應明確定義：
 
-FrameProcessor
-    ↓
-BarChart
+- 理論與演算法來源。
+- 輸入資料及參數。
+- 方法假設。
+- 數值精度與容許誤差。
+- 例外情況及失效條件。
+- 輸出結果及其科學意義。
+- 適用範圍與已知限制。
 
-FrameProcessor
-    ↓
-LineChart
+新增或修改科學方法時，應以適當的理論計算、獨立實作、可信參考工具或已知答案進行驗證。
 
-避免：
+不得以單純編譯成功代替數值驗證。
 
-FrameProcessor
-    ↓
-BarSeries
+相關文件：
 
-FrameProcessor
-    ↓
-Grid
+- [科學方法參考](docs/scientific/README.md)
+- [統計方法手冊](docs/statistics/README.md)
+- [統計數值驗證](docs/research/STATISTICAL_VALIDATION.md)
 
-FrameProcessor
-    ↓
-Axis
+## Article 6 — 資料完整性
 
-若需要設定元件，優先新增 Chart Wrapper API。
+- 應保留資料來源、版本及分析參數。
+- 不得無提示地修改原始資料。
+- 應明確區分原始資料、衍生資料及分析結果。
+- 應明確處理缺失值、異常值及不合法輸入。
+- 應辨識過期分析結果。
+- 專案儲存格式修改須考量版本相容性。
+- 具有破壞性的操作應具備適當提示或回復機制。
 
----
+資料處理亦應遵循[資料與隱私政策](docs/user/PRIVACY.md)。
 
-## 5. API Design Rules
+## Article 7 — UI/UX 原則
 
-優先：
+- 維持一致、清晰且可理解的資訊架構。
+- 統計及科學結果應具有正確的標籤、單位與警告資訊。
+- 注意 DPI、視窗尺寸、語言及主題相容性。
+- 避免不必要的閃爍、卡頓及資源消耗。
+- 介面動畫不得妨礙研究操作。
+- UI 修改須以實際原生執行結果進行驗證。
 
-chart.SetBarColor(...)
-chart.SetGridColor(...)
-chart.SetBackgroundColor(...)
+## Article 8 — 測試與版本管理
 
-避免：
+每次變更應依其風險及影響範圍進行適當驗收。
 
-chart.GetSeries().SetColor(...)
-chart.GetGrid().SetColor(...)
+驗收內容包括：
 
-除非沒有合理 Wrapper API。
+- 建置與單元測試。
+- 數值正確性及回歸測試。
+- 資料與專案相容性。
+- UI/UX 實機驗證。
+- 資源及效能檢查。
+- 文件及版本紀錄更新。
 
-保持 API 命名一致。
+所有驗收結果應區分：
 
----
+| 狀態 | 定義 |
+| --- | --- |
+| PASS | 已完成驗證且符合要求 |
+| FAIL | 已執行驗證但未符合要求 |
+| CONDITIONAL | 僅在明確條件下符合要求 |
+| PENDING | 尚未完成驗證 |
 
-## 6. Coding Rules
+未實際執行的測試不得標記為 PASS。
 
-- 保持既有 Coding Style。
-- 不重新排版整個檔案。
-- 不大量 Rename。
-- 不修改與需求無關程式。
-- 不新增未要求功能。
-- 優先維持可讀性。
+相關文件：
 
----
+- [建置指南](BUILDING.md)
+- [開發同步狀態](docs/development/CURRENT_STATUS.md)
+- [版本紀錄](CHANGELOG.md)
 
-## 7. Pull Request Rules
+## Article 9 — AI 輔助開發
 
-每個 PR：
+AI Agent 是開發輔助工具，不是專案最終決策者。
 
-- 只完成一個目標
-- 修改越少越好
-- 可以單獨 Review
-- 可以單獨 Build
+所有 AI Agent 應：
 
-不要一次完成多個大型功能。
+- 修改前閱讀現有架構及開發規範。
+- 遵守維護者明確指定的需求。
+- 不擅自擴張開發範圍。
+- 不虛構測試、文獻或驗收結果。
+- 不引入未經審查的第三方依賴。
+- 不擅自變更授權及公開發行狀態。
+- 記錄重要決策、限制及未完成事項。
+- 對高風險變更提供充分驗證依據。
 
----
+AI 生成內容須接受與人工開發相同的品質要求。
 
-## 8. Refactoring Rules
+## Article 10 — 開源與第三方授權
 
-鼓勵：
+專案依 [GNU GPL v3.0](LICENSE.txt) 授權開發與散布。
 
-- Wrapper API
-- 消除少量重複程式
-- 提升封裝性
+新增第三方依賴、素材及參考實作時，應確認來源、版本、著作權、授權條件及相容性。
 
-避免：
+不得將第三方未經授權的程式碼直接納入專案。
 
-- Factory Pattern
-- Service Locator
-- 大量 virtual
-- 不必要 Interface
-- 過度抽象
-- 大規模重構
+相關文件：
 
-若有更好的架構，可提出建議，但不要直接實作。
+- [第三方授權聲明](THIRD_PARTY_NOTICES.md)
+- [開源參考登錄](docs/research/OPEN_SOURCE_REGISTER.md)
+- [專利審查登錄](docs/research/PATENT_REVIEW_REGISTER.md)
 
----
+本規約不限制 GPLv3 所授予的權利。
 
-## 9. Long-term Roadmap
+## Article 11 — 長期發展
 
-v0.60
-- BarChart
+專案長期發展方向包括：
 
-v0.70
-- LineChart
+- 統計分析與研究工作空間。
+- 生物統計及流行病學。
+- 科學數值運算。
+- 多維資料處理與三維科學視覺化。
+- 數學建模與生物數學。
+- 生醫資料分析及計算醫學。
+- 數理醫學相關研究與教育工具。
 
-v0.80
-- Chart Switch
+上述方向不代表所有功能均已完成或已承諾實作。
 
-v0.90
-- Labels
-- More Components
+實際開發順序應依技術成熟度、科學需求、可用資源及維護者決策調整。
 
-v1.00
-- Stable Plugin
-- Stable API
+## Article 12 — 規約修訂
 
-Roadmap 可依需求調整。
+本規約適用於 Basic_S 官方專案的開發、審查及治理活動。
 
----
+重大規約修改應記錄變更理由及版本，並由專案維護者審查。
 
-## 10. AI Instructions
+如本規約與 GPLv3 授權條款發生衝突，以適用的授權條款為準。
 
-When modifying this project:
+## Related Documents
 
-- Always choose the smallest possible change.
-- Preserve the current architecture.
-- Do not redesign the project unless explicitly requested.
-- Compile success has the highest priority.
-- Do not refactor unrelated code.
-- Keep changes easy to review.
-- Respect existing naming conventions.
-- Prefer wrapper APIs over exposing internal components.
-- One PR should solve one problem only.
-- If multiple implementations are possible, choose the least disruptive one.
-
-Before finishing a task, verify:
-
-- Does it compile?
-- Did I modify only the required files?
-- Did I avoid over-engineering?
-- Is the architecture still consistent?
-- Is the change easy to review?
-
-If the answer to any of the above is "No", revise the implementation before considering the task complete.
+- [專案首頁](README.md)
+- [貢獻規範](CONTRIBUTING.md)
+- [社群行為準則](CODE_OF_CONDUCT.md)
+- [安全政策](SECURITY.md)
+- [文件總索引](docs/README.md)
+- [專案歷程](docs/PROJECT_HISTORY.md)
+- [授權全文](LICENSE.txt)
