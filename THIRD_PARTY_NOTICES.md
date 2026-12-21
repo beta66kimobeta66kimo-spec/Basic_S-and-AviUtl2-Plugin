@@ -15,7 +15,7 @@ Basic_S 自身採用 [GNU GPL v3.0](LICENSE.txt) 授權。
 |圖片、字型、圖示|[逐檔資產登錄](docs/development/inventory/assets.csv)，範圍見[盤點](docs/development/INVENTORY.md)|UNKNOWN 表示暫不列入公開包。另查程式內嵌圖示、系統字型與截圖內容，逐檔補作者、版本、權利來源、署名及再散布決定|
 |資料與案例|[資料登錄](docs/research/DATASET_REGISTER.md) 及本機合成驗收案例|合成資料與公開網站資料分開審核，核對來源、隱私、原始授權及再利用條件|
 
-[專利登錄](docs/research/PATENT_REVIEW_REGISTER.md) 仍需權利要求、家族與地區審查。未作 FTO 結論。Basic_S 自身的正式授權尚未決定。
+[專利登錄](docs/research/PATENT_REVIEW_REGISTER.md) 仍需權利要求、家族與地區審查。未作 FTO 結論。
 ## h47Portable · 本機審查 · 2026-12-18
 
 [候選包逐檔與直接匯入表](docs/validation/h47R/kit_review.csv) 列出雜湊、來源和處置。執行檔由 MSVC x64 在本機產生，工具未打包 SDK、字型、額外 DLL 或第三方繪圖資產。仍須查間接元件、執行階段供應及散布條件、嵌入資源、原始碼權利鏈、三張截圖的可見內容，以及兩份合成練習之公開授權。完整盤點分開記錄於[清冊說明](docs/validation/RESTRUCTURE.md)，未簽核前僅供本機。
