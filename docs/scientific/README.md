@@ -1,4 +1,20 @@
-# Scientific reference · 科學方法
+# Methods and validation
+
+Start with the estimand and sampling unit. Record units, exclusions, group structure, source revision, parameters and software version. The [method index](../statistics/README.md) gives inputs and examples. Use the [definitions](../research/MATHEMATICAL_FOUNDATION.md) to check conventions.
+
+| Question | Analysis and interpretation |
+| --- | --- |
+| What fraction is at most x? | The empirical CDF divides the count at or below x by the valid sample size. Include ties. See the [worked example](../getting-started/README.md). |
+| Do group means differ? | Check pairing, independence and variance assumptions before ANOVA. Account for multiple comparisons. |
+| How do variables relate? | Examine regression diagnostics. Association alone cannot establish causality. |
+| How long until an event? | Kaplan–Meier estimates survival from risk sets and event counts. Distinguish right censoring from an event. Population life tables use different inputs. |
+| Which dimensions carry variation? | For covariance PCA, divide each eigenvalue by the sum of all eigenvalues. Use the same valid rows across variables. See the [weekly example](../../README.md). |
+
+## Evidence and limits
+
+[H-V1](../research/STATISTICAL_VALIDATION.md) reports 49 outputs per comparison with maximum absolute error 8.882 × 10⁻¹⁶ for deterministic fixtures. This bound applies only to those comparisons. The later [RC47 record](../validation/RC47.md) and [method matrix](../research/H_FINAL_METHOD_MATRIX.md) describe separate execution and display checks. One native example per method leaves other inputs, views and locales unverified. No clinical conclusions follow.
+
+## Scientific reference · 科學方法
 
 v2.0 · 2026-12-18 · PUBLIC REVIEW REQUIRED
 

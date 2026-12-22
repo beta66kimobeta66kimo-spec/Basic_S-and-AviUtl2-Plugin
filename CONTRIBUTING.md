@@ -1,4 +1,13 @@
-# Basic_S 貢獻規範 · Contributing Guidelines
+# Contributing to Basic_S
+
+Start with a small reproducible example and search existing issues. Discuss changes to method definitions, compatibility, architecture or dependencies before implementation. Send sensitive findings through [private reporting](SECURITY.md).
+
+1. Work on a separate branch. Keep edits focused and preserve file encoding. Follow the [governance policy](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md).
+2. Use synthetic inputs with documented provenance. For numerical changes, specify assumptions, missing-value policy, an independent reference, tolerance and failure cases. Follow the [scientific integrity policy](SCIENTIFIC_INTEGRITY.md).
+3. Check affected paths. For code, include [Debug and Release results](BUILDING.md). For documentation, verify links and examples. For translations, identify the locale, window, DPI and original text.
+4. In your pull request explain the impact, reproduction steps, checks performed, remaining gaps and rights to contributed material. Include sources and update affected documentation. Maintainers review compatibility, evidence and licensing before merging.
+
+## Basic_S 貢獻規範 · Contributing Guidelines
 
 ## 1. 專案宗旨
 

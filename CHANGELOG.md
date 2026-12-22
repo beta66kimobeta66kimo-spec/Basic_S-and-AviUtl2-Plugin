@@ -1,4 +1,14 @@
-# 變更紀錄
+# Changelog
+
+## Unreleased · H.Final
+
+- Hierarchical clustering, dendrograms and cluster cuts bring the method register to 47 entries. Statistics can display historical results. Empirical CDF inspection is limited to the sample range.
+- Background analysis checks cancellation and source changes before publishing. Regression coverage includes reverse completion order and clustering across workspaces.
+- The [matrix](docs/research/H_FINAL_METHOD_MATRIX.md) records remaining display checks. Mixed Data to Dashboard latency, large Mind Map scrolling and endurance remain open. See [release evidence](docs/development/RELEASE_CHECKLIST.md).
+
+This entry describes development work. It assigns no stable version or release date.
+
+## 變更紀錄
 
 ## 未發行 · H.Final
 

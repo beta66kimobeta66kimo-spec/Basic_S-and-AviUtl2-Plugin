@@ -1,4 +1,14 @@
-# Release initiative · 2026-12-15 to 2026-12-28
+# Roadmap · From Mathematics to Life.
+
+Statistics remains the core. Mathematics supplies the theoretical foundation and data connects disciplines. External scientific tools should complement reproducible statistical work.
+
+- **Current baseline.** Phase H core closure passed for the recorded candidate. See [status](CURRENT_STATUS.md) and the [release checklist](RELEASE_CHECKLIST.md) for separate acceptance gates.
+- **Awaiting authorization.** Phase I would begin with an evaluation of 3D scientific visualization infrastructure. No backend or dependency is selected here.
+- **Longer-term research.** Retain biomathematics, chemistry, protein science, materials, fluid dynamics, Lean and AI as possible directions. None is required for this release or scheduled for implementation here.
+
+The historical planning notes below describe earlier milestones.
+
+## Release initiative · 2026-12-15 to 2026-12-28
 
 ## h47Hygiene · 2026-12-18
 

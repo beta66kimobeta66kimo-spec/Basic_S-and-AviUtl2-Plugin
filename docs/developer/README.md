@@ -1,4 +1,13 @@
-# Developer guide
+# Architecture and data flow
+
+1. The Windows shell in `src/Standalone` handles controls and commands. The application layer in `src/Application` manages project transactions and serialization.
+2. [TypedDataset](../../include/TypedDataset.h) carries types and row and column identities. The [registry](../../include/Application/DatasetRegistry.h) manages dataset identity. Record the source revision before interpreting saved results.
+3. The [statistical engine](../../src/StatisticalEngine.cpp) consumes variable roles, parameters and a missing-value policy. It returns tables and named matrices. Check cancellation and source validity before publishing background results.
+4. [Chart projection](../../src/ResolvedChartPresentation.cpp) maps results to views. A rendered sample can differ from the analysis population. Inspect the saved table for numerical verification.
+
+Trace a change with the [two-revision example](../getting-started/README.md). Keep platform controls outside numerical code. See [build and test instructions](../../BUILDING.md).
+
+## Developer guide
 
 v2.0 · 2026-12-18 · PUBLIC REVIEW REQUIRED
 

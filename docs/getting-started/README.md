@@ -1,6 +1,6 @@
-# 第一個可重現的分析
+# Quick start · Check an empirical CDF
 
-將以下內容儲存為 hfD1.csv。這是六筆合成資料，最後一列的 Measure 留空。
+[Build and launch BasicS.exe](../../BUILDING.md). Save the following synthetic data as `hfD1.csv`. The final measurement is missing. Keep the second column so the row survives import.
 
 ~~~csv
 Measure,Keep
@@ -11,6 +11,15 @@ Measure,Keep
 9,e
 ,f
 ~~~
+
+1. In a new project, use **Data → Import**. Treat the first row as headers. Verify six rows and one missing Measure.
+2. In **Statistics**, choose the dataset, **Descriptive statistics** and **Measure**. Select **Exclude** for missing values, enable **Fixed**, run and save. Expect five valid observations.
+3. Switch from **Overview** to **Empirical CDF**. At 4, count both ties and the 2 to get 3/5. At 9, expect 1. Use F8 within the sample range. Return to Overview, export PNG and save a separate project.
+4. In Data, change row five from 9 to 19 and select **Apply**. Run a second analysis, save and reopen. At 9 the original snapshot should show 1 and the new analysis 0.8. If they disagree, check the source revision and missing-value policy before citing either result.
+
+## 繁體中文 · 第一個可重現的分析
+
+使用上方合成資料建立 hfD1.csv，最後一列的 Measure 留空。
 
 1. 啟動 BasicS.exe。使用新的測試專案，勿覆寫研究資料。到 Data 匯入 `hfD1.csv`，首列為欄名。確認 Measure 依序為 2、4、4、6、9 與一個缺失，Keep 保持文字。若有草稿先 Apply。
 2. 前往 Statistics，選該資料集、Descriptive statistics 和 Measure。缺失策略選 Exclude，勾 Fixed，再執行並保存。確認有效 5、缺失 1、平均 5。

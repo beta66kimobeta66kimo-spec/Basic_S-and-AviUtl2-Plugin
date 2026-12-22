@@ -1,4 +1,12 @@
-# Windows 建置 / Windows build
+# Build and run on Windows x64
+
+Use a complete source tree, Visual Studio 2026 Build Tools with Desktop development with C++, the Windows SDK and CMake supporting the Visual Studio 18 2026 generator. The project declares CMake 3.20 as a minimum and uses C++20. Check generator availability with `cmake --help`.
+
+From the source root, run the PowerShell block below in a developer shell. It chooses an unused sibling directory, configures tests, builds Release and Debug, runs CTest in each and checks completion order. Stop at the first error. For the desktop target alone, run the configuration lines through the configure check, then the standalone command below the block.
+
+Launch with `& "$build/Release/BasicS.exe"` in the same shell. Use a new project for the [smoke exercise](docs/getting-started/README.md). No plug-in deployment is required. Report generator, SDK, configuration, source revision and failing step if the build fails. Clean-machine verification remains open.
+
+## Windows 建置 / Windows build
 
 ## GitHub Actions
 

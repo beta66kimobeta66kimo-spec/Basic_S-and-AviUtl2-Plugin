@@ -1,4 +1,12 @@
-# Basic_S 安全政策 · Security Policy
+# Report a security issue
+
+Basic_S is in development with no promised support window. The discontinued AviUtl2 plug-ins are outside active maintenance.
+
+Use [GitHub Security Advisories](https://github.com/beta66kimobeta66kimo-spec/Basic_S-and-AviUtl2-Plugin/security/advisories) if private reporting is enabled. Otherwise ask a verified maintainer for a private channel before sending details. Keep exploit details, personal data, research records and memory dumps out of public issues.
+
+Privately include the commit or version, OS, impact, minimal sanitized steps and expected and observed behavior. Include file handling, unauthorized access and data integrity issues such as stale results presented as current. Reserve public issues for ordinary non-sensitive defects.
+
+## Basic_S 安全政策 · Security Policy
 
 ## 1. 支援狀態
 
