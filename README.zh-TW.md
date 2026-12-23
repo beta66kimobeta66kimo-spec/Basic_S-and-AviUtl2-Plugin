@@ -1,4 +1,5 @@
 # Basic_S
+<img width="550" height="276" alt="LOGO設計初稿2" src="https://github.com/user-attachments/assets/6fccdd0b-357f-430b-bac1-55d67370f89f" />
 
 [English](README.md) · **整合式統計研究平台**
 
