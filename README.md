@@ -1,5 +1,7 @@
 # Basic_S — Integrated Statistical Research Platform
 
+<img width="550" height="276" alt="LOGO設計初稿2" src="https://github.com/user-attachments/assets/75ef7a2f-e8b0-4f05-97f6-dbdbc4843726" />
+
 [繁體中文](README.zh-TW.md) · [Quick start](docs/getting-started/README.md) · [Windows build](BUILDING.md) · [Methods](docs/scientific/README.md) · [Changes](CHANGELOG.md)
 
 Basic_S is a statistical research platform that integrates data processing, statistical analysis, mathematical modeling, scientific visualization, and reproducible research workflows across multiple disciplines.
