@@ -177,6 +177,22 @@ int main()
         playback.State() == PlaybackState::Stopped);
     assert(!playback.NeedsPresentationWakeups());
 
+    {
+        using Motion=Application::TemporalPlaybackController::Motion;
+        auto seconds=[](double t){return std::chrono::duration<double>(t);};
+        playback.Play(Motion::Reverse);
+        assert(playback.Progress()==1.);
+        assert(playback.AdvanceFromPlayStart(seconds(.5))&&playback.Progress()==.75);
+        assert(playback.AdvanceFromPlayStart(seconds(3.))&&playback.Progress()==0.);
+        assert(!playback.NeedsPresentationWakeups());
+        playback.Play(Motion::Loop);
+        assert(playback.AdvanceFromPlayStart(seconds(4.5))&&playback.Progress()==.25);
+        playback.Play(Motion::PingPong);
+        assert(playback.AdvanceFromPlayStart(seconds(2.))&&playback.Progress()==.75);
+        playback.Pause();
+        assert(!playback.AdvanceFromPlayStart(seconds(9.)));
+        playback.Stop();
+    }
     EditorState workflowPreviewFrame;
     workflowPreviewFrame.animationProgress = 100;
     const EditorState canonicalWorkflowState = workflowPreviewFrame;

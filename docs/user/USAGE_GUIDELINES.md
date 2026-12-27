@@ -27,7 +27,7 @@ Basic_S 為通用統計分析、資料處理及科學視覺化軟體，適用於
 
 - [統計方法手冊](../statistics/README.md)
 - [科學方法參考](../scientific/README.md)
-- [已知限制](KNOWN_LIMITATIONS.md)
+- [已知限制](../../RELEASE_NOTES.md)
 
 ## 4. 研究可重現性
 
@@ -64,9 +64,9 @@ Basic_S 目前不應被視為經臨床驗證或主管機關核准的醫療器材
 
 ## 8. 相關文件
 
-- [使用者手冊](README.md)
-- [操作教學](TUTORIALS.md)
+- [使用者手冊](../../README.md)
+- [操作教學](../getting-started/README.md)
 - [資料與隱私](PRIVACY.md)
-- [已知限制](KNOWN_LIMITATIONS.md)
+- [已知限制](../../RELEASE_NOTES.md)
 - [安全政策](../../SECURITY.md)
 - [第三方授權聲明](../../THIRD_PARTY_NOTICES.md)

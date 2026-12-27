@@ -1,12 +1,19 @@
 ﻿#define WIN32_LEAN_AND_MEAN
 #include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/DataWorkspace.h"
+#include "Standalone/ScientificView.h"
 #include "DatasetClipboard.h"
 #include "DelimitedTextParser.h"
 #include "Standalone/ImportDiagnostics.h"
 #include "Application/EditorApplicationServices.h"
 #include "Application/DataTaskExecutor.h"
 #include "Application/PcaOutput.h"
+#include "Standalone/KineticChart.h"
+#include "Application/ResearchSnapshot.h"
+#include "DatasetChartRecommendation.h"
+#include "Standalone/ScientificLibrary.h"
+#include "Application/PairAnalysis.h"
+#include "Application/ScientificExperiment.h"
 #include "Application/FormulaTransaction.h"
 #include "ResearchInference.h"
 #include "CoordinateQuery.h"
@@ -87,6 +94,7 @@ struct CleanupJob
 };
 struct TransformJob
 {
+ std::shared_ptr<Numerical::Cartesian::RunControl> evolution;
  std::optional<DataModel::TypedDataset> pendingDraft;
  std::shared_ptr<const int> draftVersion;
  Application::DatasetRegistry registry;Application::DatasetId output;
@@ -107,6 +115,9 @@ struct State
     std::shared_ptr<CleanupJob> cleanup;
     std::shared_ptr<TransformJob> transform;
     HWND search{},tabs{},empty{};
+    int fitMode{};
+    std::uint64_t fitRevision{};
+    std::vector<std::string> fitFields;
     std::vector<Application::DatasetId> visibleIds;
     std::map<Application::DatasetId,WorkspaceDraft> drafts;
     HWND cellEditor{};
@@ -163,7 +174,14 @@ void UpdateStatus(State& state)
     if(!record || !data){Message(state,Tr(L"Ready | No Dataset selected",L"\u5c31\u7dd2 | \u672a\u9078\u53d6\u8cc7\u6599\u96c6"));return;}
     const auto draft=state.drafts.find(*state.selected);
     const bool dirty=draft!=state.drafts.end() && draft->second.dirty;
-    Message(state,record->displayName+L" | "+std::to_wstring(data->rows.size())+L" x "+std::to_wstring(data->columns.size())+
+    // Queued selection notifications must retain the geometry row identity.
+    std::wstring identity;
+    if(state.cells.parts().size()==1){
+        const auto& area=state.cells.parts().front();
+        if(area.top>=0&&area.bottom==area.top+1&&size_t(area.top)<data->rows.size())
+            identity=L" | ID "+std::to_wstring(data->rows[area.top].stableId)+L" · #"+std::to_wstring(area.top+1);
+    }
+    Message(state,record->displayName+identity+L" | "+std::to_wstring(data->rows.size())+L" x "+std::to_wstring(data->columns.size())+
         (!state.cells.empty()?Tr(L" | Cells: ",L" | 儲存格: ")+std::to_wstring(state.cells.count()):
         Tr(L" | Selected rows: ",L" | \u9078\u53d6\u5217: ")+std::to_wstring(ListView_GetSelectedCount(state.grid)))+
         Tr(L" | Revision ",L" | \u7248\u672c ")+std::to_wstring(record->revision)+(dirty?Tr(L" | Draft",L" | \u8349\u7a3f"):Tr(L" | Ready",L" | \u5c31\u7dd2")));
@@ -322,6 +340,14 @@ void InitPropertyList(HWND control)
     ListView_SetExtendedListViewStyle(control,LVS_EX_DOUBLEBUFFER|LVS_EX_FULLROWSELECT|LVS_EX_LABELTIP);
     for(int i=0;i<2;++i){LVCOLUMNW column{};column.mask=LVCF_WIDTH;column.cx=100;SendMessageW(control,LVM_INSERTCOLUMNW,i,reinterpret_cast<LPARAM>(&column));}
 }
+enum { FitTitle=4580,FitTime,FitX,FitResponse,FitY,FitApply,FitCancel,FitToFlow,FitOnly,FitLive };
+void CloseFit(State& s){
+    if(!s.fitMode)return;
+    s.fitMode=0;
+    s.fitFields.clear();
+    for(int id=FitTitle;id<=FitLive;++id)ShowWindow(GetDlgItem(s.window,id),SW_HIDE);
+    for(HWND h:{s.inspector,s.summaryText,GetDlgItem(s.window,RunSummary)})ShowWindow(h,SW_SHOWNA);
+}
 void Layout(State& state)
 {
     RECT client{};GetClientRect(state.window,&client);
@@ -358,6 +384,12 @@ void Layout(State& state)
         ListView_SetColumnWidth(properties,0,Scale(state.window,105));
         ListView_SetColumnWidth(properties,1,(std::max)(Scale(state.window,80),right-2*panelInset-Scale(state.window,125)));
     }
+    if(state.fitMode){
+        int pitch=(std::min)(row+gap,(std::max)(row,(bottom-explorerTop)/10));
+        for(int id=FitTitle;id<=FitLive;++id)
+            MoveWindow(GetDlgItem(state.window,id),inspectorX+panelInset,explorerTop+(id-FitTitle)*pitch,
+                (std::max)(1,right-2*panelInset),id==FitX||id==FitY?8*row:row,TRUE);
+    }
     const int summaryTop=explorerTop+inspectorHeight+gap;
     MoveWindow(GetDlgItem(state.window,RunSummary),inspectorX+panelInset,summaryTop,(std::max)(0,right-2*panelInset),row,FALSE);
     MoveWindow(state.summaryText,inspectorX+panelInset,summaryTop+row+gap,(std::max)(0,right-2*panelInset),(std::max)(0,bottom-summaryTop-row-gap),FALSE);
@@ -382,8 +414,37 @@ void Layout(State& state)
     }
     RedrawWindow(state.window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
 }
+void AppendEvidence(std::wstring& detail,const Application::DatasetRecord* record)
+{
+    if(record){
+        auto info=ScientificData::Models::evidence(*record);
+        if(!info.reference.kind.empty()){
+            detail+=L"\r\nSchema hint: "+Wide(info.reference.kind)+L"\r\nSource: Unconfirmed";
+            detail+=L"\r\n"+Wide(info.reference.mappingVersion);
+            for(auto& warning:info.reference.warnings)detail+=L"\r\n⚠ "+Wide(warning);
+            for(auto& [role,id]:info.reference.roles)detail+=L"\r\n"+Wide(role)+L": "+(id.empty()?L"Ambiguous":Wide(id));
+            detail+=Tr(L"\r\nPermit: Not proof of efficacy\r\nStrength: Not plasma concentration\r\nPayment: Not retail price\r\nReports: Not incidence\r\nSimulation: Not clinical prediction",
+                       L"\r\n許可證: 不等於療效證明\r\n製劑含量: 不等於血中濃度\r\n給付價: 不等於零售價\r\n通報: 不等於發生率\r\n模擬: 不等於臨床預測");
+        }
+        if(!info.model.empty())detail+=L"\r\n"+Wide(info.model)+L" · "+Wide(info.limitations);
+        detail+=Tr(L"\r\nUpdated / Privacy review: Unknown",L"\r\n更新日期／隱私審查：未確認");
+        detail+=L"\r\nLicense: "+Wide(info.licenseReview)+
+            Tr(L"\r\nSource: Unconfirmed · content not independently verified",L"\r\n來源: 未確認 · 內容未獨立驗證");
+    }
+}
+std::wstring ResultInfo(const Application::DatasetRegistry& db,const Application::DatasetRecord& record){
+    auto ref=Application::SnapshotHistory::describe(record);
+    if(ref.method.empty())return {};
+    auto state=Application::SnapshotHistory::status(db,record,ref);
+    const wchar_t* labels[]={Tr(L"Unverified",L"待確認"),Tr(L"Source matches",L"來源版本相符"),
+        Tr(L"Historical · source changed",L"歷史結果 · 來源變更"),Tr(L"Missing source",L"來源已遺失"),Tr(L"Edited result",L"結果已編輯"),
+        Tr(L"Dependency cycle",L"來源循環相依"),Tr(L"Historical · upstream changed",L"歷史結果 · 上游已變更")};
+    return Wide(ref.method)+L" · "+(ref.live?L"Live":L"Fixed")+L"\r\n"+Wide(ref.source.value)+L" @ "+
+        std::to_wstring(ref.revision)+L"\r\n"+labels[int(state)];
+}
 void PopulateGrid(State& state)
 {
+    CloseFit(state);
     if(state.dragging){state.dragging=false;KillTimer(state.grid,91);if(GetCapture()==state.grid)ReleaseCapture();}
     state.cells.clear();state.dragBase.clear();state.cursorCol=0;
     state.activeRow=-1;state.inspected=-1;
@@ -416,9 +477,11 @@ void PopulateGrid(State& state)
     }
     ListView_SetItemCountEx(state.grid,int((std::min)(selectedData->rows.size(),std::size_t(INT_MAX))),LVSICF_NOSCROLL);
     SetWindowTextW(state.name,record->displayName.c_str());
-    const auto details=L"Dataset Information\r\nDataset ID: "+Wide(record->id.value)+L"\r\nRevision: "+std::to_wstring(record->revision)+
+    auto details=L"Dataset Information\r\nDataset ID: "+Wide(record->id.value)+L"\r\nRevision: "+std::to_wstring(record->revision)+
         L"\r\nRows: "+std::to_wstring(record->dataset.rows.size())+L"\r\nColumns: "+std::to_wstring(record->dataset.columns.size())+
         L"\r\nSource: "+Wide(record->dataset.sourceId);
+    if(auto info=ResultInfo(state.view,*record);!info.empty())details+=L"\r\n"+info;
+    AppendEvidence(details,record);
     PropertyRows(state.inspector,details.c_str());
     UpdateStatus(state);
 }
@@ -690,12 +753,13 @@ void UpdateColumnInspector(State& state,int column)
     state.inspected=state.selectedColumn;
     const auto& field=data->columns[std::size_t(state.selectedColumn)];
     const auto* record=state.selected?state.view.Resolve(*state.selected):nullptr;
-    std::wstring detail=L"Dataset Information\r\nName: "+(record?record->displayName:L"\u2014")+
+    std::wstring detail=L"Dataset Information\r\nRevision: "+std::to_wstring(record?record->revision:0)+L"\r\nName: "+(record?record->displayName:L"\u2014")+
         L"\r\nRows: "+std::to_wstring(data->rows.size())+L"\r\nColumns: "+std::to_wstring(data->columns.size())+
         L"\r\nColumn Properties\r\nName: "+Wide(field.displayName)+L"\r\nType: "+
         TypeText(field.valueType)+L"\r\nUnit: "+(field.unit?Wide(*field.unit):L"\u2014")+
         L"\r\nMissing: "+Tr(L"Run summary",L"\u8a08\u7b97\u6458\u8981\u5f8c\u986f\u793a")+L"\r\nInvalid: "+Tr(L"Run summary",L"\u8a08\u7b97\u6458\u8981\u5f8c\u986f\u793a")+L"\r\nColumn ID: "+Wide(field.id)+L"\r\n\r\nSource: "+Wide(data->sourceId)+L"\r\nProvenance:";
     for(const auto& entry:data->lineage)detail+=L"\r\n"+Wide(entry.sourceDatasetId)+L" / "+Wide(entry.transformationId);
+    AppendEvidence(detail,record);
     PropertyRows(state.inspector,detail.c_str());
     PropertyRows(state.summaryText,L"Not computed");
 }
@@ -746,6 +810,10 @@ void StartInspectorSummary(State& state)
                 job->output=L"Count: "+std::to_wstring(valid)+L"\r\nMissing: "+std::to_wstring(missing)+L"\r\nInvalid: "+
                     std::to_wstring(invalid)+L"\r\nOther states: "+std::to_wstring(other)+L"\r\nNumeric summaries do not apply to this type.";
             }
+            auto quality=ScientificData::Models::audit(source,cancel);
+            if(quality.scanned)job->output+=L"\r\nDataset quality\r\nDuplicate rows: "+std::to_wstring(quality.duplicateRows)+
+                L"\r\nMissing cells: "+std::to_wstring(quality.missing)+L"\r\nInvalid/nonfinite: "+std::to_wstring(quality.invalid);
+            else job->output+=L"\r\nDataset quality: Not scanned (250k cell limit)";
             if(cancel())job->output=L"Cancelled; no result published.";
         }
         catch(const std::exception& error){job->output=Wide(error.what());}
@@ -758,9 +826,561 @@ void StartInspectorSummary(State& state)
 }
 #include "GridSelection.inl"
 #include "ResearchPad.inl"
+#include "ScientificPlot.inl"
+struct ModelChoice {
+    const Application::DatasetRecord* source;
+    ScientificData::Models::EnzymeBinding binding;
+    bool competitive,restored=false,stale=false,confirmFilter=false;
+};
+INT_PTR CALLBACK ModelDialog(HWND h,UINT msg,WPARAM wp,LPARAM lp){
+    using namespace Workflow::WorkspaceUI;
+    using namespace ScientificData::Models;
+    if(msg==WM_INITDIALOG)SetWindowLongPtrW(h,DWLP_USER,lp);
+    auto p=reinterpret_cast<ModelChoice*>(GetWindowLongPtrW(h,DWLP_USER));
+    if(!p)return FALSE;
+    try{
+        auto& r=*p->source;
+        auto& cols=r.dataset.columns;
+        if(msg==WM_INITDIALOG){
+            SetWindowTextW(h,p->competitive?Tr(L"Competitive inhibition",L"競爭性抑制"):L"Michaelis–Menten");
+            auto add=[&](int id,const wchar_t* cls,const wchar_t* title,int x,int y,int w,int height,DWORD flags=0){
+                RECT rect{x,y,x+w,y+height};MapDialogRect(h,&rect);
+                auto control=CreateWindowExW(0,cls,title,WS_VISIBLE|WS_CHILD|flags,rect.left,rect.top,
+                    rect.right-rect.left,rect.bottom-rect.top,h,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+                if(!control)throw std::runtime_error("Control");
+                Native::ApplyControl(control);return control;
+            };
+            auto title=r.displayName+L"  @"+std::to_wstring(r.revision)+L"   ·   n = "+std::to_wstring(r.dataset.rows.size());
+            add(10,L"STATIC",title.c_str(),10,7,340,15,SS_NOPREFIX|SS_ENDELLIPSIS);
+            const wchar_t* roles[]={Tr(L"Substrate (S)",L"受質濃度 (S)"),Tr(L"Velocity (v)",L"反應速率 (v)"),
+                p->competitive?Tr(L"Inhibitor (I)",L"抑制劑濃度 (I)"):Tr(L"Inhibitor (I)",L"抑制劑 (I)")};
+            for(int k=0;k<3;k++){
+                int y=26+25*k;
+                add(11+k,L"STATIC",roles[k],10,y,92,16,SS_CENTERIMAGE);
+                auto box=add(20+k,L"COMBOBOX",L"",106,y,244,134,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);
+                int selected=0;
+                auto item=[&](const std::wstring& text,int index){
+                    auto n=SendMessageW(box,CB_ADDSTRING,0,LPARAM(text.c_str()));
+                    if(n<0||SendMessageW(box,CB_SETITEMDATA,n,index)==CB_ERR)throw std::runtime_error("List");
+                    return int(n);
+                };
+                item(Tr(L"Choose column…",L"請選擇欄位…"),-1);
+                if(k==2&&!p->competitive){
+                    int all=item(Tr(L"No filter · use all rows",L"不篩選，使用全部資料列"),-2);
+                    // Never infer an optional filter. If the source looks inhibited,
+                    // require a deliberate choice before pooling levels.
+                    if(!p->confirmFilter&&!p->stale&&p->binding.ids[k].empty())selected=all;
+                }
+                for(int j=0;j<int(cols.size());j++){
+                    auto& c=cols[j];if(!modelNumeric(c))continue;
+                    auto text=Wide(c.displayName)+(c.valueType==DataModel::DatasetValueType::Int64?L" · Int64":L" · Float64");
+                    auto unit=modelUnit(c);if(!unit.empty())text+=L" · "+Wide(unit);
+                    int n=item(text+L"  ["+Wide(c.id)+L"]",j);
+                    if(c.id==p->binding.ids[k])selected=n;
+                }
+                if(!selected&&!p->binding.ids[k].empty())p->stale=true;
+                SendMessageW(box,CB_SETCURSEL,selected,0);
+            }
+            add(14,L"STATIC",p->competitive?Tr(L"All rows. Match S and I units. Missing or invalid values stop the run.",L"使用全部資料列。S 與 I 濃度單位須一致；缺失或無效值將中止運算。"):
+                Tr(L"Choose I for I = 0 only. Without a filter, all rows are used. Do not pool inhibitor levels.",L"指定 I 時只使用 I＝0 的資料列。不篩選會使用全部資料，請勿混合不同抑制劑濃度。"),10,103,340,27);
+            add(23,L"BUTTON",p->competitive?Tr(L"Predict · independent enzymes, competing ligands (no fit)",L"機制預測 · 獨立酵素、互斥競爭（不擬合）"):
+                Tr(L"Compare apparent Km and Vmax at each I instead of filtering",L"依 I 分組比較表觀 Km、Vmax，取代 I＝0 篩選"),10,126,340,15,WS_TABSTOP|BS_AUTOCHECKBOX);
+            bool advanced=p->binding.groups||!p->binding.spec.empty();
+            CheckDlgButton(h,23,advanced?BST_CHECKED:BST_UNCHECKED);
+            if(p->competitive){
+                add(25,L"STATIC",Tr(L"One enzyme per line: dose S:Km:Vmax … | I:Ki …   Use column IDs for extra S or I. Same product, units and reference dose.",L"每行一種酵素：相對量 S:Km:Vmax … | I:Ki …　額外 S、I 請用欄位 ID。限共同產物、單位及參考酵素量。"),10,143,340,21);
+                auto spec=add(24,L"EDIT",Wide(p->binding.spec).c_str(),10,164,340,28,WS_TABSTOP|WS_BORDER|ES_MULTILINE|WS_VSCROLL|ES_AUTOVSCROLL|ES_WANTRETURN);
+                SendMessageW(spec,EM_SETLIMITTEXT,2048,0);EnableWindow(spec,advanced);
+            }
+            int y=p->competitive?194:144;
+            add(15,L"STATIC",p->stale?Tr(L"Source or column changed. Map again.",L"來源或原本指定的欄位已變更，請重新選擇。"):
+                p->restored?Tr(L"Saved mapping · confirm before running",L"已還原欄位對應，請確認後執行。"):
+                Tr(L"Confirm numeric columns and units. Grid selection is ignored.",L"請確認數值欄位與單位。分析不採用表格選取範圍。"),10,y,340,38,SS_NOPREFIX);
+            add(IDOK,L"BUTTON",Tr(L"Run",L"確認執行"),183,y+43,86,18,WS_TABSTOP|BS_DEFPUSHBUTTON);
+            add(IDCANCEL,L"BUTTON",Tr(L"Cancel",L"取消"),276,y+43,74,18,WS_TABSTOP);
+            SetFocus(GetDlgItem(h,20));return FALSE;
+        }
+        if(msg==WM_COMMAND&&GetDlgItem(h,15)&&
+           ((LOWORD(wp)==24&&HIWORD(wp)==EN_CHANGE)||
+            (LOWORD(wp)>=20&&LOWORD(wp)<=22&&HIWORD(wp)==CBN_SELCHANGE)||LOWORD(wp)==23))
+            SetDlgItemTextW(h,15,Tr(L"Review columns, units and parameters before running.",L"執行前請核對欄位、單位與參數。"));
+        if(msg==WM_COMMAND&&LOWORD(wp)==23){
+            EnableWindow(GetDlgItem(h,24),IsDlgButtonChecked(h,23)==BST_CHECKED);return TRUE;
+        }
+        if(msg==WM_COMMAND&&LOWORD(wp)==IDOK){
+            auto b=p->binding;
+            bool advanced=IsDlgButtonChecked(h,23)==BST_CHECKED;
+            b.groups=advanced&&!p->competitive;
+            b.spec=advanced&&p->competitive?Utf8(ReadText(GetDlgItem(h,24))):"";
+            if(advanced&&p->competitive&&b.spec.empty()){
+                SetDlgItemTextW(h,15,Tr(L"Enter enzyme parameters.",L"請輸入酵素參數。"));return TRUE;
+            }
+            for(int k=0;k<3;k++){
+                auto c=GetDlgItem(h,20+k);
+                auto index=SendMessageW(c,CB_GETITEMDATA,SendMessageW(c,CB_GETCURSEL,0,0),0);
+                if(index<0&&!(index==-2&&k==2&&!p->competitive)){
+                    auto hint=k==0?Tr(L"Select a substrate column (S).",L"尚未指定受質濃度欄位（S），請選擇資料欄位。"):
+                              k==1?Tr(L"Select a velocity column (v).",L"請指定反應速率欄位（v）。"):
+                              Tr(L"Select inhibitor (I) or an available filter option.",L"請指定抑制劑欄位（I）或選擇可用的篩選方式。");
+                    auto detail=std::wstring(hint)+(p->competitive?L" [MM.Competitive / ":L" [MM / ")+Wide(r.id.value)+L"]";
+                    SetDlgItemTextW(h,15,detail.c_str());SetFocus(c);return TRUE;
+                }
+                b.ids[k]=index<0?"":cols.at(size_t(index)).id;
+            }
+            enzymeInput(r,p->competitive,b);
+            p->binding=std::move(b);EndDialog(h,IDOK);return TRUE;
+        }
+        if(msg==WM_CLOSE||(msg==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){EndDialog(h,IDCANCEL);return TRUE;}
+        if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORDLG||msg==WM_CTLCOLOREDIT)
+            return ReplaceDialog(h,msg,wp,lp);
+    }catch(const std::exception& e){
+        if(msg==WM_INITDIALOG)EndDialog(h,IDCANCEL);
+        else SetDlgItemTextW(h,15,Wide(e.what()).c_str());
+        return TRUE;
+    }
+    return FALSE;
+}
+#include "PhaseBinding.inl"
+#include "ExperimentDialog.inl"
+HMENU ModelMenu(State* state,UINT flags)
+{
+    auto science=CreatePopupMenu();
+    if(!science)return nullptr;
+    auto source=state->selected?state->view.Resolve(*state->selected):nullptr;
+    if(!source)flags|=MF_GRAYED;
+    else{
+        auto name=source->displayName;
+        for(auto& ch:name)if(ch==L'&'||ch<L' ')ch=L' ';
+        auto title=Tr(L"Data · ",L"資料 · ")+name+L"  @"+std::to_wstring(source->revision);
+        AppendMenuW(science,MF_GRAYED,0,title.c_str());
+    }
+    AppendMenuW(science,MF_GRAYED,0,Tr(L"Confirm columns and sample → new snapshot",L"確認欄位與樣本 → 新快照"));
+    AppendMenuW(science,flags,530,Tr(L"Browse scientific tools...",L"瀏覽科學工具庫..."));
+    AppendMenuW(science,flags,529,Tr(L"Phase diagram · T / P...",L"相圖 · 溫度／壓力..."));
+    AppendMenuW(science,flags,520,L"Michaelis–Menten · S, v");
+    AppendMenuW(science,flags,521,Tr(L"Competitive inhibition · S, v, I",L"競爭性抑制 · S, v, I"));
+    AppendMenuW(science,MF_GRAYED,0,L"Research / Educational Simulation Only");
+    AppendMenuW(science,MF_GRAYED,0,L"Dose_mg, V_L, CL_L_s, End_s, Step_s");
+    AppendMenuW(science,MF_GRAYED,0,Tr(L"Hours: use _h instead of _s throughout · output in seconds",L"小時輸入：全部 _s 改用 _h，輸出為秒"));
+    AppendMenuW(science,flags,522,Tr(L"PK · IV bolus",L"PK · 靜脈快速給藥"));
+    AppendMenuW(science,flags,523,Tr(L"PK · Oral (+ ka_s, F)",L"PK · 口服 (+ ka_s, F)"));
+    AppendMenuW(science,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(science,flags,524,Tr(L"Ternary XY · A+B+C = 1",L"三元座標 · A+B+C = 1"));
+    AppendMenuW(science,flags,525,Tr(L"Ternary XY · Normalize A, B, C",L"三元座標 · 正規化 A、B、C"));
+    if(source&&CanPlotModel(*state)&&source->dataset.lineage.front().transformationId.starts_with("Signal.Spectrum."))
+        AppendMenuW(science,flags,531,Tr(L"Export PSD (PNG)...",L"匯出功率譜密度圖 (PNG)..."));
+    AppendMenuW(science,flags|(CanPlotModel(*state)?0:MF_GRAYED),526,Tr(L"Export model snapshot (PNG)...",L"匯出模型快照圖 (PNG)..."));
+    if(CanPlotModel(*state)&&state->view.Resolve(*state->selected)->dataset.lineage.front().transformationId.starts_with("Ternary."))
+        AppendMenuW(science,flags,527,Tr(L"Export ternary line in row order (PNG)...",L"\u4e09\u5143\u5716\u4f9d\u5217\u9806\u5e8f\u9023\u7dda (PNG)..."));
+    return science;
+}
 void Command(State& state,int command)
 {
     if(command!=DiscardDraft && !FinishCell(state,true))return;
+    std::optional<ScientificData::Calculus::ExperimentSpec> experimentTask;
+    std::optional<ScientificData::Models::PairBinding> pairTask;
+    std::vector<std::string> frameIds;
+    if(command==585||command==586||command>=FitApply&&command<=FitLive){
+        using namespace ScientificData::Models;
+        if(command==FitCancel){CloseFit(state);SetFocus(state.grid);return;}
+        auto r=state.selected?state.view.Resolve(*state.selected):nullptr;
+        if(!r||state.live->Revision()!=state.revision||state.transform||state.cleanup||
+           (command>=FitApply&&(!state.fitMode||state.fitRevision!=state.revision))){
+            CloseFit(state);
+            Message(state,Tr(L"Select a current dataset after pending changes finish.",L"請待變更完成，再選取最新資料集。"));return;
+        }
+        if(command<FitApply){
+            CloseFit(state);
+            for(auto& col:r->dataset.columns)if(modelNumeric(col))state.fitFields.push_back(col.id);
+            if(state.fitFields.size()<2){
+                state.fitFields.clear();Message(state,Tr(L"Need two numeric columns.",L"需要兩個數值欄位。"));return;
+            }
+            state.fitMode=command;state.fitRevision=state.revision;
+            for(HWND h:{state.inspector,state.summaryText,GetDlgItem(state.window,RunSummary)})ShowWindow(h,SW_HIDE);
+            const wchar_t* captions[]={command==585?Tr(L"Compare models",L"比較模型"):Tr(L"Local RMSE grid",L"局部 RMSE 熱圖"),
+                Tr(L"Increasing time (s)",L"遞增時間（秒）"),L"",Tr(L"Positive response",L"反應值（正數）"),L"",
+                Tr(L"Create dataset",L"建立結果資料集"),Tr(L"Cancel",L"取消"),
+                Tr(L"+ Workflow · fixed copy",L"＋ 工作流 · 固定快照"),
+                Tr(L"+ Exponential fit · fixed",L"＋ 指數配適 · 固定快照"),Tr(L"+ Workflow · live source",L"＋ 工作流 · 即時來源")};
+            for(int id=FitTitle;id<=FitLive;++id){
+                bool combo=id==FitX||id==FitY;
+                auto h=GetDlgItem(state.window,id);
+                if(!h)h=Control(state,combo?L"COMBOBOX":id>=FitApply?L"BUTTON":L"STATIC",L"",
+                    combo?CBS_DROPDOWNLIST|WS_VSCROLL:id>=FitApply?0:SS_NOPREFIX,id);
+                SetWindowTextW(h,captions[id-FitTitle]);
+                if(combo){
+                    SendMessageW(h,CB_RESETCONTENT,0,0);
+                    for(auto& col:r->dataset.columns)if(modelNumeric(col)){
+                        auto text=Wide(col.displayName)+L" · "+Wide(col.id);
+                        auto index=SendMessageW(h,CB_ADDSTRING,0,LPARAM(text.c_str()));
+                        if(index<0){CloseFit(state);return;}
+                    }
+                    SendMessageW(h,CB_SETDROPPEDWIDTH,Scale(state.window,320),0);
+                }
+                ShowWindow(h,SW_SHOWNA);
+            }
+            Layout(state);SetFocus(GetDlgItem(state.window,FitX));
+            Message(state,command==585?Tr(L"Linear vs exponential · same rows, unweighted",L"線性與指數模型 · 相同樣本，未加權"):
+                Tr(L"A exp(r Δt) · local 25 × 25 grid only",L"A exp(r Δt) · 只比較局部 25 × 25 格點"));return;
+        }
+        auto x=size_t(SendDlgItemMessageW(state.window,FitX,CB_GETCURSEL,0,0));
+        auto y=size_t(SendDlgItemMessageW(state.window,FitY,CB_GETCURSEL,0,0));
+        if(x>=state.fitFields.size()||y>=state.fitFields.size()||x==y){
+            Message(state,Tr(L"Select two different fields.",L"請選擇兩個不同欄位。"));return;
+        }
+        if(command==FitLive||command==FitToFlow||command==FitOnly){
+            const auto action=command==FitOnly?StudyAction::Fit:
+                state.fitMode==585?StudyAction::Compare:StudyAction::Grid;
+            if(AddWorkflowStudy(*r,action,state.fitFields[x],state.fitFields[y],command==FitLive))CloseFit(state);
+            else Message(state,Tr(L"Check revision or size (grid 32k, fit 131072 rows, fixed 1M cells).",L"請檢查版本及上限（掃描 32,000、配適 131072 列，固定 100 萬格）。"));
+            return;
+        }
+        command=state.fitMode;
+        pairTask=PairBinding{command==585?PairTool::CompareResponse:PairTool::ErrorGrid,state.fitFields[x],state.fitFields[y]};
+        CloseFit(state);SetFocus(state.grid);
+    }
+    if(command==579){
+        using namespace DataModel;
+        auto r=state.selected?state.view.Resolve(*state.selected):nullptr;
+        if(!r||state.revision!=state.live->Revision()||state.drafts.contains(*state.selected)){
+            Message(state,Tr(L"Select a saved dataset without pending edits.",L"請選擇無待處理編輯的已存資料。"));return;}
+        ScientificLibrary::Picker view{GetUILanguage()==UILanguage::TraditionalChinese,{}};
+        view.caption=Tr(L"Compatibility · saved dataset",L"圖表相容性 · 已保存資料");view.accept=Tr(L"Close",L"關閉");
+        const wchar_t* names[]={L"Bar · 長條",L"Line · 折線",L"Scatter · 散點",L"Pie · 圓餅",L"Rose · 玫瑰",L"Box · 盒鬚",L"Heatmap · 熱圖",L"Normal · 常態",L"KDE · 核密度",L"Histogram · 直方",L"Grouped bar · 分組",L"Stacked bar · 堆疊",L"Violin · 小提琴",L"Density · 密度",L"ECDF · 累積分布",L"Scatter matrix · 散點矩陣",L"Parallel · 平行座標"};
+        const wchar_t* roles[]={L"X",L"Y",L"Value",L"Category",L"Group",L"Series",L"Time",L"Label",L"Facet",L"Matrix"};
+        const wchar_t* grade[]={Tr(L"Direct",L"直接"),Tr(L"Map fields",L"待映射"),Tr(L"Transform",L"需轉換"),Tr(L"Incompatible",L"不適用")};
+        auto rec=RecommendCharts(r->dataset);
+        for(auto& req:ChartRequirementCatalog()){
+            auto it=std::find_if(rec.begin(),rec.end(),[&](auto& q){return q.chart==req.chart;});
+            std::wstring detail=r->displayName+L" · "+std::to_wstring(r->dataset.rows.size())+Tr(L" source rows",L" 來源列");
+            for(auto& field:req.variables){
+                detail+=field.optional?L"\r\n+ ":L"\r\n* ";detail+=roles[size_t(field.role)];
+                if(it!=rec.end()&&!field.optional)for(auto& binding:it->suggestedMappings)
+                    if(binding.role==field.role)for(auto& col:r->dataset.columns)if(binding.columnId==col.id)
+                        detail+=L" → "+Wide(col.displayName)+L" "+Wide(col.unit.value_or(""));
+            }
+            if(it!=rec.end())detail+=L"\r\n"+Wide(it->explanation);
+            detail+=Tr(L"\r\n* required   + optional (none). Check valid rows after mapping.",L"\r\n* 必填   + 選填（無）。映射後核對有效列。");
+            view.items.push_back({100+int(req.chart),it==rec.end()?Tr(L"Planned",L"規劃中"):grade[int(it->compatibility)],names[size_t(req.chart)],detail,L""});
+        }
+        using namespace ScientificData::Models;
+        auto scientific=[&](ResearchShape shape,const wchar_t* name,const wchar_t* roles,const wchar_t* limits){
+            auto check=checkResearchShape(r->dataset,shape);
+            std::wstring info=r->displayName+L" · r"+std::to_wstring(r->revision)+L"\r\n"+roles+L"\r\n"+limits;
+            if(check==MappingCheck::Rows)info+=Tr(L"\r\nUnsupported row count.",L"\r\n列數不符。");
+            if(check==MappingCheck::Columns)info+=Tr(L"\r\nNot enough numeric columns.",L"\r\n數值欄位不足。");
+            if(check==MappingCheck::Units)info+=Tr(L"\r\nNo pair with matching units.",L"\r\n沒有相同單位的兩欄。");
+            info+=Tr(L"\r\nSchema only. Confirm roles, units and valid rows. Numeric / Int64 candidates:",
+                     L"\r\n僅檢查結構。請確認角色、單位及有效列。數值／Int64 候選欄位：");
+            size_t shown=0;
+            for(const auto& col:r->dataset.columns)if(modelNumeric(col)){
+                if(++shown>8){info+=L" …";break;}
+                info+=L"\r\n"+Wide(col.displayName.empty()?col.id:col.displayName)+L" ["+Wide(col.unit.value_or("?"))+L"]";
+            }
+            view.items.push_back({200+int(shape),check==MappingCheck::Confirm?grade[1]:grade[3],name,info,L""});
+        };
+        if(!Scientific3D::SupportsDataset(*r))
+            view.items.push_back({200,grade[3],L"3D XYZ · 三維散點",
+                Tr(L"Use the source dataset. This analysis is not an XYZ input.",L"請使用來源資料集，此分析結果不支援 XYZ 輸入。"),L""});
+        else if(!r->analysis.empty())
+            view.items.push_back({200,grade[1],L"3D PCA · 主成分",
+                Tr(L"Uses PCA scores. Check source revision and available components.",L"使用主成分分數。請確認來源版本與可用成分。"),L""});
+        else scientific(ResearchShape::XYZ,L"3D XYZ · 三維散點",L"X *   Y *   Z *",
+            Tr(L"Confirm coordinate units and frame. Check excluded points.",L"確認座標單位與座標系，核對排除點數。"));
+        scientific(ResearchShape::Grid,L"Grid frames · 動態格場",L"X *   Y *   Time *   Value *",
+            Tr(L"8–131072 rows. Complete uniform square grid, 2–60 times, unique keys.",L"8–131072 列。完整等距方格，2–60 個時間點，時空鍵不可重複。"));
+        scientific(ResearchShape::Wave,L"Wave frames · 波形",L"X *   Time *   Value *",
+            Tr(L"4–131072 rows. Same X positions at 2–60 times.",L"4–131072 列。2–60 個時間點使用相同的 X 位置。"));
+        scientific(ResearchShape::StaticGrid,L"Static grid · 靜態格場",L"X *   Y *   Value *",
+            Tr(L"4–131072 rows. Complete uniform square grid.",L"4–131072 列。完整等距方格。"));
+        scientific(ResearchShape::Time,L"Time series · 單系列",L"Time *   Y *",
+            Tr(L"2–131072 rows. Ascending numeric time with nonzero span.",L"2–131072 列。數值時間遞增，跨度不可為零。"));
+        scientific(ResearchShape::DualTime,L"Dual time · 雙系列",L"Time *   Y1 *   Y2 *",
+            Tr(L"2–131072 rows. Ascending time, same Y units. Verify unknown units.",L"2–131072 列。時間遞增，兩數值系列同單位。未知單位須人工核對。"));
+        view.open(state.owner);return;
+    }
+    std::optional<Application::DatasetId> replaySource;
+    if(command==576||command==577||command==578){
+        namespace R=Application::SnapshotHistory;
+        auto epoch=state.revision;
+        auto selected=state.selected;
+        if(!selected||epoch!=state.live->Revision()||state.transform||state.cleanup||
+            std::any_of(state.drafts.begin(),state.drafts.end(),[](auto& row){return row.second.dirty;})){
+            Message(state,Tr(L"Select a saved dataset and finish edits first.",L"請先選取已保存資料並完成編輯。"));return;
+        }
+        bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+        ScientificLibrary::Picker list{zh,{}};
+        if(command==576){
+            list.caption=Tr(L"Research results · fixed and live",L"研究結果 · 固定與連動");
+            list.accept=Tr(L"View",L"查看");
+            std::vector<Application::DatasetId> ids;
+            for(auto& id:state.view.OrderedIds()){
+                auto r=state.view.Resolve(id);if(!r)continue;
+                if(r->analysis.empty()&&r->dataset.origin!=DataModel::DatasetOrigin::Derived&&r->dataset.lineage.empty())continue;
+                auto info=ResultInfo(state.view,*r);
+                if(info.empty())info=Tr(L"Unverified lineage",L"來源待確認");
+                info+=L"\r\n"+Wide(id.value)+L" · "+std::to_wstring(r->dataset.rows.size())+Tr(L" rows",L" 列");
+                list.items.push_back({100+int(ids.size()),r->analysis.empty()?Tr(L"Derived",L"衍生資料"):Tr(L"Statistics",L"統計"),
+                    r->displayName,info,L""});ids.push_back(id);
+            }
+            if(ids.empty()){Message(state,Tr(L"No results yet.",L"目前沒有結果。"));return;}
+            int k=list.open(state.owner);
+            if(k>=100&&size_t(k-100)<ids.size()&&epoch==state.live->Revision()&&state.selected==selected){
+                state.selected=ids[k-100];Refresh(state);
+            }
+            return;
+        }
+        auto result=state.view.Resolve(*selected);if(!result)return;
+        auto ref=R::describe(*result);
+        auto source=state.view.Resolve(ref.source);
+        if(!source||source==result){Message(state,Tr(L"Cannot identify the original source.",L"無法確認原始來源。"));return;}
+        if(command==577){state.selected=source->id;Refresh(state);return;}
+        auto freshness=R::status(state.view,*result,ref);
+        if(freshness!=R::State::Current&&freshness!=R::State::Changed){
+            Message(state,Tr(L"Check upstream history and rebuild the source first.",L"請檢查上游歷史，先重建來源。"));return;
+        }
+        if(!ref.replay||result->revision!=1||!ref.revision){
+            Message(state,Tr(L"Reopen the original method and confirm its parameters.",L"請返回原方法確認參數並重新執行。"));return;
+        }
+        const auto prompt=ResultInfo(state.view,*result)+L"\r\n"+source->displayName+L" @ "+std::to_wstring(source->revision)+
+            Tr(L"\r\nCreate a new snapshot from this version using the same column IDs?",L"\r\n使用相同欄位識別，從此版本另建結果？");
+        replaySource=source->id;
+        if(MessageBoxW(state.owner,prompt.c_str(),L"Basic_S",MB_OKCANCEL|MB_DEFBUTTON2)!=IDOK||
+            epoch!=state.live->Revision()||selected!=state.selected)return;
+        command=ref.replay;
+        if(command<=568&&command!=565)frameIds=ref.columns;
+        else {
+            using namespace ScientificData::Models;
+            int variant=command>=580?command-7:command;
+            pairTask=PairBinding{command==585?PairTool::CompareResponse:command==586?PairTool::ErrorGrid:command==584?PairTool::WeightedExponential:command==583?PairTool::RawExponential:variant==565?PairTool::ExponentialFit:variant==573?PairTool::Reveal:
+                variant==574?PairTool::Cursor:PairTool::Window,ref.columns.at(0),ref.columns.at(1)};
+            if(command==584)pairTask->weightColumn=ref.columns.at(2);
+            else if(command>=580&&command<=582)pairTask->secondSeries=ref.columns.at(2);
+        }
+    }
+    if(command==530){
+        if(!state.selected){
+            Message(state,Tr(L"Import or select a dataset first. Results are added separately.",L"請先匯入或選取資料集，計算結果會另建資料集。"));return;
+        }
+        auto revision=state.revision;auto selected=state.selected;
+        bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+        ScientificLibrary::Picker library{zh,{}};
+        auto add=[&](int id,LPCWSTR group,LPCWSTR title,LPCWSTR en,LPCWSTR cn){
+            library.items.push_back({id,group,title,zh?cn:en,std::wstring(en)+L" "+cn});
+        };
+        add(529,Tr(L"Scientific charts",L"科學圖表"),L"T–P · Phase diagram 相圖",L"Temperature and pressure. Select units and optional boundary ID. Observations only.",L"選擇溫度、壓力及單位，可依相界識別分組。只顯示觀測點。");
+        add(524,Tr(L"Scientific charts",L"科學圖表"),L"Ternary · 三元圖",L"A, B, C fractions with sum 1",L"A、B、C 比例，總和須為 1");
+        add(525,Tr(L"Scientific charts",L"科學圖表"),L"Ternary · 正規化",L"Normalize A, B, C by positive sum",L"以 A、B、C 的正總和正規化");
+        add(520,Tr(L"Biochemistry",L"生物化學"),L"Michaelis–Menten",L"Substrate S, velocity v, optional I=0 filter",L"受質濃度 S、速率 v，可篩選 I＝0");
+        add(521,Tr(L"Biochemistry",L"生物化學"),L"Competitive · 競爭抑制",L"Map S, v, inhibitor I in consistent units",L"指定 S、v、抑制劑 I，濃度單位須一致");
+        for(int i=0;i<int(std::size(experimentTitles));i++)
+            add(i>=13?570+i-13:550+i,i>=13?Tr(L"Simulation",L"科學模擬"):i<2||i>=11?Tr(L"Series",L"數列與級數"):Tr(L"Fields",L"場與積分"),experimentTitles[i],
+                i>=13?L"Dimensionless unit square. Final cell-centred values. CG for Poisson, explicit steps for heat and waves.":i>=11?L"Compare an original function and the approximation using supplied coefficients.":i<2?L"Expression, initial term and stopping criterion. Optional reference and absolute error.":
+                i==6?L"Trace one streamline at constant time.":i>=7?L"Midpoint rule. Cube or XY square at z=0, lower and upper bounds shared across axes.":
+                i%2?L"Jacobian, magnitude, divergence and curl.":L"Gradient, Laplacian and Hessian.",
+                i>=13?L"無因次單位正方形，輸出格心終值。Poisson 用共軛梯度，擴散與波動用顯式步進。":i>=11?L"以使用者提供的係數，對照原始函數與近似值。":i<2?L"公式、初值與停止條件。可指定參考值計算絕對誤差。":
+                i==6?L"固定時間追蹤單條流線。":i>=7?L"立方區域或 z=0 正方形的中點法，各軸共用上下界。":
+                i%2?L"雅可比矩陣、大小、散度與旋度。":L"梯度、拉普拉斯與海森矩陣。");
+        add(540,Tr(L"Series",L"數列與級數"),L"Σ · Partial sums 部分和",L"Increasing index and signed terms. Plot partial sums. No convergence claim.",L"選取遞增序號與各項數值。輸出部分和，不判定收斂。");
+        add(541,Tr(L"Signals",L"訊號分析"),L"FFT · Spectrum 頻譜",L"Uniform seconds and samples. One-sided amplitude and PSD through Nyquist. Use 4–2048 rows or powers of two up to 131072. Aliasing cannot be undone.",L"等間隔秒數與訊號值。輸出至奈奎斯特頻率的單側振幅與功率譜密度。4–2048 列或 2 的冪至 131072。無法消除既有混疊。");
+        add(542,Tr(L"Biostatistics",L"生物統計"),L"Bland–Altman · 配對差",L"Paired A and B in matching units. Scatter pair mean vs A − B. No inferred agreement limits.",L"同單位 A 和 B。以配對平均和 A − B 繪製散點，不估計一致性界限。");
+        add(543,Tr(L"Biostatistics",L"生物統計"),L"Volcano · 火山圖",L"Supply log2 fold change and 0 < p ≤ 1. Scatter vs −log10(p). No testing or adjustment.",L"指定 log2 倍數變化及 0 < p ≤ 1。輸出散點座標，不執行檢定或校正。");
+        add(544,Tr(L"Calculus",L"微積分"),L"Derivative · 數值微分",L"Increasing X and Y(X). Three point interior, one-sided endpoints.",L"遞增 X 與 Y(X)。內部用三點差分，端點用單側差分。");
+        add(545,Tr(L"Calculus",L"微積分"),L"Integral · 累積積分",L"Increasing X and Y(X). Trapezoid rule from first X.",L"遞增 X 與 Y(X)。由首個 X 開始以梯形法累積積分。");
+        add(546,Tr(L"Signals",L"訊號分析"),L"STFT · 時頻譜",L"Uniform seconds. Frame length (power of two) and hop in samples. Full frames only. One-sided amplitude and PSD.",L"時間為等間隔秒。指定窗長（2 的冪）與步幅，以樣本計。僅完整窗，單側振幅及 PSD。");
+        add(547,Tr(L"Signals",L"訊號分析"),L"Periodic band · 頻帶濾波與降採樣",L"Uniform seconds. Periodic spectral mask and inverse transform. May ring. Decimation removes bins at and above new Nyquist.",L"等間隔秒。週期假設，頻域遮罩及反轉換，可能振鈴。降採樣移除新奈奎斯特頻率以上（含）的頻率。");
+        add(548,Tr(L"Biochemistry",L"生物化學"),L"Dose–Response · 劑量反應",L"Nonnegative dose and observed response. No model fit.",L"非負劑量與實測反應。僅呈現資料，不擬合模型。");
+        add(549,Tr(L"Scientific charts",L"科學圖表"),L"Bifurcation · 分岔圖",L"Supplied parameter and state pairs. No branch or stability inference.",L"使用已提供的參數與狀態，不推算分支或穩定性。");
+        add(563,Tr(L"Signals",L"訊號分析"),L"Spike raster · 放電點陣圖",L"One row per event. Time and nonnegative integer trial ID. No spike detection.",L"每列一事件。指定時間與非負整數試驗編號，不偵測放電。");
+        add(564,Tr(L"Biostatistics",L"生物統計"),L"Funnel · 漏斗圖",L"Effect vs positive standard error, increasing downward. No pooled estimate or bias test.",L"效果量與正標準誤，向下遞增。不估計合併效果或檢定偏差。");
+        add(583,Tr(L"Simulation",L"科學模擬"),L"Exponential NLS · 原尺度指數配適",
+            L"Positive y, increasing seconds. Fit A exp(r·elapsed) by raw squared residuals. Interior local minimum only, |r·span| < 32. No inference.",
+            L"正值反應、遞增秒數。A exp(r·經過秒數)，最小化原尺度殘差平方和。僅取 |r·跨度| < 32 內部局部極小值，不做推論。");
+        add(584,Tr(L"Simulation",L"科學模擬"),L"Weighted exponential · 加權指數配適",
+            L"Positive y, increasing seconds, positive relative weights. Minimize sum(w·residual²), |r·span| < 32. Local fit. RMSE/MAE unweighted. No inference.",
+            L"正值反應、遞增秒數與正的相對權重。最小化 Σw·殘差²，|r·跨度| < 32。局部配適，RMSE/MAE 未加權，不做推論。");
+        add(585,Tr(L"Model validation",L"模型驗證"),L"Compare response · 同樣本模型比較",
+            L"Linear OLS and exponential NLS on identical positive observations, increasing seconds. Raw residuals, RMSE and MAE. No ranking.",
+            L"遞增秒數，同一批正值反應，線性與指數模型無權重比較。原尺度殘差、RMSE、MAE，非樣本外評估。");
+        add(586,Tr(L"Model validation",L"模型驗證"),L"Error grid · 參數誤差熱圖",
+            L"25 by 25 exponential RMSE. Positive response and increasing seconds, max 32000 rows. A = 50–150% of local fit, rate ±1/span. No refit.",
+            L"指數模型，正值反應、遞增秒數，最多 32000 列。局部配適 A 的 50–150%，速率 ±1/跨度，25×25 格點，不再最佳化。");
+        add(565,Tr(L"Simulation",L"科學模擬"),L"Exponential fit · 指數配適",
+            L"Positive y, increasing t (s). Log-scale least squares, original-scale errors. No inference.",
+            L"正值 y、遞增時間（秒）。對數尺度最小平方法，原尺度誤差。不進行推論。");
+        add(566,Tr(L"Time series",L"時間序列"),L"Grid frames · 動態熱圖",L"X, Y, time, scalar. Complete square grids, previous frame, fixed scale.",L"X、Y、時間、純量。等距方格，取前一完整幀，固定色階。");
+        add(567,Tr(L"Time series",L"時間序列"),L"Wave frames · 動態波形",L"X, time, value. Same X at every time. No interpolation.",L"X、時間、數值。各幀須有相同 X，不內插時間。");
+        add(568,Tr(L"Spatial fields",L"空間場"),L"Static grid · 靜態熱圖",L"X, Y, scalar. Complete uniform square grid, no time.",L"X、Y、純量。完整等距方格，不設定時間。");
+        add(573,Tr(L"Time series",L"時間序列"),L"Time reveal · 逐步顯示",L"Sorted numeric time and measurement. Show through current time.",L"遞增數值時間及觀測值。顯示至目前時間。");
+        add(574,Tr(L"Time series",L"時間序列"),L"Time cursor · 時間游標",L"Full plot, previous observation, no interpolation.",L"完整圖表，標示前一筆觀測值，不內插。");
+        add(575,Tr(L"Time series",L"時間序列"),L"Moving window · 滑動視窗",L"Trailing 20% of the time span, fixed axes.",L"顯示最近 20% 時間跨度，固定座標。");
+        for(int j=0;j<3;j++)add(580+j,Tr(L"Time series",L"時間序列"),
+            j==0?L"Dual trace · 兩系列逐步顯示":j==1?L"Dual cursor · 兩系列游標":L"Dual window · 兩系列滑動視窗",
+            L"Shared numeric time, two same-unit measures. No resampling.",L"同一數值時間欄，兩個同單位觀測欄。不重採樣。");
+        command=library.open(state.owner);
+        if(command>=566&&command<=568){
+            if(!selected||selected!=state.selected||revision!=state.revision)return;
+            auto snapshot=state.view;
+            auto record=snapshot.Resolve(*selected);if(!record)return;
+            const auto& cols=record->dataset.columns;
+            for(auto role:{L"X",L"Y",L"Time 時間",L"Value 數值"}){
+                if((command==567&&*role=='Y')||(command==568&&*role=='T'))continue;
+                ScientificLibrary::Picker list{zh,{}};
+                for(size_t i=0;i<cols.size();++i){
+                    auto& c=cols[i];if(!ScientificData::Models::modelNumeric(c)||std::find(frameIds.begin(),frameIds.end(),c.id)!=frameIds.end())continue;
+                    list.items.push_back({100+int(i),role,Wide(c.displayName),Wide(c.id)+L"  "+Wide(c.unit.value_or("")),L""});
+                }
+                if(list.items.empty()){Message(state,Tr(L"Missing numeric field",L"缺少數值欄位"));return;}
+                int choice=list.open(state.owner);if(!choice||selected!=state.selected||revision!=state.revision)return;
+                frameIds.push_back(cols.at(choice-100).id);
+            }
+        }
+        if((command>=550&&command<=562)||(command>=570&&command<=572)){
+            ScientificData::Calculus::ExperimentSpec spec;
+            spec.mode=ScientificData::Calculus::Experiment(command>=570?command-570+13:command-550);
+            struct alignas(4) Template {DLGTEMPLATE dialog;WORD menu,cls,title;} t{};
+            t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+            t.dialog.cx=360;t.dialog.cy=210;
+            if(DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,state.owner,ExperimentDialog,LPARAM(&spec))!=IDOK)return;
+            experimentTask=spec;
+        }
+        if((command>=540&&command<=549)||command==563||command==564||command==565||(command>=573&&command<=575)||(command>=580&&command<=586)){
+            using namespace ScientificData::Models;
+            if(!selected||selected!=state.selected||revision!=state.revision)return;
+            auto snapshot=state.view;
+            auto record=snapshot.Resolve(*selected);if(!record)return;
+            auto& cols=record->dataset.columns;
+            int slot=command>=583?12:command>=580?13+command-580:command>=573?13+command-573:command>=563?command-563+10:command-540;
+            PairBinding b{command==585?PairTool::CompareResponse:command==586?PairTool::ErrorGrid:command==584?PairTool::WeightedExponential:command==583?PairTool::RawExponential:PairTool(slot)};
+            auto& desc=*std::find_if(library.items.begin(),library.items.end(),[&](auto& entry){return entry.command==command;});
+            const wchar_t* first[]={L"Index 序號",L"Time 秒 (s)",L"A",L"log2 FC",L"X",L"X",L"Time 秒 (s)",L"Time 秒 (s)",L"Dose 劑量",L"Parameter 參數",L"Event time 事件時間",L"Effect 效果量",L"Time 秒 (s)"};
+            const wchar_t* second[]={L"Term 項",L"Signal 訊號",L"B",L"p",L"Y",L"Y",L"Signal 訊號",L"Signal 訊號",L"Response 反應",L"State 狀態",L"Trial 試驗",L"SE 標準誤",L"Positive response 正值反應"};
+            for(int k=0;k<((command>=580&&command<=582)||command==584?3:2);k++){
+                ScientificLibrary::Picker columns{zh,{}};
+                auto role=k==2&&command==584?L"Weight 相對權重":k==2?L"Second 第二系列":slot>=13?(k?L"Value 觀測值":L"Time 數值時間"):(k?second:first)[slot];
+                for(size_t i=0;i<cols.size();i++){
+                    auto& col=cols[i];if(!modelNumeric(col)||col.id==b.x||col.id==b.y)continue;
+                    columns.items.push_back({100+int(i),role,std::wstring(role)+L" · "+Wide(col.displayName),
+                        Wide(col.id)+L"  "+Wide(col.unit.value_or(""))+L"\r\n"+desc.detail,L""});
+                }
+                if(columns.items.empty()){
+                    Message(state,command==584?Tr(L"Select distinct time, response and weight fields.",L"請選擇不同的時間、反應與權重欄位。"):command>=580&&command<=582?Tr(L"Select time and two distinct numeric series.",L"請提供數值時間與兩個不同的數值系列。"):
+                        Tr(L"Need two numeric columns.",L"需要兩個數值欄位。"));return;
+                }
+                int choice=columns.open(state.owner);if(!choice)return;
+                (k==2&&command==584?b.weightColumn:k==2?b.secondSeries:k?b.y:b.x)=cols.at(choice-100).id;
+            }
+            if(command==541||command==546){
+                ScientificLibrary::Picker windows{zh,{}};
+                for(auto name:{L"Rectangular 矩形",L"Hann",L"Hamming"})
+                    windows.items.push_back({100+int(windows.items.size()),L"Window 窗函數",name,desc.detail,L""});
+                int choice=windows.open(state.owner);if(!choice)return;
+                b.window=ScientificData::Signal::Window(choice-100);
+            }
+            if(command==546||command==547){
+                struct alignas(4) Template {DLGTEMPLATE dialog;WORD menu,cls,title;} t{};
+                t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+                t.dialog.cx=335;t.dialog.cy=110;
+                if(DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,state.owner,SignalOptions,LPARAM(&b))!=IDOK)return;
+            }
+            pairTask=b;
+        }
+        if(!command||revision!=state.revision||selected!=state.selected)return;
+    }
+    if(!frameIds.empty()||experimentTask||command==531||pairTask||command==529||(command>=520&&command<=527)){
+        if(!state.selected||state.transform||state.cleanup||state.revision!=state.live->Revision()||
+           std::any_of(state.drafts.begin(),state.drafts.end(),[](auto& e){return e.second.dirty;})){
+            Message(state,Tr(L"Apply drafts first or wait for the active job.",L"請先套用草稿或等待工作結束。"));return;
+        }
+        if(command==531||(command>=526&&command<=527)){
+            if(!CanPlotModel(state))return;
+            try{ExportModelPlot(state,command==527,command==531);}catch(const std::exception& e){Message(state,Wide(e.what()));}
+            return;
+        }
+        auto job=std::make_shared<TransformJob>();
+        job->registry=state.view;job->revision=state.revision;job->output=NextId(job->registry);
+        auto operation=ScientificData::Models::Operation(command>=529?0:command-520);
+        std::optional<ScientificData::Models::PhaseBinding> phase;
+        if(command==529){
+            auto source=job->registry.Resolve(*state.selected);
+            if(!source)return;
+            PhaseChoice p{&*source,{}};
+            struct alignas(4) Template {DLGTEMPLATE dialog;WORD menu,cls,title;} t{};
+            t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+            t.dialog.cx=360;t.dialog.cy=246;
+            if(DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,state.owner,PhaseDialog,LPARAM(&p))!=IDOK)return;
+            if(job->revision!=state.live->Revision()||state.selected!=source->id||state.transform||state.cleanup){
+                Message(state,Tr(L"Source changed. Map again.",L"來源已變更，請重新指定。"));return;
+            }
+            phase=p.binding;
+        }
+        std::optional<ScientificData::Models::EnzymeBinding> binding;
+        if(command<=521){
+            using namespace ScientificData::Models;
+            auto source=job->registry.Resolve(*state.selected);
+            if(!source)return;
+            ModelChoice p{source,suggestEnzyme(*source),command==521};
+            auto ids=job->registry.OrderedIds();
+            for(auto it=ids.rbegin();it!=ids.rend();++it){
+                auto rec=job->registry.Resolve(*it);if(!rec||rec->dataset.lineage.empty())continue;
+                auto& line=rec->dataset.lineage.front();
+                if(line.sourceDatasetId!=source->id.value||
+                    (!line.transformationId.starts_with(p.competitive?"MM.Competitive.v1@":"MM.v1@")&&
+                     !line.transformationId.starts_with(p.competitive?"MM.Mechanism.v1@":"MM.Groups.v1@")))continue;
+                if(auto saved=savedEnzyme(*rec,*source,p.competitive)){p.binding=*saved;p.restored=true;}
+                else{p.binding.ids={};p.stale=true;}
+                break;
+            }
+            if(!p.competitive&&!p.restored&&!p.binding.ids[2].empty()){
+                p.binding.ids[2].clear();
+                p.confirmFilter=true;
+            }
+            p.binding.zh=GetUILanguage()==UILanguage::TraditionalChinese;
+            struct alignas(4) Template {DLGTEMPLATE dialog;WORD menu,cls,title;} t{};
+            t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU|DS_MODALFRAME|DS_CENTER;
+            t.dialog.cx=360;t.dialog.cy=p.competitive?265:215;
+            if(DialogBoxIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,state.owner,ModelDialog,LPARAM(&p))!=IDOK){
+                Message(state,Tr(L"Fit cancelled",L"已取消擬合"));return;
+            }
+            if(job->revision!=state.live->Revision()||state.selected!=source->id||state.transform||state.cleanup){
+                Message(state,Tr(L"Source changed. Map columns again.",L"來源已變更，請重新指定欄位。"));return;
+            }
+            binding=p.binding;
+        }
+        if(experimentTask&&(experimentTask->mode==ScientificData::Calculus::Experiment::Heat||
+            experimentTask->mode==ScientificData::Calculus::Experiment::Wave))
+            job->evolution=std::make_shared<Numerical::Cartesian::RunControl>();
+        bool accepted=Application::SharedDataTaskExecutor().Submit([job,operation,binding,phase,pairTask,experimentTask,frameIds,command,source=replaySource.value_or(*state.selected),zh=GetUILanguage()==UILanguage::TraditionalChinese](std::stop_token shutdown){
+            std::stop_callback cancel(shutdown,[&]{job->stop.request_stop();});
+            try{
+                auto r=job->registry.Resolve(source);
+                if(!r)throw std::invalid_argument("Unresolved source");
+                auto d=!frameIds.empty()?ScientificData::Models::observations(*r,frameIds,command!=567,command!=568,job->output.value,job->stop.get_token()):
+                    experimentTask?ScientificData::Calculus::experiment(*r,*experimentTask,job->output.value,job->stop.get_token(),job->evolution.get()):
+                    pairTask?ScientificData::Models::pairSnapshot(*r,*pairTask,job->output.value,job->stop.get_token()):
+                    phase?ScientificData::Models::phaseSnapshot(*r,*phase,job->output.value,job->stop.get_token()):
+                    ScientificData::Models::derive(*r,operation,job->output.value,job->stop.get_token(),binding);
+                auto method=d.lineage[0].transformationId;
+                method.resize(method.find('@'));
+                auto name=DatasetManagerPresentation::UniqueDisplayName(job->registry,
+                    Wide(method)+(method.starts_with("PK.")?L" · Research/Educational Simulation Only":L" · Snapshot"));
+                auto result=job->registry.Create({job->output,name,1,std::move(d),{}});
+                job->success=result.Succeeded();job->error=result.diagnostic;
+            }catch(const std::exception& ex){
+                job->error=ex.what();
+                if(zh&&(command==583||command==584))
+                    job->error=std::string(command==584?"加權指數配適失敗。請確認時間遞增、正值反應與正權重。 [":"指數配適失敗。請確認時間遞增與正值反應。 [")+source.value+"] "+ex.what();
+                if(binding&&binding->zh)job->error=std::string("模型運算失敗，請檢查濃度範圍與參數。 [")+source.value+"] "+ex.what();
+            }
+            catch(...){job->error="Scientific transformation failed";}
+            job->done.store(true,std::memory_order_release);
+        },512ULL*1024*1024,Application::DataTaskExecutor::Priority::Interactive);
+        if(!accepted||!SetTimer(state.window,3,50,nullptr)){
+            job->stop.request_stop();Message(state,L"Resource unavailable");return;
+        }
+        state.transform=job;EnableWindow(GetDlgItem(state.window,CancelTask),TRUE);
+        Message(state,Tr(L"Preparing derived dataset…",L"正在準備衍生資料集…"));return;
+    }
     if(command==OpenMath){Pad::Open(state);return;}
     if(command==RunSummary){StartInspectorSummary(state);return;}
     if(command==CancelTask)
@@ -942,6 +1562,9 @@ void Command(State& state,int command)
         dialog.lpstrDefExt=L"csv";dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
         if(!GetSaveFileNameW(&dialog))return;
         DataModel::DatasetDelimitedExportOptions options;options.includeUtf8Bom=true;
+        // Use a token recognized by typed CSV/TSV import. Clipboard and
+        // explicit diagnostic exports retain their separate conventions.
+        options.missingToken="NA";
         if(dialog.nFilterIndex==2)options.format=DataModel::DatasetDelimitedFormat::Tsv;
         if(state.selected!=id||version!=state.live->Revision()||version!=state.revision){
             Message(state,L"Dataset changed. Retry export.");return;
@@ -1023,7 +1646,11 @@ LRESULT Dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp)
     case WM_SHOWWINDOW:if(wp && state->cleanup && state->cleanup->done.load())SetTimer(window,1,50,nullptr);break;
     case WM_TIMER:
         if(wp==3 && state->transform){
-            const auto job=state->transform;if(!job->done.load(std::memory_order_acquire))return 0;
+            const auto job=state->transform;if(!job->done.load(std::memory_order_acquire)){
+                if(job->evolution&&!job->stop.stop_requested())
+                    Message(*state,(job->evolution->isPaused()?std::wstring(Tr(L"Paused · ",L"已暫停 · ")):std::wstring{})+std::to_wstring(job->evolution->percent.load())+Tr(L"% · right-click Cancel task to pause/resume",L"% · 右鍵點取消工作可暫停／繼續"));
+                return 0;
+            }
             KillTimer(window,3);state->transform.reset();EnableWindow(GetDlgItem(window,CancelTask),state->summary!=nullptr || state->cleanup!=nullptr);
             if(job->stop.stop_requested())return 0;
             if(job->pendingDraft){
@@ -1039,7 +1666,7 @@ LRESULT Dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp)
                 }
                 return 0;
             }
-            if(job->revision!=state->live->Revision() || std::any_of(state->drafts.begin(),state->drafts.end(),[](const auto& entry){return entry.second.dirty;})){
+            if(state->editRow>=0||job->revision!=state->live->Revision() || std::any_of(state->drafts.begin(),state->drafts.end(),[](const auto& entry){return entry.second.dirty;})){
                 Message(*state,L"Document or draft changed; transformation result discarded. Retry.");return 0;}
             if(!job->success){Message(*state,Wide(job->error));return 0;}
             Commit(*state,"Transform workspace Dataset",[&](auto& candidate,std::wstring&){
@@ -1080,7 +1707,28 @@ LRESULT Dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp)
     case WM_DPICHANGED:{const auto* rect=reinterpret_cast<RECT*>(lp);SetWindowPos(window,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER|SWP_NOACTIVATE);Layout(*state);return 0;}
     case WM_ACTIVATE:if(LOWORD(wp)!=WA_INACTIVE && state->revision!=state->live->Revision())Refresh(*state);break;
     case WM_COMMAND:
-        if(LOWORD(wp)==OpenMath){Command(*state,OpenMath);return 0;}
+        if(state->fitMode&&(LOWORD(wp)==FitX||LOWORD(wp)==FitY)&&HIWORD(wp)==CBN_SELCHANGE){
+            Message(*state,Tr(L"Check time and response, then create a new dataset.",L"確認時間與反應欄位後，另建結果資料集。"));return 0;
+        }
+        if(LOWORD(wp)==585||LOWORD(wp)==586||LOWORD(wp)>=FitApply&&LOWORD(wp)<=FitLive){
+            Command(*state,LOWORD(wp));return 0;
+        }
+        if(LOWORD(wp)==528){
+            if(!FinishCell(*state,true))return 0;
+            if(state->revision!=state->live->Revision())Refresh(*state);
+            auto selected=state->selected;
+            auto revision=state->revision;
+            if(!selected){Message(*state,Tr(L"Select a dataset first.",L"請先選取資料集。"));return 0;}
+            auto menu=ModelMenu(state,state->transform||state->cleanup?MF_GRAYED:0);
+            if(!menu)return 0;
+            RECT area{};GetWindowRect(state->grid,&area);
+            auto choice=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,area.left,area.top,0,window,nullptr);
+            DestroyMenu(menu);
+            if((choice==531||choice==530||choice==529||(choice>=520&&choice<=527))&&selected==state->selected&&revision==state->revision)
+                Command(*state,choice);
+            return 0;
+        }
+        if((LOWORD(wp)>=576&&LOWORD(wp)<=579)||LOWORD(wp)==OpenMath||LOWORD(wp)==531||LOWORD(wp)==530||LOWORD(wp)==529||(LOWORD(wp)>=520&&LOWORD(wp)<=527)){Command(*state,LOWORD(wp));return 0;}
         if(LOWORD(wp)==ApplyDraft || LOWORD(wp)==DiscardDraft || LOWORD(wp)==RunSummary || LOWORD(wp)==CancelTask){Command(*state,LOWORD(wp));return 0;}
         if(LOWORD(wp)==ExplorerSearch && HIWORD(wp)==EN_CHANGE){FilterExplorer(*state);return 0;}
         if(LOWORD(wp)==EmptyNew){Command(*state,New);return 0;}
@@ -1173,6 +1821,9 @@ LRESULT Dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp)
         break;
     }
     case WM_CONTEXTMENU:
+        if(state&&state->transform&&state->transform->evolution&&HWND(wp)==GetDlgItem(window,CancelTask)){
+            state->transform->evolution->toggle();return 0;
+        }
     {
         const auto target=reinterpret_cast<HWND>(wp);
         if(target!=state->explorer && target!=state->grid)break;
@@ -1214,12 +1865,32 @@ LRESULT Dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp)
             AppendMenuW(menu,flags,PasteGrid,Tr(L"Paste cells...\tCtrl+V",L"\u6279\u6b21\u8cbc\u4e0a...\tCtrl+V"));
             AppendMenuW(menu,flags,Edit,Tr(L"Advanced editor / Paste / Columns...",L"\u9032\u968e\u7de8\u8f2f\uff0f\u8cbc\u4e0a\uff0f\u6b04\u4f4d\u2026"));
             AppendMenuW(menu,flags,TrimText,Tr(L"Trim text / Cancel cleanup",L"\u6e05\u7406\u6587\u5b57\uff0f\u53d6\u6d88\u6e05\u7406"));
+            if(state->selected&&state->selected->value.starts_with("simulation.v1.")){
+                auto run=state->view.Resolve(*state->selected);
+                if(run&&run->dataset.columns.size()==3)
+                    AppendMenuW(menu,selectedFlags,Scientific3D::MotionMenu,Tr(L"3D motion · simulation timeline…",L"3D 運動 · 模擬時間軸…"));
+            }
+            if(state->selected&&(state->selected->value.starts_with("geometry-")||state->selected->value.starts_with("region.v1.")))
+            {
+                auto rec=state->view.Resolve(*state->selected);
+                bool plane=rec&&rec->dataset.lineage.size()==1&&rec->dataset.lineage.front().transformationId.find(";validated;plane-sample/v1 ")!=std::string::npos;
+                AppendMenuW(menu,selectedFlags,Scientific3D::RestoreMenu,plane?Tr(L"Reopen source slice in 3D…",L"回到 3D 來源切片…"):Tr(L"Return to 3D editor…",L"回到 3D 編輯…"));
+                if(plane&&rec->revision==1&&rec->dataset.lineage.front().transformationId.find(";grid1 ")!=std::string::npos){
+                    AppendMenuW(menu,selectedFlags,Scientific3D::StackMenu,Tr(L"Reconstruct from all unedited 16-bit slices of this source…",L"重建同來源全部未編輯 16 位元切片…"));
+                    AppendMenuW(menu,selectedFlags,Scientific3D::MaskMenu,Tr(L"Complete binary stack → voxel surface (outside = 0)…",L"完整 0/1 切片 → 體素表面（外部視為 0）…"));
+                }
+            }
+            auto science=ModelMenu(state,flags);
+            AppendMenuW(menu,MF_POPUP|flags,UINT_PTR(science),Tr(L"Scientific models",L"科學模型"));
             AppendMenuW(menu,flags,Transform,Tr(L"Sort / Filter / Transform...",L"\u6392\u5e8f\uff0f\u7be9\u9078\uff0f\u8f49\u63db\u2026"));
         }
         POINT point{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         if(point.x==-1 && point.y==-1){RECT r{};GetWindowRect(target,&r);point={r.left+12,r.top+32};}
         const int chosen=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,0,window,nullptr);
-        DestroyMenu(menu);if(chosen)Command(*state,chosen);return 0;
+        DestroyMenu(menu);
+        if(chosen==Scientific3D::MaskMenu||chosen==Scientific3D::StackMenu||chosen==Scientific3D::RestoreMenu||chosen==Scientific3D::MotionMenu)PostMessageW(state->owner,WM_COMMAND,chosen,0);
+        else if(chosen)Command(*state,chosen);
+        return 0;
     }
     case WM_DRAWITEM:
     {
@@ -1268,6 +1939,35 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wp,LPARAM lp)
     {auto* state=reinterpret_cast<State*>(GetWindowLongPtrW(window,GWLP_USERDATA));if(state)Message(*state,Wide(error.what()));return message==WM_CREATE?-1:0;}
 }
 }
+std::vector<uint32_t> ScientificSnapshotPixels(const Application::DatasetRecord& r,int width,int height,double progress){
+    if(width<=0||height<=0||size_t(width)*height>64000000||r.revision!=1||
+       r.dataset.lineage.size()!=1||!PairPlot(r.dataset.lineage[0].transformationId))
+        throw std::invalid_argument("Invalid scientific preview");
+    auto src=PlotSnapshot(r,false,false,progress);
+    constexpr int w=1100,h=720;
+    if(width==w&&height==h)return src;
+    // Preserve aspect ratio. Only resample display pixels, never the registered data.
+    std::vector<uint32_t> dst(size_t(width)*height,0xffffffffu);
+    double scale=std::min(double(width)/w,double(height)/h);
+    int targetW=std::max(1,int(w*scale)),targetH=std::max(1,int(h*scale));
+    int offsetX=(width-targetW)/2,offsetY=(height-targetH)/2;
+    for(int y=0;y<targetH;y++){
+        double v=std::clamp((y+.5)*h/targetH-.5,0.,h-1.);
+        int iy=int(v),jy=std::min(iy+1,h-1);
+        for(int x=0;x<targetW;x++){
+            double u=std::clamp((x+.5)*w/targetW-.5,0.,w-1.);
+            int ix=int(u),jx=std::min(ix+1,w-1);
+            uint32_t pixel=0xff000000;
+            for(int shift:{0,8,16}){
+                auto mix=[&](int row){return std::lerp(double((src[row*w+ix]>>shift)&255),
+                    double((src[row*w+jx]>>shift)&255),u-ix);};
+                pixel|=uint32_t(std::lerp(mix(iy),mix(jy),v-iy)+.5)<<shift;
+            }
+            dst[size_t(y+offsetY)*width+x+offsetX]=pixel;
+        }
+    }
+    return dst;
+}
 HWND CreateDataWorkspace(HWND owner,Application::LiveDocumentController& document,UINT saveCommand,UINT openCommand,std::function<void()> changed,std::function<void(std::string)> manage)
 {
     if(activeWindow && IsWindow(activeWindow))return activeWindow;
@@ -1278,6 +1978,51 @@ HWND CreateDataWorkspace(HWND owner,Application::LiveDocumentController& documen
         0,0,1,1,owner,nullptr,GetModuleHandleW(nullptr),state.get());
     if(activeWindow){state->ownsLifetime=true;state.release();}
     return activeWindow;
+}
+bool SelectedStudyRow(HWND workspace,std::string& source,std::uint64_t& revision,std::uint64_t& row)
+{
+    if(!workspace||!IsWindowVisible(workspace))return false;
+    auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(workspace,GWLP_USERDATA));
+    if(!s||!s->selected||s->revision!=s->live->Revision()||s->editRow>=0||s->dragging||
+       s->drafts.contains(*s->selected)||s->cells.empty()||s->activeRow<0)return false;
+    auto r=s->view.Resolve(*s->selected);
+    if(!r||size_t(s->activeRow)>=r->dataset.rows.size())return false;
+    source=r->id.value;revision=r->revision;row=r->dataset.rows[s->activeRow].stableId;
+    return true;
+}
+bool SelectDataSource(HWND workspace,const std::string& source,std::uint64_t revision){
+    auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(workspace,GWLP_USERDATA));
+    if(!s||s->revision!=s->live->Revision()||s->editRow>=0||s->dragging||s->transform||s->cleanup)return false;
+    Application::DatasetId id{source};auto r=s->view.Resolve(id);
+    if(!r||r->revision!=revision||s->drafts.contains(id))return false;
+    if(s->selected==id)return true;
+    if(!s->cells.empty()||ListView_GetSelectedCount(s->grid)||
+        (s->selected&&s->drafts.contains(*s->selected)))return false;
+    s->selected=id;Refresh(*s);return s->selected==id;
+}
+bool LocateStudyRow(HWND workspace,const std::string& source,std::uint64_t revision,std::uint64_t row,bool motion)
+{
+    auto* state=reinterpret_cast<State*>(GetWindowLongPtrW(workspace,GWLP_USERDATA));
+    if(!state||state->revision!=state->live->Revision()||state->editRow>=0||state->dragging)return false;
+    Application::DatasetId id{source};
+    auto record=state->view.Resolve(id);
+    if(!record||record->revision!=revision||state->drafts.contains(id))return false;
+    if(state->selected!=id){
+        if((!state->cells.empty()||ListView_GetSelectedCount(state->grid))&&
+           ((!motion&&!source.starts_with("geometry-"))||(state->selected&&state->drafts.contains(*state->selected))))return false;
+        state->selected=id;Refresh(*state);
+        record=state->view.Resolve(id);
+    }
+    if(!record||state->selected!=id||!IsWindowVisible(state->grid))return false;
+    const auto& rows=record->dataset.rows;
+    for(size_t i=0;i<rows.size();i++)if(rows[i].stableId==row){
+        if(!ListView_EnsureVisible(state->grid,int(i),FALSE))return false;
+        if((motion||source.starts_with("geometry-"))&&!StartRange(*state,int(i),0,true,false,false,false))return false;
+        SetFocus(state->grid);
+        SetWindowTextW(state->status,(L"3D · "+record->displayName+L" · ID "+std::to_wstring(row)+L" · #"+std::to_wstring(i+1)).c_str());
+        return true;
+    }
+    return false;
 }
 void RefreshDataWorkspace(HWND workspace)
 {
@@ -1340,6 +2085,7 @@ bool TranslateDataWorkspaceMessage(MSG& message)
     }
     return IsDialogMessageW(activeWindow,&message)!=FALSE;
 }
+// Statistics source handoff uses the same document revision and registry.
 #include "StatisticsWorkspace.inl"
 #include "ChartProbe.inl"
 }

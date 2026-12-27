@@ -44,7 +44,7 @@ inline void DrawRoundedSurface(HDC dc, const RECT& bounds, int dpi,
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
     DeleteObject(brush);DeleteObject(pen);
 }
-enum class LineIcon { Data,Chart,Analysis,Animation,Presentation,Workflow,MindMap,Dashboard };
+enum class LineIcon { Data,Chart,Analysis,Animation,Presentation,Workflow,MindMap,Dashboard,Model };
 inline void DrawLineIcon(HDC dc,RECT area,LineIcon icon,COLORREF color) {
     const int saved=SaveDC(dc);
     const auto pen=CreatePen(PS_SOLID,(std::max)(1,static_cast<int>((area.right-area.left)/12)),color);
@@ -54,6 +54,7 @@ inline void DrawLineIcon(HDC dc,RECT area,LineIcon icon,COLORREF color) {
     const auto line=[&](int a,int b,int c,int d){MoveToEx(dc,x(a),y(b),nullptr);LineTo(dc,x(c),y(d));};
     const auto box=[&](int a,int b,int c,int d){Rectangle(dc,x(a),y(b),x(c),y(d));};
     switch(icon) {
+    case LineIcon::Model:line(1,11,4,11);line(4,11,7,17);line(7,17,11,3);line(11,3,19,3);line(12,9,18,15);line(18,9,12,15);break;
     case LineIcon::Data:box(2,3,18,17);line(2,8,18,8);line(8,3,8,17);line(2,12,18,12);break;
     case LineIcon::Chart:line(2,17,18,17);box(4,10,7,17);box(9,5,12,17);box(14,8,17,17);break;
     case LineIcon::Analysis:line(2,3,2,17);line(2,17,18,17);line(4,13,8,9);line(8,9,12,11);line(12,11,18,4);break;
@@ -360,7 +361,7 @@ inline void ApplyControl(HWND control) {
 // disabled commands, accelerators, capture and focus restoration.
 struct MenuItem {
     HMENU menu{}; UINT position{},type{}; ULONG_PTR data{};
-    std::wstring text; bool submenu{}; HFONT font{}; int dpi=96;
+    std::wstring text; bool bar{}; bool submenu{}; HFONT font{}; int dpi=96;
 };
 inline thread_local std::vector<MenuItem*> menuItems;
 inline MenuItem* FindMenuItem(ULONG_PTR data) {
@@ -374,33 +375,33 @@ inline LRESULT CALLBACK MenuProcedure(HWND window,UINT message,WPARAM w,LPARAM l
             HDC dc=GetDC(window);auto old=SelectObject(dc,item->font);SIZE size{};
             GetTextExtentPoint32W(dc,item->text.c_str(),static_cast<int>(item->text.size()),&size);
             SelectObject(dc,old);ReleaseDC(window,dc);
-            measure->itemWidth=size.cx+Scale(70,item->dpi);
-            measure->itemHeight=Scale((item->type&MFT_SEPARATOR)?8:Current::metrics.controlHeight,item->dpi);return TRUE;
+            measure->itemWidth=size.cx+Scale(item->bar?12:70,item->dpi);
+            measure->itemHeight=Scale(item->bar?23:(item->type&MFT_SEPARATOR)?8:Current::metrics.controlHeight,item->dpi);return TRUE;
         }
     }
     if(message==WM_DRAWITEM) {
         auto* draw=reinterpret_cast<DRAWITEMSTRUCT*>(l);
         if(draw&&draw->CtlType==ODT_MENU)if(auto* item=FindMenuItem(draw->itemData)) {
-            const bool selected=(draw->itemState&ODS_SELECTED)!=0;
+            const bool selected=(draw->itemState&(ODS_SELECTED|ODS_HOTLIGHT))!=0;
             SetDCBrushColor(draw->hDC,selected?Current::Selected:Current::Header);
             FillRect(draw->hDC,&draw->rcItem,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-            RECT r=draw->rcItem;const int pad=Scale(24,item->dpi);r.left+=pad;r.right-=pad;
+            RECT r=draw->rcItem;const int pad=Scale(item->bar?0:24,item->dpi);r.left+=pad;r.right-=pad;
             if(item->type&MFT_SEPARATOR) {
                 r.top=(r.top+r.bottom)/2;r.bottom=r.top+1;SetDCBrushColor(draw->hDC,Current::Border);FillRect(draw->hDC,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));return TRUE;
             }
             auto old=SelectObject(draw->hDC,item->font);SetBkMode(draw->hDC,TRANSPARENT);
             SetTextColor(draw->hDC,(draw->itemState&(ODS_DISABLED|ODS_GRAYED))?Current::DisabledText:Current::Text);
             const auto tab=item->text.find(L'\t');const auto label=item->text.substr(0,tab);
-            DrawTextW(draw->hDC,label.c_str(),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_LEFT);
+            DrawTextW(draw->hDC,label.c_str(),-1,&r,DT_SINGLELINE|DT_VCENTER|(item->bar?DT_CENTER:DT_LEFT));
             if(tab!=std::wstring::npos)DrawTextW(draw->hDC,item->text.c_str()+tab+1,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_RIGHT);
             if(draw->itemState&ODS_CHECKED){RECT mark=draw->rcItem;mark.right=mark.left+pad;DrawTextW(draw->hDC,L"\u2713",-1,&mark,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
-            if(item->submenu){RECT arrow=draw->rcItem;arrow.left=arrow.right-pad;DrawTextW(draw->hDC,L"\u203a",-1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
+            if(item->submenu&&!item->bar){RECT arrow=draw->rcItem;arrow.left=arrow.right-pad;DrawTextW(draw->hDC,L"\u203a",-1,&arrow,DT_SINGLELINE|DT_VCENTER|DT_CENTER);}
             SelectObject(draw->hDC,old);return TRUE;
         }
     }
     return DefSubclassProc(window,message,w,l);
 }
-inline void PrepareMenu(HMENU menu,HFONT font,int dpi,std::vector<std::unique_ptr<MenuItem>>& items) {
+inline void PrepareMenu(HMENU menu,HFONT font,int dpi,std::vector<std::unique_ptr<MenuItem>>& items,bool bar=false) {
     for(int index=0;index<GetMenuItemCount(menu);++index) {
         wchar_t text[1024]{};MENUITEMINFOW info{sizeof(info)};
         info.fMask=MIIM_FTYPE|MIIM_DATA|MIIM_STRING|MIIM_SUBMENU;info.dwTypeData=text;info.cch=1024;
@@ -408,7 +409,7 @@ inline void PrepareMenu(HMENU menu,HFONT font,int dpi,std::vector<std::unique_pt
         if(info.hSubMenu)PrepareMenu(info.hSubMenu,font,dpi,items);
         if(info.fType&(MFT_OWNERDRAW|MFT_BITMAP))continue;
         auto item=std::make_unique<MenuItem>();item->menu=menu;item->position=index;item->type=info.fType;item->data=info.dwItemData;
-        item->text=text;item->submenu=info.hSubMenu!=nullptr;item->font=font;item->dpi=dpi;
+        item->bar=bar;item->text=text;item->submenu=info.hSubMenu!=nullptr;item->font=font;item->dpi=dpi;
         MENUITEMINFOW set{sizeof(set)};set.fMask=MIIM_FTYPE|MIIM_DATA;set.fType=info.fType|MFT_OWNERDRAW;set.dwItemData=reinterpret_cast<ULONG_PTR>(item.get());
         if(SetMenuItemInfoW(menu,index,TRUE,&set)){menuItems.push_back(item.get());items.push_back(std::move(item));}
     }

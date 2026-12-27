@@ -12,7 +12,7 @@ Start with the estimand and sampling unit. Record units, exclusions, group struc
 
 ## Evidence and limits
 
-[H-V1](../research/STATISTICAL_VALIDATION.md) reports 49 outputs per comparison with maximum absolute error 8.882 × 10⁻¹⁶ for deterministic fixtures. This bound applies only to those comparisons. The later [RC47 record](../validation/RC47.md) and [method matrix](../research/H_FINAL_METHOD_MATRIX.md) describe separate execution and display checks. One native example per method leaves other inputs, views and locales unverified. No clinical conclusions follow.
+H-V1 reports 49 outputs per comparison with maximum absolute error 8.882 × 10⁻¹⁶ for deterministic fixtures. This bound applies only to those comparisons. The later RC47 record and method matrix describe separate execution and display checks. One native example per method leaves other inputs, views and locales unverified. No clinical conclusions follow.
 
 ## Scientific reference · 科學方法
 
@@ -29,4 +29,12 @@ v2.0 · 2026-12-18 · PUBLIC REVIEW REQUIRED
 |如何選擇分母|[流行病學](../statistics/README.md#m28)|以病例對照樣本直接估計人口風險|
 |如何降維、分群|[K-means](../statistics/README.md#m43)、[PCA](../statistics/README.md#m44)、[階層分群](../statistics/README.md#m46)|對不同有效樣本的成對相關直接做 PCA，或以分群編號推論順序|
 
-[方法規格與限制](../research/STATISTICAL_METHODS_REGISTER.md) · [數值驗證](../research/STATISTICAL_VALIDATION.md) · [參考資料](../research/REFERENCES.md)。引用時保留方法版本、樣本、幸存或排除規則及計算環境。
+[方法規格與限制](../research/STATISTICAL_METHODS_REGISTER.md) · 數值驗證 · [參考資料](../research/REFERENCES.md)。引用時保留方法版本、樣本、幸存或排除規則及計算環境。
+
+## Validation · 科學驗證
+
+For y=A exp(rx), inspect residuals y−ŷ and RMSE = √(Σ(y−ŷ)²/n). A missing or invalid sample requires an explicit decision. The parameter grid fixes all other coordinates. Local intervals use a full-rank linearization with positive residual degrees of freedom and independent, equal-variance normal errors. A confidence interval for a mean differs from a prediction interval for a new observation. Singular fits, boundaries and extrapolation can invalidate these approximations.
+
+The independent checks use analytic functions, NumPy comparisons and synthetic data. The test suite checks selected cases. No universal numerical bound or clinical effectiveness is claimed. See [method references](../research/REFERENCES.md) and the [worked ECDF](../getting-started/README.md).
+
+指數模型的殘差為觀測減預測，RMSE 取殘差平方平均再開根號。局部區間假設獨立、等變異常態誤差，要求滿秩及正殘差自由度。奇異、邊界或外推時不可直接套用。圖表取樣不應替代正式樣本。

@@ -11,7 +11,7 @@ int main()
             std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto path=root/"preferences.bin";
     Application::ApplicationPreferences input;
-    input.ffmpegExecutable=std::filesystem::path(L"C:\\Tools\\FFmpeg\\ffmpeg.exe");
+    input.ffmpegExecutable=std::filesystem::path(L"ffmpeg.exe");
     std::string diagnostic;
     assert(Application::ApplicationPreferencesStore::Save(path,input,diagnostic));
     Application::ApplicationPreferences output;

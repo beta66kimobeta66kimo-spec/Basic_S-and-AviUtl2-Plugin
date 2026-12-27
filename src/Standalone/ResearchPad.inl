@@ -16,7 +16,7 @@ double num(std::wstring s){
 }
 std::wstring math(const FunctionExpression::AstNode& n){
     using A=FunctionExpression::AstNode;
-    static constexpr const wchar_t* names[]={L"sin",L"cos",L"tan",L"asin",L"acos",L"atan",L"sqrt",L"abs",L"exp",L"ln",L"log10"};
+    static constexpr const wchar_t* names[]={L"sin",L"cos",L"tan",L"asin",L"acos",L"atan",L"sqrt",L"abs",L"exp",L"ln",L"log10",L"atan2",L"sinh",L"cosh",L"tanh",L"asinh",L"acosh",L"atanh",L"min",L"max",L"log1p",L"expm1",L"cbrt",L"log2"};
     switch(n.kind){
     case A::Kind::Constant:{
         char buf[64];auto r=std::to_chars(buf,buf+sizeof(buf),n.constant);
@@ -38,7 +38,7 @@ std::wstring math(const FunctionExpression::AstNode& n){
         if(n.function==FunctionExpression::FunctionKind::Sqrt)return L"√("+math(n.left?*n.left:*n.right)+L")";
         if(n.function==FunctionExpression::FunctionKind::Abs)return L"|"+math(n.left?*n.left:*n.right)+L"|";
         [[fallthrough]];
-    default:return std::wstring(names[int(n.function)])+L"("+math(n.left?*n.left:*n.right)+L")";
+    default:auto special=FunctionExpression::SpecialName(n.function);return std::wstring(special?special:names[int(n.function)])+L"("+math(n.left?*n.left:*n.right)+(n.left&&n.right?L", "+math(*n.right):L"")+L")";
     }
 }
 struct Pane{
@@ -64,6 +64,9 @@ struct Pane{
             dpi==GetDpiForWindow(h) && language==int(GetUILanguage()) &&
             pitch==Current::metrics.controlHeight && background==Current::Background;
     }
+    static void refreshTabs(HWND owner){
+        for(int id:{40100,40107})if(auto tab=GetDlgItem(owner,id))InvalidateRect(tab,nullptr,FALSE);
+    }
     void activate(){
         for(HWND c=GetWindow(host->window,GW_CHILD);c;c=GetWindow(c,GW_HWNDNEXT))
             if(c!=h&&(GetWindowLongPtrW(c,GWL_STYLE)&WS_VISIBLE)){
@@ -72,6 +75,7 @@ struct Pane{
         RECT r{};GetClientRect(host->window,&r);
         SetWindowLongPtrW(h,GWLP_ID,491);
         SetWindowPos(h,HWND_TOP,0,0,r.right,r.bottom,SWP_SHOWWINDOW);
+        refreshTabs(host->owner);
         SetFocus(focus && IsChild(h,focus) && IsWindowVisible(focus) && IsWindowEnabled(focus)?focus:w(Mode));
     }
     double n0=100,half=1,extent=4,cursor=1.5;
@@ -211,7 +215,9 @@ struct Pane{
                 Tr(L"Time-weighted mean",L"時間加權平均"),Tr(L"Custom weighted mean",L"自訂加權平均")})add(Tools,s);
         }else if(m==5){
             for(auto s:{L"Z \u00b7 mean",L"Score \u00b7 proportion",L"\u03c7\u00b2 \u00b7 variance"})add(Tools,s);
-        }else for(auto s:{L"sqrt(",L"abs(",L"exp(",L"ln(",L"sin(",L"cos(",L"log10(",L"tan(",L"asin(",L"acos(",L"atan("})add(Tools,s);
+        }else for(auto s:{L"sqrt(",L"abs(",L"exp(",L"ln(",L"sin(",L"cos(",L"log10(",L"tan(",L"asin(",L"acos(",L"atan(",L"expm1(",L"log1p(",L"cbrt(",L"log2("})add(Tools,s);
+        if(m==1)add(Tools,Tr(L"Library...",L"工具庫..."));
+        if(m==1)for(auto name:FunctionExpression::SpecialNames)add(Tools,(std::wstring(name)+L"(").c_str());
         set(Tools,0);
         text(Expression,m==1?L"exp(-x)":m==2?L"0":m==3?L"1 2;3 4":m==4?L"100":m==5?L"0":L"x");
         text(Output,m==2?L"0;1":m==3?L"1;2":m==4||m==5?L"1":L"result");
@@ -338,7 +344,7 @@ struct Pane{
             text(Info,Tr(L"Calculating\u2026",L"\u904b\u7b97\u4e2d\u2026"));SetTimer(h,1,40,nullptr);return;
         }
         if(m==1){
-            auto p=FunctionExpression::ParseExpression(expr);if(!syntax(p))return;
+            auto p=FunctionExpression::ParseBoundExpression(expr);if(!syntax(p))return;
             auto v=FunctionExpression::EvaluateExpression(p.ast,num(out));
             if(!v.valid)throw std::invalid_argument("Domain or argument error");
             text(Result,math(*p.ast.root)+L"\r\n\r\nf("+out+L") = "+number(v.value));
@@ -464,6 +470,7 @@ struct Pane{
             for(HWND c:controls)if(IsWindow(c))ShowWindow(c,SW_SHOWNA);
             if(!reuse)PopulateGrid(*state);
             Layout(*state);
+            refreshTabs(state->owner);
             SetFocus(GetDlgItem(state->window,OpenMath));return;
         }
         if(id==Run){if(!test.valid())start();return;}
@@ -506,6 +513,20 @@ struct Pane{
             const wchar_t* keys[]={L"x",L"y",L"z",L"t",L"+",L"-",L"*",L"/",L"^",L"(",L")",L"sqrt("};
             auto s=id==Insert?ReadText(w(Tools)):std::wstring(keys[id-FirstKey]);
             if(id==Insert&&sel(Mode)==0)return;
+            if(id==Insert&&sel(Mode)==1&&s==Tr(L"Library...",L"工具庫...")){
+                ScientificLibrary::Picker lib{GetUILanguage()==UILanguage::TraditionalChinese,{}};
+                for(int i=0;i<int(SendMessageW(w(Tools),CB_GETCOUNT,0,0));++i){
+                    wchar_t name[64]{};
+                    if(SendMessageW(w(Tools),CB_GETLBTEXTLEN,i,0)>=64)continue;
+                    SendMessageW(w(Tools),CB_GETLBTEXT,i,LPARAM(name));
+                    std::wstring call=name;if(!call.ends_with(L"("))continue;
+                    bool two=call==L"beta("||call==L"logbeta("||call==L"perm("||call==L"comb("||call.starts_with(L"bessel");
+                    auto category=i<15?L"Basic 基本":L"Special 特殊";
+                    lib.items.push_back({100+i,category,call.substr(0,call.size()-1),call+(two?L"a,b)":L"x)"),category});
+                }
+                int choice=lib.open(h);if(!choice)return;
+                set(Tools,choice-100);s=ReadText(w(Tools));
+            }
             SetFocus(w(Expression));
             if(id==Insert){
                 DWORD begin=0,end=0;

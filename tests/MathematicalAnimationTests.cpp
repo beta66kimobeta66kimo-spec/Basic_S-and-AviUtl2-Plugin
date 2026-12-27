@@ -682,7 +682,7 @@ void TestBoundedFormalTransport()
     sequence.presentation.gridExtent = 7;
     sequence.presentation.view.showSourceGhost = false;
     sequence.object.type=MatrixTransformObjectType::Image;
-    sequence.object.imagePath=L"C:\\bounded\\operand.png";
+    sequence.object.imagePath=L"operand.png";
     for (std::size_t index = 0; index < kMaximumMatrixTransformationSteps;
         ++index)
     {

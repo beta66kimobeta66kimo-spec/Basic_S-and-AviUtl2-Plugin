@@ -23,4 +23,10 @@ v2.0 · 2026-12-18 · PUBLIC REVIEW REQUIRED
 
 ## 測試與審查
 
-在專案根目錄使用 python tools/check_docs.py。先測修改路徑，再依建置指南執行兩組完整回歸。已知值、錯誤狀態、缺失、極端尺度、獨立計算、過期、重開及撤銷都要留下案例。[可重現驗收](../validation/CONSOLIDATION.md) 提供原生腳本。新方法同步調整程式登錄、科學手冊、矩陣及證據清單。審查時說明實作、參考來源、使用權及未驗項；評估相容性與還原風險後再做個別整合。
+在專案根目錄使用 python tools/check_docs.py。先測修改路徑，再依建置指南執行兩組完整回歸。已知值、錯誤狀態、缺失、極端尺度、獨立計算、過期、重開及撤銷都要留下案例。可重現驗收 提供原生腳本。新方法同步調整程式登錄、科學手冊、矩陣及證據清單。審查時說明實作、參考來源、使用權及未驗項；評估相容性與還原風險後再做個別整合。
+
+## Ownership · 資料權責
+
+TypedDataset and DatasetRegistry own values and revisions. A change invalidates dependent live views. Check the source before recomputing. The standalone shell owns interaction, while numerical services own formal results. Keep preview geometry separate. Review [testing](../../BUILDING.md) and [contributing](../../CONTRIBUTING.md).
+
+資料集及其版本由登錄機制管理。變更後核對相依結果，預覽與正式運算分離。此候選預設關閉線上服務，不需要任何帳號。

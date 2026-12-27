@@ -1,4 +1,5 @@
 #include "DataImportModel.h"
+#include "PackedImport.h"
 #include "DatasetInspection.h"
 
 #include <cstdlib>
@@ -424,6 +425,13 @@ int main(int argc,char** argv)
         Require(out.Succeeded()&&out.dataset.rows[0].cells[2].IntegerValue()==9007199254740993LL&&
             out.dataset.rows[0].cells[0].textValue=="001"&&out.missingValueCounts[1]==1&&
             out.dataset.rows[1].cells[1].status!=DataModel::DatasetCellStatus::Missing,"Explicit empty vs missing");
+        PackedImport compact;
+        std::istringstream packedInput(text);
+        Require(ParsePacked(packedInput,text.size(),DelimiterMode::Auto,compact).Succeeded(),"packed TSV");
+        auto typed=BuildPacked(compact,opt);
+        Require(typed.Succeeded()&&typed.dataset.rows[0].cells[1].textValue==out.dataset.rows[0].cells[1].textValue&&
+            typed.dataset.rows[0].cells[2].IntegerValue()==9007199254740993LL&&typed.missingValueCounts==out.missingValueCounts,
+            "packed quoted chunk boundary and exact integer");
         std::istringstream again(text);
         bool stop=false;
         ParseControl ctl{[&]{return stop;},[&](auto,auto){stop=true;}};
@@ -479,6 +487,22 @@ int main(int argc,char** argv)
         parsing.progress=[&](std::size_t done,std::size_t){if(done>=4096)stopParse=true;};
         const auto parseAborted=ParseDelimitedText(largeCsv,DelimiterMode::Comma,{},&parsing);
         Require(parseAborted.error.code==ParseErrorCode::Cancelled && parseAborted.table.rows.empty(),"in-flight parser cancellation discards partial table");
+    }
+    {
+        std::string input="id,flag,label,real\n";
+        for(int i=0;i<513;++i) input+=std::to_string(18014398509482128LL+i)+",true,G1,1.5\n";
+        PackedImport p;std::istringstream stream(input);
+        auto probe=ParsePacked(stream,input.size(),DelimiterMode::Auto,p);
+        Require(probe.Succeeded()&&probe.table.rows.size()==32&&p.rows.size()==514,"bounded header");
+        TypedImportOptions o;o.headerMode=HeaderMode::FirstRowHeader;
+        auto r=BuildPacked(p,o);
+        Require(r.Succeeded()&&r.dataset.rows[0].cells[0].IntegerValue()==18014398509482128LL&&
+                r.dataset.rows[1].cells[0].IntegerValue()==18014398509482129LL,"RowID and nonrepresentable neighbour");
+        bool stop=false;o.progress=[&](size_t n,size_t){stop=n>=256;};o.cancelled=[&]{return stop;};
+        auto cancelled=BuildPacked(p,o);
+        Require(!cancelled.Succeeded()&&cancelled.dataset.rows.empty(),"atomic typed cancellation");
+        std::istringstream broken("1,\"abc");
+        Require(!ParsePacked(broken,6,DelimiterMode::Auto,p).Succeeded()&&p.rows.size()==514,"failed parse preserves destination");
     }
     TestHeaderAndModes();
     TestHeaderSuggestion();

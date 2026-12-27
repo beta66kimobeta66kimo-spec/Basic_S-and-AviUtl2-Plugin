@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@ struct NodeEvaluationContext
     const WorkflowNode& node;
     const NodeInputs& inputs;
     std::uint64_t generation = 0;
+    std::stop_token stop{};
 };
 
 enum class EvaluationError

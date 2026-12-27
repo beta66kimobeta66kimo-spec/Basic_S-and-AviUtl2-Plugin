@@ -389,8 +389,11 @@ public:
         const ResourceId& resourceId) const;
     using DatasetResolver = std::function<const DataModel::TypedDataset*(
         const DataModel::DatasetId&)>;
-    void SetDatasetResolver(DatasetResolver resolver)
-    { datasetResolver_=std::move(resolver); }
+    using RevisionResolver=std::function<std::uint64_t(const DataModel::DatasetId&)>;
+    void SetDatasetResolver(DatasetResolver resolver,RevisionResolver revisions={})
+    { datasetResolver_=std::move(resolver);revisionResolver_=std::move(revisions); }
+    std::uint64_t RegisteredRevision(const DataModel::DatasetId& id) const
+    { return revisionResolver_?revisionResolver_(id):0; }
     [[nodiscard]] const DataModel::TypedDataset* ResolveDataset(
         const DataResourceState& state) const noexcept
     {
@@ -460,6 +463,8 @@ private:
         datasetTransformationInstances_;
     std::map<NodeId, std::shared_ptr<DatasetStatisticsNodeState>>
         datasetStatisticsInstances_;
+    friend class WorkflowCanvasModel;
     DatasetResolver datasetResolver_;
+    RevisionResolver revisionResolver_;
 };
 }

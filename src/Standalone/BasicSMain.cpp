@@ -1,5 +1,6 @@
 ﻿#define WIN32_LEAN_AND_MEAN
 #include "Workflow/WorkspaceAppearance.h"
+#include "ShellSurfaces.h"
 #include <windows.h>
 #include <commdlg.h>
 #include <commctrl.h>
@@ -15,6 +16,11 @@
 #include "Chart.h"
 #include "PreviewProjection.h"
 #include "Application/ResearchPageJob.h"
+#include "Application/ResearchAssistant.h"
+#include "Application/NonlinearStudy.h"
+#include "Standalone/ChatGPTConnection.h"
+#include "Application/DataTaskExecutor.h"
+#include "DatasetInspection.h"
 #include "MultiSeriesChart.h"
 #include "ChartRenderer.h"
 #include "ColorCodec.h"
@@ -53,6 +59,13 @@
 #include "Standalone/StandaloneDatasetChartDialog.h"
 #include "Standalone/StandaloneDatasetManagerDialog.h"
 #include "Standalone/DataWorkspace.h"
+#include "Workflow/DataWorkflowNode.h"
+#include "Standalone/ScientificView.h"
+#include "Application/ResearchSnapshot.h"
+#include "Standalone/KineticChart.h"
+#include "Application/FieldHistory.h"
+#include "Standalone/ScientificRegion.h"
+#include "Application/ScientificSettings.h"
 #include "Standalone/DatasetManagerPresentation.h"
 #include "Standalone/StandaloneDataOperationsDialog.h"
 #include "Standalone/StandaloneTransformationDialog.h"
@@ -160,7 +173,9 @@ enum CommandId
     IdThemeDark, IdThemeLight, IdDensityComfortable, IdDensityCompact,
     IdMotionNormal, IdMotionReduced, IdMotionDisabled, IdInspectorToggle,
     IdWorkspaceVisualization, IdWorkspaceData,
-    IdShellData=40100,IdShellVisualization,IdShellStatistics,IdShellWorkflow,IdShellDashboard,IdShellMindMap
+    IdScientificModels=40995,IdPlotTools=40996,IdPlotSpatial,IdPlotStats,
+    IdShellData=40100,IdShellVisualization,IdShellStatistics,IdShellWorkflow,IdShellDashboard,IdShellMindMap,IdShellScientific,
+    IdShellModel=40107,IdResearchHelp,IdVisualMenu,IdResults,IdOriginal,IdRecalculate,IdCompatibility,IdReverse,IdLoopChart,IdPingChart,IdModelMenu=40117,IdModelLibrary=40118,IdModelStudio=40119,IdPaperPreview=40120,IdLeaveFlow=40121,IdCompareFit=40122,IdExploreFit=40123
 };
 
 struct StandaloneApplication
@@ -243,6 +258,7 @@ struct StandaloneApplication
         projectMenuButton{},
         backgroundEnabled{}, backgroundPath{}, backgroundFit{},
         backgroundOpacity{}, backgroundScale{}, borderThickness{}, browse{}, status{};
+    HWND modelReport{};
     HWND dataLabel{}, chartLabel{}, xAxisLabel{}, yAxisLabel{}, fitLabel{},
         xDataModeLabel{}, explicitXLabel{}, valueModeLabel{},
         gridRowsLabel{}, gridColumnsLabel{}, xAxisCustomLabel{},
@@ -349,10 +365,94 @@ void Reset(){
 }
 static constexpr UINT_PTR projectionTimer=44;
 static bool awaitingProjection=false;
-std::array<HWND,6> g_shellModes{};
+std::array<HWND,7> g_shellModes{};
+HWND researchHelp{},visualMenu{},shellTip{};
+namespace AssistantPane { HWND panel{}; extern HWND host; int reserve(int,int,int); void clearDocument(); void layout(); void showText(); void open(); }
+constexpr int AIStart=40240;
+std::array<HWND,3> aiTools{};
+std::array<HWND,3> visualShortcuts{};
+HWND paperPreview{};
+bool paperColors=false;
+void LabelPaperPreview(){
+    const bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+    SetWindowTextW(paperPreview,paperColors?(zh?L"返回深色預覽":L"Dark preview"):(zh?L"輸出配色":L"Output colors"));
+}
+namespace ResearchNav { inline HWND nav{}; void dismiss(); }
+void ShellHint(HWND button,const wchar_t* hint,bool create=false){
+    TOOLINFOW ti{sizeof(ti)};
+    ti.uFlags=TTF_IDISHWND|TTF_SUBCLASS;
+    ti.hwnd=g_app.window;ti.uId=(UINT_PTR)button;ti.lpszText=const_cast<wchar_t*>(hint);
+    SendMessageW(shellTip,create?TTM_ADDTOOLW:TTM_UPDATETIPTEXTW,0,(LPARAM)&ti);
+}
+HWND flowPage{};
+std::optional<std::uint64_t> flowPausedPreview;
+std::array<HWND,9> flowTools{};
+constexpr int flowStart=40140;
+// IDs 41xxx belong to the embedded Workflow window. Shell routes never
+// imply a graph edit. A zero target documents an unavailable capability.
+void ShowStudyModules(HWND owner,HWND page,HWND anchor)
+{
+    const bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+    struct Entry { UINT id; const wchar_t* zh; const wchar_t* en; };
+    const Entry catalog[]={
+        {1,L"資料來源",L"Sources"},
+        {41001,L"資料",L"Data"},{41005,L"矩陣",L"Matrix"},{IdShellData,L"匯入與選取資料",L"Import or select data"},
+        {1,L"資料前處理",L"Preparation"},
+        {41026,L"資料轉換與合併",L"Transform or join datasets"},
+        {1,L"數學運算",L"Mathematics"},
+        {41023,L"函數",L"Function"},{41006,L"矩陣運算",L"Matrix operation"},{41025,L"關係採樣",L"Relation sampling"},
+        {1,L"統計分析",L"Statistics"},
+        {41027,L"資料集單欄摘要",L"Column summary"},{41022,L"圖表統計修飾",L"Chart statistics modifier"},{IdShellStatistics,L"統計工作區",L"Statistics workspace"},
+        {1,L"數學建模",L"Modeling"},
+        {IdCompareFit,L"配適或比較 → 加入快照",L"Fit or compare → add snapshot"},{IdExploreFit,L"參數掃描 → 加入快照",L"RMSE grid → add snapshot"},
+        {1,L"模擬與驗證",L"Simulation and validation"},
+        {IdModelStudio,L"建模與模擬",L"Modeling studio"},{0,L"模擬自動執行",L"Simulation node"},
+        {1,L"視覺化",L"Visualization"},
+        {41002,L"圖表",L"Chart"},{41008,L"熱圖",L"Heatmap"},{41020,L"樣式",L"Style"},{41021,L"動畫",L"Animation"},{41024,L"轉場",L"Transition"},{41014,L"合成",L"Composite"},
+        {1,L"研究輸出",L"Research output"},
+        {41009,L"正式輸出",L"Output"},{IdResults,L"結果歷史",L"Result history"},{IdShellDashboard,L"儀表板",L"Dashboard"},
+        {1,L"AI 研究輔助 · 規劃",L"AI assistance · planned"},
+        {0,L"流程生成與方法建議",L"Workflow and method suggestions"}
+    };
+    auto root=CreatePopupMenu();
+    if(!root)return;
+    HMENU group=nullptr;
+    for(const auto& item:catalog){
+        auto label=zh?item.zh:item.en;
+        if(item.id==1){
+            group=CreatePopupMenu();
+            if(!group||!AppendMenuW(root,MF_POPUP,UINT_PTR(group),label)){
+                if(group)DestroyMenu(group);
+                DestroyMenu(root);return;
+            }
+        }else{
+            std::wstring prefix=!item.id?(zh?L"規劃 · ":L"Planned · "):
+                item.id>=41000?(zh?L"新增 · ":L"Add · "):(zh?L"開啟 · ":L"Open · ");
+            AppendMenuW(group,item.id?MF_STRING:MF_GRAYED,item.id,(prefix+label).c_str());
+        }
+    }
+    AppendMenuW(root,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(root,MF_STRING,41030,zh?L"執行所選節點與下游":L"Run selection and downstream");
+    AppendMenuW(root,MF_STRING,41029,zh?L"執行完整流程":L"Run entire graph");
+    AppendMenuW(root,MF_STRING|(GetPropW(page,L"StudyWatch")?MF_CHECKED:0),41032,
+        zh?L"自動更新所選研究節點（本次檢視）":L"Auto-update selected study (this view)");
+    AppendMenuW(root,MF_STRING,41031,zh?L"取消背景執行":L"Cancel background run");
+    RECT rect{};GetWindowRect(anchor,&rect);
+    auto cmd=Workflow::WorkspaceUI::Native::TrackMenu(root,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTALIGN,
+        rect.right,rect.bottom,0,owner,nullptr);
+    DestroyMenu(root);
+    if(cmd&&page==flowPage&&IsWindowVisible(page))
+        SendMessageW(cmd>=41000?page:owner,WM_COMMAND,cmd,0);
+}
+
+constexpr int flowRoutes[]{IdShellData,IdCompareFit,IdExploreFit,IdModelStudio,IdModelLibrary,IdResults,IdOriginal,IdRecalculate};
+void HideFlowTools(){
+    for(auto tool:flowTools)if(tool)ShowWindow(tool,SW_HIDE);
+}
+void RestoreChartControls(HWND window);
 Standalone::UIMotion::Value g_shellIndicator;
 bool IsShellModeControl(HWND window)
-{return std::find(g_shellModes.begin(),g_shellModes.end(),window)!=g_shellModes.end();}
+{return window==AssistantPane::panel||std::find(aiTools.begin(),aiTools.end(),window)!=aiTools.end()||window==ResearchNav::nav||window==researchHelp||std::find(g_shellModes.begin(),g_shellModes.end(),window)!=g_shellModes.end();}
 bool g_resumeEditorPlayback=false;
 bool g_deferredBoardExit=false;
 std::uint64_t g_workspaceEntryRevision=0;
@@ -405,13 +505,78 @@ std::optional<std::size_t> StandaloneChoiceIndex(
     return std::nullopt;
 }
 
+// Read the fixed result already bound to the preview. Never fit plotted samples.
+std::wstring BoundModelReport(){
+    const auto& chart=PreviewDatasetChart();
+    auto& id=g_app.datasetBindingsCandidate.mainChart;
+    if(!chart||!id||chart->filter||chart->grouping||!chart->operations.empty()||
+        !KineticChart::matches(chart->dataset,chart->mapping))return {};
+    auto& d=chart->dataset;
+    int type=KineticChart::kind(d);
+    const auto& line=d.lineage.front();
+    const bool weighted=line.transformationId.starts_with("Fit.ExponentialWNLS.v1@");
+    const bool raw=weighted||line.transformationId.starts_with("Fit.ExponentialNLS.v1@");
+    const bool exponential=raw||line.transformationId.starts_with("Fit.ExponentialLogOLS.v1@");
+    if(type!=1&&type!=2&&!exponential)return {};
+    const bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+    auto unavailable=zh?L"結果已變更，請重新計算。":L"Result changed. Recalculate.";
+    auto record=g_app.session.Datasets().Resolve(*id);
+    if(!record||record->revision!=1||d.rows.empty()||d.columns.size()!=(exponential?8:type==2?12:10))return unavailable;
+    auto source=g_app.session.Datasets().Resolve(Application::DatasetId{line.sourceDatasetId});
+    auto rev=line.transformationId.find('@')+1;
+    auto version=line.transformationId.substr(rev,line.transformationId.find('/',rev)-rev);
+    auto widen=[](const std::string& s){
+        int n=MultiByteToWideChar(CP_UTF8,0,s.data(),int(s.size()),nullptr,0);
+        std::wstring out(n,0);if(n)MultiByteToWideChar(CP_UTF8,0,s.data(),int(s.size()),out.data(),n);return out;
+    };
+    std::wostringstream w;w<<std::setprecision(8);
+    w<<(raw?L"y = A exp(r(t − t₀))":exponential?L"ln y = ln A + r(t − t₀)":type==2?L"v = Vmax S / (Km(1+I/Ki)+S)":L"v = Vmax S / (Km+S)")<<L"\r\n";
+    if(!source||version!=std::to_string(source->revision)||
+        (exponential&&Application::SnapshotHistory::status(g_app.session.Datasets(),*record,
+            Application::SnapshotHistory::describe(*record))!=Application::SnapshotHistory::State::Current))
+        w<<(zh?L"來源失效或已變更 · 歷史結果":L"Source changed or missing · historical")<<L"\r\n";
+    w<<(weighted?(zh?L"加權原尺度 NLS":L"Weighted NLS"):raw?(zh?L"原尺度 NLS":L"Unweighted NLS"):exponential?L"log-OLS":zh?L"原尺度非線性最小平方法":L"Unweighted NLS")<<L"   n = "<<d.rows.size()<<L"\r\n";
+    auto& cells=d.rows.front().cells;
+    if(cells.size()!=d.columns.size())return unavailable;
+    auto item=[&](size_t j){w<<widen(d.columns[j].displayName)<<L" = "<<cells[j].value<<L" "<<widen(d.columns[j].unit.value_or(""))<<L"\r\n";};
+    if(exponential)w<<L"A = "<<cells[2].value<<L" "<<widen(d.columns[2].unit.value_or(""))<<L"\r\n";
+    if(raw)w<<(zh?L"局部配適 · |r Δt| < 32":L"Local fit · |r Δt| < 32")<<L"\r\n";
+    item(4);
+    if(!exponential){item(5);if(type==2)item(11);}
+    item(exponential?6:7);
+    double mae=0;size_t n=0;
+    for(auto& row:d.rows){
+        if(row.cells.size()!=cells.size()||!std::isfinite(row.cells[3].value))return unavailable;
+        mae+=(std::abs(row.cells[3].value)-mae)/++n;
+    }
+    w<<(weighted?L"Unweighted MAE = ":L"MAE = ")<<mae<<L" "<<widen(d.columns[3].unit.value_or(""))<<L"\r\n";
+    if(!exponential)w<<(cells[9].value==1?(zh?L"已收斂":L"Converged"):(zh?L"未收斂":L"Not converged"))<<L" · "<<cells[8].value<<L"\r\n";
+    w<<(zh?L"殘差 = 觀測 − 配適":L"Residual = observed − fitted")<<L"\r\n"<<widen(line.sourceDatasetId)<<L" @ "<<widen(version);
+    return w.str();
+}
+
+bool IsPhaseDiagram(){
+    const auto& chart=PreviewDatasetChart();
+    auto& id=g_app.datasetBindingsCandidate.mainChart;
+    auto record=id?g_app.session.Datasets().Resolve(*id):nullptr;
+    return chart&&record&&record->revision==1&&!chart->filter&&!chart->grouping&&chart->operations.empty()
+        &&KineticChart::kind(chart->dataset)==3&&KineticChart::matches(chart->dataset,chart->mapping);
+}
 void UpdateCurrentChartCaption()
 {
     const int choice = ComboValue(g_app.chart, 0);
     const std::size_t index = choice >= 0 ? static_cast<std::size_t>(choice) : 0;
     const auto label = index < kStandaloneChartChoices.size()
         ? StandaloneChartChoiceLabel(kStandaloneChartChoices[index]) : L"";
-    SetWindowTextW(g_app.chartCurrent, label.data());
+    bool phase=index<kStandaloneChartChoices.size()&&kStandaloneChartChoices[index].chartType==int(ChartType::Line)&&IsPhaseDiagram();
+    const auto& current=PreviewDatasetChart();
+    if(!phase&&current&&index<kStandaloneChartChoices.size()&&kStandaloneChartChoices[index].chartType==int(ChartType::Line)&&
+        KineticChart::matches(current->dataset,current->mapping)&&!current->filter&&!current->grouping&&current->operations.empty()){
+        int kind=KineticChart::kind(current->dataset);
+        const wchar_t* names[]={L"Series · 級數",L"Signal · 訊號",L"Contour · 等值線",L"Vectors · 向量場",L"STFT · 時頻譜",L"Approximation · 近似",L"Observations · 觀測圖"};
+        if(kind>=4&&kind<=10){SetWindowTextW(g_app.chartCurrent,names[kind-4]);return;}
+    }
+    SetWindowTextW(g_app.chartCurrent,phase?(GetUILanguage()==UILanguage::TraditionalChinese?L"相圖 · T–P":L"Phase diagram"):label.data());
 }
 
 void OpenChartGallery()
@@ -420,10 +585,18 @@ void OpenChartGallery()
     const EditorState& state = PreviewState();
     (void)TryGetSupportedChartType(state.chartType, type);
     const auto& datasetState = PreviewDatasetChart();
+    auto route=Standalone::GalleryRoute::Chart;
+    auto revision=g_app.liveDocument.Revision();
     const auto selection = Standalone::ShowChartGallery(g_app.window,
         {type,state.polarStyle},datasetState ? &datasetState->dataset : nullptr,
         datasetState ? &datasetState->mapping : nullptr,
-        GetUILanguage() == UILanguage::TraditionalChinese);
+        GetUILanguage() == UILanguage::TraditionalChinese,&route);
+    if(route!=Standalone::GalleryRoute::Chart){
+        if(revision!=g_app.liveDocument.Revision()){SetStatus(L"Dataset changed. Reopen the gallery.",true);return;}
+        SendMessageW(g_app.window,WM_COMMAND,route==Standalone::GalleryRoute::SpatialData?IdPlotSpatial:
+            route==Standalone::GalleryRoute::Statistics?IdPlotStats:IdPlotTools,0);
+        return;
+    }
     if (!selection) return;
     const auto index = StandaloneChoiceIndex(selection->type, selection->subtype);
     if (!index)
@@ -739,6 +912,80 @@ void UpdateDocumentTitle()
     SetWindowTextW(g_app.window, title.c_str());
 }
 
+extern bool g_boardMode;
+static HMENU ScientificMenu(){
+    HMENU science=CreatePopupMenu();
+    AppendMenuW(science,MF_STRING,Scientific3D::MenuId,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"XYZ 資料、函數曲面與曲線…":L"XYZ data, function surfaces and curves…");
+    AppendMenuW(science,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(science,MF_STRING,Scientific3D::MotionMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"資料 → 三維動畫 · 選取列…":L"Data → 3D animation · Selected row…");
+    AppendMenuW(science,MF_STRING,Scientific3D::RestoreMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"資料／區域 → 回到 3D 編輯…":L"Data / region → Return to 3D editor…");
+    AppendMenuW(science,MF_STRING,Scientific3D::EmptySceneMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"三維科學工作區 · 空白場景":L"Scientific 3D Workspace · Empty scene");
+    AppendMenuW(science,MF_STRING,Scientific3D::GeometryMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"三維科學工作區 · 匯入模型與切片…":L"Scientific 3D Workspace · Import model and slices…");
+    AppendMenuW(science,MF_STRING,Scientific3D::ConstructMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"資料 → 幾何 · 已套用的三維研究…":L"Data → Geometry · Applied 3D study…");
+    AppendMenuW(science,MF_STRING,Scientific3D::OrthogonalMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"物理 XYZ → 正交平面投影與距離…":L"Physical XYZ → Orthogonal plane projections and distances…");
+    return science;
+}
+
+
+// Keep the native keyboard/menu loop and own only the presentation.
+struct ShellMenuStyle {
+    // Windows paints a COLOR_3DFACE seam just outside the client area, even
+    // with owner-drawn items. Match the header without changing non-client size.
+    static LRESULT CALLBACK edge(HWND window,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+        const LRESULT result=DefSubclassProc(window,msg,wp,lp);
+        const bool printing=msg==WM_PRINT&&(lp&PRF_NONCLIENT);
+        if(!printing&&msg!=WM_NCPAINT&&msg!=WM_NCACTIVATE)return result;
+        WINDOWINFO wi{sizeof(wi)};
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        if(!GetMenu(window)||IsIconic(window)||!GetWindowInfo(window,&wi)||
+           !SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)||
+           (contrast.dwFlags&HCF_HIGHCONTRASTON))return result;
+        RECT edge=wi.rcClient;
+        OffsetRect(&edge,-wi.rcWindow.left,-wi.rcWindow.top);
+        if(edge.top<1)return result;
+        edge.bottom=edge.top;
+        --edge.top;
+        HDC dc=printing?reinterpret_cast<HDC>(wp):GetWindowDC(window);
+        if(dc){
+            using namespace Workflow::WorkspaceUI::Current;
+            auto old=SetDCBrushColor(dc,Header);
+            FillRect(dc,&edge,HBRUSH(GetStockObject(DC_BRUSH)));
+            SetDCBrushColor(dc,old);
+            if(!printing)ReleaseDC(window,dc);
+        }
+        return result;
+    }
+    std::vector<std::unique_ptr<Workflow::WorkspaceUI::Native::MenuItem>> items;
+    HBRUSH brush{}; HFONT font{};
+    void clear(){
+        auto& entries=Workflow::WorkspaceUI::Native::menuItems;
+        for(auto& entry:items)std::erase(entries,entry.get());
+        items.clear();
+        if(brush)DeleteObject(brush);
+        if(font)DeleteObject(font);
+        brush=nullptr;font=nullptr;
+    }
+    void install(HWND window,HMENU menu){
+        namespace N=Workflow::WorkspaceUI::Native;
+        auto dpi=GetDpiForWindow(window);
+        brush=CreateSolidBrush(Workflow::WorkspaceUI::Current::Header);
+        font=CreateFontW(-MulDiv(14,dpi,96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        if(!brush||!font||!SetWindowSubclass(window,N::MenuProcedure,0xBA54,0))return;
+        SetWindowSubclass(window,edge,0xBA55,0);
+        MENUINFO info{sizeof(info),MIM_BACKGROUND|MIM_APPLYTOSUBMENUS};
+        info.hbrBack=brush;
+        SetMenuInfo(menu,&info);
+        N::PrepareMenu(menu,font,dpi,items,true);
+    }
+} shellMenuStyle;
 void RebuildApplicationMenu()
 {
     if (!g_app.window) return;
@@ -770,9 +1017,9 @@ void RebuildApplicationMenu()
     HMENU edit = CreatePopupMenu();
     if (edit)
     {
-        AppendMenuW(edit, MF_STRING, IdEditUndo, L"Undo\tCtrl+Z");
-        AppendMenuW(edit, MF_STRING, IdEditRedo, L"Redo\tCtrl+Y");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), L"Edit");
+        AppendMenuW(edit, MF_STRING, IdEditUndo, GetUILanguage()==UILanguage::TraditionalChinese?L"復原\tCtrl+Z":L"Undo\tCtrl+Z");
+        AppendMenuW(edit, MF_STRING, IdEditRedo, GetUILanguage()==UILanguage::TraditionalChinese?L"重做\tCtrl+Y":L"Redo\tCtrl+Y");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), GetUILanguage()==UILanguage::TraditionalChinese?L"編輯":L"Edit");
     }
     HMENU appearance=CreatePopupMenu();
     if(appearance) {
@@ -793,16 +1040,41 @@ void RebuildApplicationMenu()
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(appearance),zh?L"介面":L"Appearance");
     }
     HMENU modes=CreatePopupMenu();
-    AppendMenuW(modes,MF_STRING|(g_dataMode?0:MF_CHECKED),IdWorkspaceVisualization,L"Visualization / Main Editor");
-    AppendMenuW(modes,MF_STRING|(g_dataMode?MF_CHECKED:0),IdWorkspaceData,L"Data Workspace");
+    const bool twCharts=GetUILanguage()==UILanguage::TraditionalChinese;
+    AppendMenuW(modes,MF_STRING,IdPlotTools,twCharts?L"視覺化 → 科學製圖與計算…":L"Visualization → Scientific plots and calculations…");
+    AppendMenuW(modes,MF_STRING,IdPlotSpatial,twCharts?L"視覺化 → 主要圖表來源轉 XYZ…":L"Visualization → Main chart source to XYZ…");
+    AppendMenuW(modes,MF_SEPARATOR,0,nullptr);
+    HMENU science=ScientificMenu();
+    AppendMenuW(modes,MF_POPUP,reinterpret_cast<UINT_PTR>(science),GetUILanguage()==UILanguage::TraditionalChinese?L"視覺化 → 三維":L"Visualization → 3D");
+    AppendMenuW(modes,MF_STRING,IdScientificModels,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"資料 → 科學模型、非線性擬合與製圖…":L"Data → Scientific models, nonlinear fit and plots…");
+    AppendMenuW(modes,MF_STRING,Scientific3D::NumericalMenu,GetUILanguage()==UILanguage::TraditionalChinese?
+        L"數值模擬與時間軸…":L"Numerical simulation…");
+    AppendMenuW(modes,MF_STRING|(!g_dataMode&&!g_boardMode?MF_CHECKED:0),IdWorkspaceVisualization,twCharts?L"視覺化 · 圖表與動畫":L"Visualization · Charts and animation");
+    AppendMenuW(modes,MF_STRING|(g_dataMode&&!g_statsMode&&!g_boardMode?MF_CHECKED:0),IdWorkspaceData,twCharts?L"資料 · 匯入與整理":L"Data · Import and prepare");
+    const bool twModes=GetUILanguage()==UILanguage::TraditionalChinese;
+    AppendMenuW(modes,MF_STRING|(g_statsMode?MF_CHECKED:0),IdShellStatistics,twModes?L"統計 · 分析與診斷":L"Statistics · Analysis and diagnostics");
+    AppendMenuW(modes,MF_STRING|(g_boardMode?MF_CHECKED:0),IdShellDashboard,twModes?L"儀表板 · 多圖比較":L"Dashboard · Compare charts");
+    AppendMenuW(modes,MF_STRING,IdShellWorkflow,twModes?L"工作流":L"Workflow");
+    AppendMenuW(modes,MF_STRING,IdShellMindMap,twModes?L"心智圖":L"Mind Map");
     AppendMenuW(modes,MF_SEPARATOR,0,nullptr);
     AppendMenuW(modes,MF_STRING,40979,GetUILanguage()==UILanguage::TraditionalChinese?
         L"ICIA \u5ea7\u6a19\u63a2\u67e5\tF8":L"ICIA coordinate probe\tF8");
     AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(modes),
         GetUILanguage()==UILanguage::TraditionalChinese?L"\u5de5\u4f5c\u6a21\u5f0f":L"Workspace");
     HMENU previous = GetMenu(g_app.window);
-    SetMenu(g_app.window, menu);
-    if (previous) DestroyMenu(previous);
+    if(!SetMenu(g_app.window,menu)){DestroyMenu(menu);return;}
+    if(previous)DestroyMenu(previous);
+    shellMenuStyle.clear();
+    shellMenuStyle.install(g_app.window,menu);
+    if(auto dwm=GetModuleHandleW(L"dwmapi.dll")){
+        using Setter=HRESULT(WINAPI*)(HWND,DWORD,LPCVOID,DWORD);
+        if(auto setAttribute=reinterpret_cast<Setter>(GetProcAddress(dwm,"DwmSetWindowAttribute"))){
+            BOOL dark=Workflow::WorkspaceUI::Current::theme==Workflow::WorkspaceUI::ThemeMode::Dark;
+            setAttribute(g_app.window,20,&dark,sizeof(dark));
+            if(AssistantPane::host)setAttribute(AssistantPane::host,20,&dark,sizeof(dark));
+        }
+    }
     DrawMenuBar(g_app.window);
 }
 
@@ -829,8 +1101,22 @@ void Relocalize()
     for (std::size_t index = 0; index < g_app.navigation.size(); ++index)
         SetWindowTextW(g_app.navigation[index], GetString(navigation[index]).data());
     SetWindowTextW(g_app.navigation[0],GetUILanguage()==UILanguage::TraditionalChinese?L"\u8cc7\u6599\u7d81\u5b9a":L"Data Binding");
-    const std::array<const wchar_t*,6> modeEnglish{L"Data",L"Visualization",L"Statistics",L"Workflow \u2197",L"Dashboard",L"Mind Map \u2197"};
-    const std::array<const wchar_t*,6> modeChinese{L"\u8cc7\u6599",L"\u8996\u89ba\u5316",L"\u7d71\u8a08",L"\u5de5\u4f5c\u6d41 \u2197",L"\u5100\u8868\u677f",L"\u5fc3\u667a\u5716 \u2197"};
+    bool chineseShell=GetUILanguage()==UILanguage::TraditionalChinese;
+    SetWindowTextW(researchHelp,L"?");
+    const wchar_t* titles[]={chineseShell?L"本機研究工具":L"Local research tools",chineseShell?L"English":L"繁體中文",
+        Workflow::WorkspaceUI::Current::theme==Workflow::WorkspaceUI::ThemeMode::Dark?
+        (chineseShell?L"切換淺色":L"Light mode"):(chineseShell?L"切換深色":L"Dark mode")};
+    for(int i=0;i<3;i++){SetWindowTextW(aiTools[i],titles[i]);ShellHint(aiTools[i],titles[i]);}
+    AssistantPane::showText();
+    ShellHint(researchHelp,chineseShell?L"研究導覽 (F1)":L"Research Navigator (F1)");
+    ShellHint(g_shellModes[6],chineseShell?L"數學建模與模擬 · 建立模型":L"Mathematical Modeling & Simulation");
+    LabelPaperPreview();
+    const wchar_t* quickNames[]{chineseShell?L"科學圖表":L"Scientific tools",chineseShell?L"三維檢視":L"3D view",chineseShell?L"結果與歷史":L"Result history"};
+    for(int n=0;n<3;++n)SetWindowTextW(visualShortcuts[n],quickNames[n]);
+    ShellHint(visualMenu,chineseShell?L"視覺化 · 2D / 3D 與匯出":L"Visualization · 2D / 3D and export");
+    SetWindowTextW(visualMenu,chineseShell?L"視覺化工具…":L"Visual tools…");
+    const std::array<const wchar_t*,7> modeEnglish{L"Data",L"Visualization",L"Statistics",L"Workflow",L"Dashboard",L"Mind Map",L"Modeling"};
+    const std::array<const wchar_t*,7> modeChinese{L"\u8cc7\u6599",L"\u8996\u89ba\u5316",L"\u7d71\u8a08",L"\u5de5\u4f5c\u6d41",L"\u5100\u8868\u677f",L"\u5fc3\u667a\u5716 \u2197",L"數學建模"};
     for(std::size_t i=0;i<g_shellModes.size();++i)SetWindowTextW(g_shellModes[i],
         GetUILanguage()==UILanguage::TraditionalChinese?modeChinese[i]:modeEnglish[i]);
     SetWindowTextW(g_app.dataLabel, GetString(UIStringKey::NumericData).data());
@@ -1143,10 +1429,22 @@ void PopulateControls()
     g_app.synchronizingControls = true;
     SetComboValue(g_app.chart, static_cast<LPARAM>(
         StandaloneChartChoiceIndex(CurrentState())));
+    UpdateCurrentChartCaption();
     if (const auto& datasetState = PreviewDatasetChart())
     {
-        const auto text = Utf8AxisLabel(DataModel::FormatDatasetInspection(
+        auto text = Utf8AxisLabel(DataModel::FormatDatasetInspection(
             datasetState->dataset));
+        if(IsPhaseDiagram()&&CurrentState().chartType==int(ChartType::Line)){
+            bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+            auto& d=datasetState->dataset;
+            auto& op=d.lineage.front().transformationId;
+            std::wstring detail=zh?L"溫度 K · 壓力 Pa":L"Temperature K · Pressure Pa";
+            detail+=op.find("/log/")==op.find('/')?(zh?L" · 對數":L" · log"):(zh?L" · 線性":L" · linear");
+            std::map<std::string,size_t> counts;
+            for(auto& row:d.rows)if(row.cells.size()==3)++counts[row.cells[2].textValue];
+            for(auto& [name,count]:counts)detail+=L"\r\n"+Utf8AxisLabel(name)+L"  n = "+std::to_wstring(count);
+            text=detail+L"\r\n"+(zh?L"未定義相區為未知":L"Unspecified regions: unknown")+L"\r\n"+text;
+        }
         // WM_SETTEXT reformats the entire multiline edit, even when the
         // read-only sample is unchanged across inspector pages.
         if (GetWindowTextLengthW(g_app.data)!=static_cast<int>(text.size()) ||
@@ -1345,6 +1643,7 @@ bool ReadCurrentPage(EditorState& candidate, std::wstring& error)
     }
     case StandaloneInspectorPage::Analysis:
     {
+        if(!BoundModelReport().empty())return false;
         candidate.curveEnabled = SendMessageW(g_app.fitEnabled,
             BM_GETCHECK, 0, 0) == BST_CHECKED;
         candidate.curveModel = ComboValue(g_app.fitModel, 0);
@@ -1513,7 +1812,7 @@ static void ArmPreviewClock()
         ? USER_TIMER_MINIMUM : Application::PreviewWakeIntervalMilliseconds(rate),nullptr);
 }
 
-void PlayPreview()
+void PlayPreview(Application::TemporalPlaybackController::Motion direction=Application::TemporalPlaybackController::Motion::Forward)
 {
     if(g_app.timelineExpanded&&PreviewDashboard())
     {
@@ -1538,7 +1837,7 @@ void PlayPreview()
     if (!PresentPreviewCandidate(candidate, false)) return;
     g_app.playback.SetDuration(duration);
     g_app.playback.SetProgress(candidate.animationProgress / 100.0);
-    g_app.playback.Play();
+    g_app.playback.Play(direction);
     g_app.playbackStartTick = std::chrono::steady_clock::now();
     // The timer is a bounded presentation wake-up only.  Invalidations are
     // coalesced by Win32 and the latest preview snapshot wins.
@@ -1691,6 +1990,8 @@ DataModel::DatasetChartMapping DefaultRegistryMapping(
     }
     if(mapping.yColumnId.empty()&&!mapping.xColumnId.empty())
     {mapping.yColumnId=mapping.xColumnId;mapping.xColumnId.clear();}
+    if(KineticChart::kind(dataset)==2&&mapping.xColumnId=="S"&&mapping.yColumnId=="Fitted")
+        mapping.groupColumnId="I";
     return mapping;
 }
 
@@ -1718,7 +2019,8 @@ void OpenDatasetManager(std::string selected={})
             chart=*g_app.session.DatasetChart();
         else chart.mapping=DefaultRegistryMapping(record->dataset);
         chart.dataset=record->dataset;
-        mapped=ShowStandaloneDatasetChartDialog(g_app.window,chart,PreviewState().chartType);
+        const bool kinetic=record->revision==1&&KineticChart::matches(chart.dataset,chart.mapping);
+        mapped=ShowStandaloneDatasetChartDialog(g_app.window,chart,kinetic?int(ChartType::Line):PreviewState().chartType);
         if(!mapped)return;
     }
     if(revision!=g_app.liveDocument.Revision()){SetStatus(L"Document changed. Reopen Dataset binding.",true);return;}
@@ -1734,7 +2036,11 @@ void OpenDatasetManager(std::string selected={})
                 const auto* record=edited->registry.Resolve(
                     *edited->bindings.mainChart);
                 if(!record){error=L"Main Dataset binding is unresolved.";return false;}
-                if(mapped)candidate.singleChartDataset=*mapped;
+                if(mapped){
+                    candidate.singleChartDataset=*mapped;
+                    if(record->revision==1&&KineticChart::matches(mapped->dataset,mapped->mapping))
+                        candidate.singleChart.chartType=int(ChartType::Line);
+                }
                 else if(candidate.singleChartDataset)candidate.singleChartDataset->dataset=record->dataset;
             }
             return true;
@@ -1744,6 +2050,8 @@ void OpenDatasetManager(std::string selected={})
     if(!committed.Succeeded()){SetStatus(committed.error,true);return;}
     g_app.datasetCandidate=g_app.session.DatasetChart();
     g_app.datasetBindingsCandidate=g_app.session.DatasetBindings();
+    // Publish the committed chart type together with its new dataset mapping.
+    if(mapped)(void)g_app.outputSink.Present(CurrentState());
     if(g_dataMode && mapped)SwitchWorkspace(false);
     RequestPreviewPresentation(true);PopulateControls();
     SetStatus(GetUILanguage()==UILanguage::TraditionalChinese?
@@ -2001,8 +2309,13 @@ bool ConfirmUnsavedChanges()
 
 void CloseDocumentEditors()
 {
+    AssistantPane::clearDocument();
+    // Hidden pages retain renderer resources and references into the old registry.
+    Scientific3D::DisposeView();
     CloseMatrixEditor();
     CloseCompositeEditor();
+    Scientific3D::DisposeModel();
+    HideFlowTools();flowPage=nullptr;flowPausedPreview.reset();
     CloseWorkflowWindow();
     CloseFunctionEditor();
 }
@@ -2061,7 +2374,7 @@ void CheckProjectImages(Application::BasicSDocumentSnapshot& snapshot,bool autom
         for(size_t i=0;i<missing.size();++i)
             AppendMenuW(menu,MF_STRING,i+1,(std::to_wstring(i+1)+L"  "+missing[i]).c_str());
         POINT p{};GetCursorPos(&p);
-        auto n=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,g_app.window,nullptr);
+        auto n=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,g_app.window,nullptr);
         DestroyMenu(menu);
         if(!n)return;
         index=n-1;
@@ -2885,7 +3198,7 @@ void ChooseAxisTitleColor()
 void ShowControls(const std::vector<HWND>& visible)
 {
     g_app.visibleInspectorControls = visible;
-    const HWND all[]{g_app.dataLabel,g_app.data,g_app.importData,
+    const HWND all[]{g_app.modelReport,g_app.dataLabel,g_app.data,g_app.importData,
         g_app.importWorkflowDataset,
         g_app.xDataModeLabel,g_app.xDataMode,g_app.explicitXLabel,g_app.explicitX,
         g_app.valueModeLabel,g_app.valueMode,
@@ -2965,6 +3278,11 @@ void UpdateContext()
             g_app.axisTitleColor}); break;
     case StandaloneInspectorPage::Analysis:
     {
+        if(auto report=BoundModelReport();!report.empty()){
+            SetWindowTextW(g_app.modelReport,report.c_str());
+            ShowControls({g_app.modelReport,g_app.datasetOperations,g_app.statisticalInference});
+            break;
+        }
         std::vector<HWND> controls{g_app.fitLabel,g_app.fitEnabled,g_app.fitModel,
             g_app.fitModeLabel,g_app.fitMode,g_app.fitDegreeLabel,g_app.fitDegree,
             g_app.fitWindowLabel,g_app.fitWindow,g_app.curveEquation,
@@ -3066,18 +3384,59 @@ void ApplyInspectorViewport(const StandaloneInspectorChromeLayout& chrome,
 #include "DashboardPanel.inl"
 int LayoutShellModes(int width)
 {
-    const int gap=Scale(8),margin=Scale(12),row=Scale(34);
-    const int columns=(std::clamp)((width-margin*2+gap)/(Scale(140)+gap),1,6);
-    const int button=(std::max)(0,(width-margin*2-gap*(columns-1))/columns);
-    for(std::size_t i=0;i<g_shellModes.size();++i)
-        MoveWindow(g_shellModes[i],margin+int(i%columns)*(button+gap),margin+int(i/columns)*(row+gap),button,row,FALSE);
-    return margin*2+((6+columns-1)/columns)*(row+gap)-gap;
+    const int gap=Scale(6),margin=Scale(12),row=Scale(36);
+    const int cols=width>=Scale(1030)?7:4;
+    const int slot=(std::max)(1,(width-margin*2-4*(row+gap))/cols);
+    int i=0,x=margin;
+    for(int k:{0,2,6,1,4,3,5}){
+        if(i%cols==0)x=margin;
+        const int y=margin+i/cols*(row+gap);
+        // Reserve extra space for the split button and long English labels.
+        constexpr int extra[]{-32,35,-7,-5,-8,-4,21};
+        const int span=slot+(cols==7?Scale(extra[k]):0);
+        int w=span-gap;
+        MoveWindow(g_shellModes[k],x,y,w,row,FALSE);
+
+        x+=span;++i;
+    }
+    MoveWindow(researchHelp,width-margin-row,margin,row,row,FALSE);
+    for(int i=0;i<3;i++)MoveWindow(aiTools[i],width-margin-row-(3-i)*(row+gap),margin,row,row,FALSE);
+    return margin*2+(cols==7?row:2*row+gap);
 }
 void LayoutControls(int width, int height)
 {
     Board::Trace metrics("layout");
     UI_SAMPLE(layout);
     const int shellHeight=LayoutShellModes(width);
+    width-=AssistantPane::reserve(width,height,shellHeight);
+    if(ResearchNav::nav){
+        SetWindowPos(ResearchNav::nav,HWND_TOP,0,shellHeight,width,(std::max)(1,height-shellHeight),SWP_NOACTIVATE);
+        return;
+    }
+    if(flowPage){
+        int y=shellHeight+Scale(3),h=Scale(30);
+        for(int i=0;i<int(flowTools.size());++i){
+            int x=Scale(10)+i*(width-Scale(20))/int(flowTools.size());
+            SetWindowPos(flowTools[i],HWND_TOP,x,y,(width-Scale(20))/int(flowTools.size())-Scale(4),h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        }
+        y+=h+Scale(5);
+        SetWindowPos(flowPage,HWND_TOP,0,y,width,(std::max)(1,height-y),SWP_NOACTIVATE);
+        return;
+    }
+    bool visual=!ResearchNav::nav&&!Scientific3D::ModelPage()&&!Scientific3D::Mounted()&&!g_boardMode&&!g_dataMode;
+    ShowWindow(visualMenu,visual?SW_SHOWNA:SW_HIDE);
+    if(!visual){
+        for(auto quick:visualShortcuts)ShowWindow(quick,SW_HIDE);
+        ShowWindow(paperPreview,SW_HIDE);
+    }
+    if(auto page=Scientific3D::ModelPage()){
+        SetWindowPos(page,HWND_TOP,0,shellHeight,width,(std::max)(1,height-shellHeight),SWP_NOACTIVATE);
+        return;
+    }
+    if(auto page=Scientific3D::Mounted()){
+        SetWindowPos(page,ResearchNav::nav?ResearchNav::nav:HWND_TOP,0,shellHeight,width,(std::max)(1,height-shellHeight),SWP_NOACTIVATE);
+        return;
+    }
     if(g_dataMode && g_statsMode && g_statsWorkspace)
     {
         for(HWND child=GetWindow(g_app.window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
@@ -3140,6 +3499,13 @@ void LayoutControls(int width, int height)
         navY += Scale(Workflow::WorkspaceUI::Current::metrics.navigationHeight+8);
     }
 
+    navY+=Scale(12);
+    for(auto quick:visualShortcuts){
+        bool fits=navY+Scale(84)<height;
+        ShowWindow(quick,fits?SW_SHOWNA:SW_HIDE);
+        if(fits){Move(quick,leftX,navY,leftWidth,Scale(34));navY+=Scale(39);}
+    }
+    Move(visualMenu,leftX,navY,leftWidth,Scale(34));
     const int x = layout.right.left + Scale(14);
     const int inspectorWidth = layout.right.Width() - Scale(28);
     const int labelHeight = Scale(18);
@@ -3221,6 +3587,7 @@ void LayoutControls(int width, int height)
     y += controlHeight + gap;
     Move(g_app.statisticalInference,x,y,inspectorWidth,controlHeight);
     y += controlHeight + gap;
+    Move(g_app.modelReport,x,y,inspectorWidth,(std::max)(Scale(76),int(inspectorChrome.contentViewport.bottom)-y-Scale(10)));
     label(g_app.fitLabel);
     Move(g_app.fitEnabled,x,y,inspectorWidth,controlHeight); y += controlHeight + gap;
     Move(g_app.fitModel,x,y,inspectorWidth,Scale(128)); y += controlHeight + gap;
@@ -3293,6 +3660,12 @@ void LayoutControls(int width, int height)
     Move(g_app.apply,inspectorChrome.footer.left,inspectorChrome.footer.top,
         inspectorChrome.footer.Width(),inspectorChrome.footer.Height());
     }
+    if(visual){
+        const bool showPaper=Workflow::WorkspaceUI::Current::theme==Workflow::WorkspaceUI::ThemeMode::Dark&&
+            !PreviewDashboard() && g_app.preview.right-g_app.preview.left>=Scale(365);
+        Move(paperPreview,g_app.preview.right-Scale(264),g_app.preview.top-Scale(36),Scale(122),Scale(27));
+        ShowWindow(paperPreview,showPaper?SW_SHOWNA:SW_HIDE);
+    }
     Move(g_app.exportPng, g_app.preview.right-Scale(132),
         g_app.preview.top-Scale(36), Scale(132), Scale(27));
     Move(g_app.projectMenuButton, g_app.preview.left,
@@ -3303,7 +3676,7 @@ void LayoutControls(int width, int height)
         g_app.preview.top-Scale(36),Scale(108),Scale(27));
     Move(g_app.dashboardButton, g_app.preview.left+Scale(328),
         g_app.preview.top-Scale(36), Scale(104), Scale(27));
-    if(!g_boardMode)Move(g_app.timelineToggle,g_app.preview.left+Scale(440),
+    if(!g_boardMode)Move(g_app.timelineToggle,g_app.preview.right-Scale(236),
         g_app.preview.top-Scale(36),Scale(96),Scale(27));
     int timelineX=g_app.timelineRect.left+Scale(6);
     const auto timelineControl=[&](HWND controlValue,int controlWidth,int row)
@@ -3327,7 +3700,7 @@ void LayoutControls(int width, int height)
     if(!g_boardMode)ApplyInspectorViewport(inspectorChrome, layout.right.top + Scale(54));
     const bool inspectorVisible=!g_boardMode&&g_app.inspectorReveal.Current()>=0.999;
     if(!inspectorVisible)for(HWND control:g_app.visibleInspectorControls)ShowWindow(control,SW_HIDE);
-    ShowWindow(g_app.apply,inspectorVisible?SW_SHOW:SW_HIDE);ShowWindow(g_app.status,inspectorVisible?SW_SHOW:SW_HIDE);
+    ShowWindow(g_app.apply,inspectorVisible&&std::find(g_app.visibleInspectorControls.begin(),g_app.visibleInspectorControls.end(),g_app.modelReport)==g_app.visibleInspectorControls.end()?SW_SHOW:SW_HIDE);ShowWindow(g_app.status,inspectorVisible?SW_SHOW:SW_HIDE);
     for(HWND oldEntry:{g_app.workflowButton,g_app.mindMapButton,g_app.dashboardButton,g_app.projectMenuButton})ShowWindow(oldEntry,SW_HIDE);
     if(g_boardMode)Board::panel.Layout();
     RedrawWindow(g_app.window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
@@ -3420,7 +3793,7 @@ void SwitchWorkspace(bool dataMode,bool statistics)
         g_resumeEditorPlayback=false;
         SetFocus(g_editorFocus && IsWindowVisible(g_editorFocus)?g_editorFocus:g_app.navigation[static_cast<int>(g_app.page)]);
     }
-    g_shellIndicator.Retarget(g_statsMode?2.0:g_dataMode?0.0:1.0,Standalone::UIMotion::NowMilliseconds(),
+    g_shellIndicator.Retarget(g_statsMode?1.0:g_dataMode?0.0:3.0,Standalone::UIMotion::NowMilliseconds(),
         Standalone::UIMotion::Duration::Selection,Standalone::UIMotion::Easing::EaseInOut,
         Workflow::WorkspaceUI::Native::MotionPreference());
     if(g_shellIndicator.Active())SetTimer(g_app.window,3,15,nullptr);
@@ -3430,8 +3803,21 @@ void SwitchWorkspace(bool dataMode,bool statistics)
 
 void CreateControls()
 {
-    g_shellIndicator.Start(1,1,0,0,Standalone::UIMotion::Easing::Linear,Standalone::UIMotion::Preference::Disabled);
-    for(std::size_t i=0;i<g_shellModes.size();++i)g_shellModes[i]=AddControl(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,IdShellData+int(i));
+    g_shellIndicator.Start(3,3,0,0,Standalone::UIMotion::Easing::Linear,Standalone::UIMotion::Preference::Disabled);
+    for(std::size_t i=0;i<g_shellModes.size();++i)g_shellModes[i]=AddControl(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,i==6?IdModelStudio:IdShellData+int(i));
+    researchHelp=AddControl(L"BUTTON",L"Help  F1",BS_OWNERDRAW|WS_TABSTOP,IdResearchHelp);
+    visualMenu=AddControl(L"BUTTON",L"▾",BS_OWNERDRAW|WS_TABSTOP,IdVisualMenu);
+    paperPreview=AddControl(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,IdPaperPreview);
+    const int quickIds[]{IdPlotTools,Scientific3D::MenuId,IdResults};
+    for(int n=0;n<3;++n)visualShortcuts[n]=AddControl(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,quickIds[n]);
+    shellTip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP,0,0,0,0,g_app.window,nullptr,GetModuleHandleW(nullptr),nullptr);
+    ShellHint(g_shellModes[6],L"Mathematical Modeling & Simulation",true);
+
+    ShellHint(researchHelp,L"F1",true);ShellHint(visualMenu,L"2D / 3D",true);
+    for(int i=0;i<3;i++){
+        aiTools[i]=AddControl(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,AIStart+i);
+        ShellHint(aiTools[i],L"Basic_S",true);
+    }
     for (int index = 0; index < 5; ++index)
         g_app.navigation[index] = AddControl(L"BUTTON",L"",
             BS_OWNERDRAW | WS_TABSTOP, IdNavData + index);
@@ -3581,6 +3967,7 @@ void CreateControls()
     g_app.chartOptionLabel=AddLabel(L"",IdChartOptionLabel);
     g_app.axisTitleColorModeLabel=AddLabel(L"",IdAxisTitleColorModeLabel);
     g_app.axisTitleColorLabel=AddLabel(L"",IdAxisTitleColorLabel);
+    g_app.modelReport=AddControl(L"EDIT",L"",ES_MULTILINE|ES_READONLY|WS_VSCROLL|WS_TABSTOP,9201);
     g_app.fitLabel=AddLabel(L"",IdFitLabel);
     g_app.fitModeLabel=AddLabel(L"",IdFitModeLabel);
     g_app.fitDegreeLabel=AddLabel(L"",IdFitDegreeLabel);
@@ -3617,17 +4004,28 @@ void DrawOwnerButton(const DRAWITEMSTRUCT& item)
 {
     const bool navigation = item.CtlID >= IdNavData &&
         item.CtlID <= IdNavPresentation;
-    const bool shell=item.CtlID>=IdShellData && item.CtlID<=IdShellMindMap;
-    const bool selected = (navigation && static_cast<int>(g_app.page) ==
+    const bool shell=(item.CtlID>=IdShellData && item.CtlID<=IdShellModel)||item.CtlID==IdModelStudio;
+    const bool selected = (item.hwndItem==paperPreview&&paperColors)||(navigation && static_cast<int>(g_app.page) ==
         static_cast<int>(item.CtlID - IdNavData)) ||
-        (shell && item.CtlID==(g_boardMode?IdShellDashboard:g_statsMode?IdShellStatistics:g_dataMode?IdShellData:IdShellVisualization));
+        (shell && item.CtlID==(flowPage?IdShellWorkflow:Scientific3D::ModelPage()?IdModelStudio:g_boardMode?IdShellDashboard:g_statsMode?IdShellStatistics:g_dataMode?(IsWindowVisible(GetDlgItem(g_dataWorkspace,491))?IdModelStudio:IdShellData):IdShellVisualization));
     const bool pressed = (item.itemState & ODS_SELECTED) != 0;
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const COLORREF fillColor = pressed ? Pressed : selected ? Selected :
         !disabled&&GetPropW(item.hwndItem,L"BasicS.Hover")?Hover:ControlBackground;
-    Workflow::WorkspaceUI::Native::DrawRoundedSurface(item.hDC,item.rcItem,
-        GetDpiForWindow(item.hwndItem),fillColor,
-        selected||(item.itemState&ODS_FOCUS)?Accent:Workflow::WorkspaceUI::Current::ControlBorder);
+    const bool quick=std::find(visualShortcuts.begin(),visualShortcuts.end(),item.hwndItem)!=visualShortcuts.end();
+    const bool primary=item.hwndItem==g_app.exportPng||item.hwndItem==g_app.apply;
+    const bool flat=shell||navigation||quick||item.hwndItem==visualMenu||item.hwndItem==researchHelp;
+    const bool plainTab=flat&&!selected&&!pressed&&!GetPropW(item.hwndItem,L"BasicS.Hover");
+    if(!disabled&&!pressed&&(shell||navigation||primary)&& (selected||primary)){
+        ShellSurfaces::active(item.hDC,item.rcItem,GetDpiForWindow(item.hwndItem),
+            shell||item.hwndItem==g_app.exportPng?Background:Panel);
+    }else if(plainTab){
+        SetDCBrushColor(item.hDC,shell||item.hwndItem==researchHelp?Background:Panel);
+        FillRect(item.hDC,&item.rcItem,HBRUSH(GetStockObject(DC_BRUSH)));
+    }else Workflow::WorkspaceUI::Native::DrawRoundedSurface(item.hDC,item.rcItem,
+        GetDpiForWindow(item.hwndItem),primary&&!disabled&&!pressed?Selected:fillColor,
+        primary&&!disabled?Accent:flat?fillColor:(item.itemState&ODS_FOCUS)?Accent:Workflow::WorkspaceUI::Current::ControlBorder,
+        shell||item.hwndItem==researchHelp?Background:Panel);
     wchar_t caption[128]{};GetWindowTextW(item.hwndItem,caption,128);
     if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(item.hDC,&focus);}
     if(navigation) {
@@ -3637,11 +4035,14 @@ void DrawOwnerButton(const DRAWITEMSTRUCT& item)
         RECT indicator{item.rcItem.left,top,item.rcItem.left+Scale(3),top+Scale(Workflow::WorkspaceUI::Current::metrics.navigationHeight)};
         RECT clipped{};if(IntersectRect(&clipped,&indicator,&item.rcItem)){SetDCBrushColor(item.hDC,Workflow::WorkspaceUI::Current::Accent);FillRect(item.hDC,&clipped,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));}
     }
-    if(shell)
+    if(shell&&!Scientific3D::ModelPage())
     {
         RECT first{},second{},own{};GetWindowRect(g_shellModes[0],&first);GetWindowRect(g_shellModes[1],&second);GetWindowRect(item.hwndItem,&own);
-        const double value=g_boardMode?4.0:g_shellIndicator.Current();
-        const auto blend=[&](LONG a,LONG b){return static_cast<LONG>(a+(b-a)*value);};
+        const double value=flowPage?5.0:g_boardMode?4.0:g_dataMode&&!g_statsMode&&IsWindowVisible(GetDlgItem(g_dataWorkspace,491))?2.0:g_shellIndicator.Current();
+        const auto idx=static_cast<size_t>(std::clamp(value,0.,6.));
+        constexpr int order[]{0,2,6,1,4,3,5};
+        GetWindowRect(g_shellModes[order[idx]],&first);GetWindowRect(g_shellModes[order[(std::min)(idx+1,size_t(6))]],&second);
+        const auto blend=[&](LONG a,LONG b){return static_cast<LONG>(a+(b-a)*(value-idx));};
         RECT indicator{blend(first.left,second.left)-own.left+Scale(5),blend(first.bottom,second.bottom)-own.top-Scale(4),
             blend(first.right,second.right)-own.left-Scale(5),blend(first.bottom,second.bottom)-own.top-Scale(2)};
         RECT clipped{};if(IntersectRect(&clipped,&indicator,&item.rcItem))
@@ -3650,14 +4051,21 @@ void DrawOwnerButton(const DRAWITEMSTRUCT& item)
     RECT text=item.rcItem;text.left+=Scale(navigation?12:4);
     using Workflow::WorkspaceUI::Native::LineIcon;
     const bool workspace=item.CtlID==IdWorkflow||item.CtlID==IdMindMapButton||item.CtlID==IdDashboard;
-    if(navigation||workspace||shell) {
-        const std::array icons{LineIcon::Data,LineIcon::Chart,LineIcon::Analysis,LineIcon::Workflow,LineIcon::Dashboard,LineIcon::MindMap};
-        const auto icon=shell?icons[item.CtlID-IdShellData]:navigation?static_cast<LineIcon>(item.CtlID-IdNavData):
+    if(navigation||workspace||shell||quick) {
+        const std::array icons{LineIcon::Data,LineIcon::Chart,LineIcon::Analysis,LineIcon::Workflow,LineIcon::Dashboard,LineIcon::MindMap,LineIcon::Model};
+        const auto icon=quick?(item.CtlID==IdPlotTools?LineIcon::Model:item.CtlID==IdResults?LineIcon::Data:LineIcon::Dashboard):shell?icons[item.CtlID==IdModelStudio||item.CtlID==IdShellModel?6:item.CtlID-IdShellData]:navigation?static_cast<LineIcon>(item.CtlID-IdNavData):
             item.CtlID==IdWorkflow?LineIcon::Workflow:item.CtlID==IdMindMapButton?LineIcon::MindMap:LineIcon::Dashboard;
-        const int left=item.rcItem.left+Scale(10),top=(item.rcItem.top+item.rcItem.bottom-Scale(18))/2;
+        SIZE captionSize{};
+        if(shell){
+            auto font=HFONT(SendMessageW(g_app.navigation[0],WM_GETFONT,0,0));
+            auto old=font?SelectObject(item.hDC,font):nullptr;
+            GetTextExtentPoint32W(item.hDC,caption,int(wcslen(caption)),&captionSize);
+            if(old)SelectObject(item.hDC,old);
+        }
+        const int left=item.rcItem.left+(shell?std::max<int>(Scale(4),(item.rcItem.right-captionSize.cx-Scale(23))/2):Scale(10)),top=(item.rcItem.top+item.rcItem.bottom-Scale(18))/2;
         RECT area{left,top,left+Scale(18),top+Scale(18)};
         Workflow::WorkspaceUI::Native::DrawLineIcon(item.hDC,area,icon,disabled?Workflow::WorkspaceUI::Current::DisabledText:Text);
-        text.left=area.right+Scale(8);
+        text.left=area.right+Scale(shell?5:8);
     }
     if (item.CtlID == IdAxisTitleColor)
     {
@@ -3678,7 +4086,7 @@ void DrawOwnerButton(const DRAWITEMSTRUCT& item)
             ? StandaloneDarkTextRole::AxisTitleColorControl
             : StandaloneDarkTextRole::Button,
         !disabled),
-        (navigation?DT_LEFT:DT_CENTER)|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+        ((navigation||shell||quick)?DT_LEFT:DT_CENTER)|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
 }
 
 void DrawOwnerCombo(const DRAWITEMSTRUCT& item)
@@ -3923,6 +4331,17 @@ bool RenderStandaloneDatasetEndpoint(const EditorState& editor,
         surface,owner);
 }
 
+struct KineticPickState {
+    std::vector<KineticChart::Hit> hits;
+    std::string source;
+    uint64_t revision{};
+    int width{},height{};
+    std::optional<KineticChart::Model> regions;
+} kineticPick;
+struct PresentedField {
+    std::string source,column;
+    uint64_t revision{};
+} presentedField;
 bool RenderPreviewSurface(int width, int height,
     Workflow::TemporalEvaluationContext frameTime,
     std::optional<double> dataViewTransitionElapsedMilliseconds = std::nullopt,
@@ -3933,6 +4352,7 @@ bool RenderPreviewSurface(int width, int height,
     const auto rasterStart = std::chrono::steady_clock::now();
     (void)g_app.presentationGate.Consume();
     if(width<=0||height<=0)return false;
+    if(interactive){presentedField={};kineticPick.hits.clear();kineticPick.regions.reset();}
     g_app.backend.ResetProfile();
     const Application::DashboardState* dashboard=dashboardOverride;
     if(!dashboard&&!suppressDashboard)
@@ -3979,6 +4399,47 @@ bool RenderPreviewSurface(int width, int height,
     Board::previewRevision=0;
     g_app.backend.Clear(Workflow::WorkspaceUI::TypedRgbFromColorRef(Background));
     EditorState state = PreviewState();
+    if(!dashboard&&state.chartType==int(ChartType::Line)){
+        const auto& chart=PreviewDatasetChart();
+        const auto& id=g_app.datasetBindingsCandidate.mainChart;
+        auto record=id?g_app.session.Datasets().Resolve(*id):nullptr;
+        if(chart&&KineticChart::kind(chart->dataset)==3&&!IsPhaseDiagram()){
+            SetStatus(GetUILanguage()==UILanguage::TraditionalChinese?L"相圖需未修改的 T、P 與相界快照。請重新建立相圖。":L"Recreate the phase diagram from an unmodified T/P/boundary snapshot.",true);
+            return false;
+        }
+        if(chart&&record&&record->revision==1&&!chart->filter&&!chart->grouping&&chart->operations.empty()
+           &&KineticChart::matches(chart->dataset,chart->mapping)){
+            try{
+                if(KineticChart::kind(chart->dataset)>=6){
+                    if(record->dataset.lineage.size()!=1||chart->dataset.lineage.front().transformationId!=record->dataset.lineage.front().transformationId||chart->dataset.lineage.front().sourceDatasetId!=record->dataset.lineage.front().sourceDatasetId)
+                        throw std::invalid_argument("Scientific source changed. Rebind the chart.");
+                    double progress=state.animationEnabled?frameTime.normalizedProgress:1.;
+                    bool ok=g_app.backend.LoadOpaquePixels(width,height,Standalone::ScientificSnapshotPixels(*record,width,height,progress));
+                    if(ok&&interactive&&record->dataset.columns.size()>6&&record->dataset.lineage.front().transformationId.starts_with("PDE.")){
+                        auto selected=Numerical::Cartesian::selectTime(record->dataset.columns,progress);
+                        presentedField={id->value,record->dataset.columns.at(selected.column).id,g_app.liveDocument.Revision()};
+                    }
+                    if(ok&&interactive&&record->dataset.lineage.front().transformationId.starts_with("Frames.Grid.")){
+                        auto selected=ScientificData::Models::observationAt(record->dataset,2,progress);
+                        presentedField={id->value,record->dataset.columns.at(selected.column).id,g_app.liveDocument.Revision()};
+                    }
+                    return ok;
+                }
+                auto model=KineticChart::make(chart->dataset);
+                KineticPickState next{{},model.source,g_app.liveDocument.Revision(),width,height};
+                KineticChart::render(model,width,height,interactive&&Workflow::WorkspaceUI::Current::theme==Workflow::WorkspaceUI::ThemeMode::Dark,
+                    GetUILanguage()==UILanguage::TraditionalChinese,g_app.backend.MutablePixels(),interactive?&next.hits:nullptr,
+                    state.animationEnabled?frameTime.normalizedProgress:1.);
+                if(interactive&&model.tp&&std::any_of(model.groups.begin(),model.groups.end(),[](auto& g){return g.region;}))
+                    next.regions=std::move(model);
+                if(interactive)kineticPick=std::move(next);
+                return true;
+            }catch(const std::exception& e){
+                std::string msg=e.what();SetStatus(std::wstring(msg.begin(),msg.end()),true);
+                return false;
+            }
+        }
+    }
     if (state.animationEnabled)
         state.animationProgress = static_cast<int>(std::lround(
             std::clamp(frameTime.normalizedProgress, 0.0, 1.0) * 100.0));
@@ -4271,6 +4732,19 @@ bool RenderPreviewSurface(int width, int height,
         awaitingProjection=false;
         g_app.previewChartDirty=true;
     }
+    // Only the on-screen default chart paper follows the shell. Export receives
+    // the document colours, including when its dimensions match the preview.
+    const bool darkPaper=interactive && !paperColors && !dashboard && !state.backgroundImageEnabled &&
+        Workflow::WorkspaceUI::Current::theme==Workflow::WorkspaceUI::ThemeMode::Dark &&
+        state.backgroundColor==0xFFFFFF && state.backgroundOpacity==100 &&
+        (state.chartType==int(ChartType::Bar)||state.chartType==int(ChartType::Line));
+    static bool cachedDarkPaper=false;
+    if(darkPaper){
+        state.backgroundColor=Workflow::WorkspaceUI::TypedRgbFromColorRef(Panel);
+        if(!state.backgroundBorderColor)state.backgroundBorderColor=Workflow::WorkspaceUI::TypedRgbFromColorRef(Workflow::WorkspaceUI::Current::Border);
+        if(state.gridColor==0x808080)state.gridColor=Workflow::WorkspaceUI::TypedRgbFromColorRef(Workflow::WorkspaceUI::Current::ControlBorder);
+    }
+    if(cachedDarkPaper!=darkPaper){cachedDarkPaper=darkPaper;g_app.previewChartDirty=true;}
     if (g_app.previewChartDirty || g_app.previewChartWidth != width ||
         g_app.previewChartHeight != height)
     {
@@ -4820,17 +5294,31 @@ std::optional<std::filesystem::path> ChooseAnimationOutput(
             : std::nullopt;
     }
     wchar_t path[MAX_PATH]{};
-    wcscpy_s(path, format == Application::AnimationExportFormat::AnimatedGif
-        ? L"animation.gif" : L"animation.mp4");
+    // Require an explicit name. A stale picker location must never silently
+    // become an output just because an encoder was located beforehand.
     const wchar_t* filter = format == Application::AnimationExportFormat::AnimatedGif
         ? L"Animated GIF (*.gif)\0*.gif\0All files (*.*)\0*.*\0\0"
         : L"MP4 video (*.mp4)\0*.mp4\0All files (*.*)\0*.*\0\0";
     OPENFILENAMEW dialog{sizeof(dialog)}; dialog.hwndOwner=g_app.window;
     dialog.lpstrFilter=filter;dialog.lpstrFile=path;dialog.nMaxFile=MAX_PATH;
+    // Do not inherit the executable picker directory.
+    static std::wstring lastMovieFolder;
+    if(lastMovieFolder.empty()){
+        PWSTR folder{};
+        if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos,0,nullptr,&folder))){
+            lastMovieFolder=folder;CoTaskMemFree(folder);
+        }
+    }
+    if(!lastMovieFolder.empty()){
+        dialog.lpstrInitialDir=lastMovieFolder.c_str();
+        dialog.lpstrTitle=GetUILanguage()==UILanguage::TraditionalChinese?
+            L"選擇動畫輸出位置與檔名":L"Choose animation destination and file name";
+    }
     dialog.lpstrDefExt=format==Application::AnimationExportFormat::AnimatedGif
-        ? L"gif":L"mp4"; dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST;
-    return GetSaveFileNameW(&dialog) ? std::optional<std::filesystem::path>(path)
-        : std::nullopt;
+        ? L"gif":L"mp4"; dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    if(!GetSaveFileNameW(&dialog))return std::nullopt;
+    lastMovieFolder=std::filesystem::path(path).parent_path().wstring();
+    return std::filesystem::path(path);
 }
 
 std::optional<std::filesystem::path> ChooseFfmpegExecutable()
@@ -4839,7 +5327,7 @@ std::optional<std::filesystem::path> ChooseFfmpegExecutable()
     const wchar_t filter[]=L"FFmpeg executable (ffmpeg.exe)\0ffmpeg.exe\0Executable (*.exe)\0*.exe\0\0";
     OPENFILENAMEW dialog{sizeof(dialog)};dialog.hwndOwner=g_app.window;
     dialog.lpstrFilter=filter;dialog.lpstrFile=path;dialog.nMaxFile=MAX_PATH;
-    dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST;
+    dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
     return GetOpenFileNameW(&dialog) ? std::optional<std::filesystem::path>(path)
         : std::nullopt;
 }
@@ -4923,6 +5411,12 @@ void ExportAnimation(Application::AnimationExportFormat format,bool dashboardExp
     const Application::DashboardState* dashboard=dashboardExport&&availableDashboard
         ?&*availableDashboard:nullptr;
     if(dashboard){width=dashboard->width;height=dashboard->height;}
+    // Preview pixels follow the window, so odd sizes are common. Render the
+    // full chart at even dimensions for 4:2:0; do not crop or change the view.
+    else if(format==Application::AnimationExportFormat::Mp4H264&&width>0&&height>0){
+        width+=width%2;
+        height+=height%2;
+    }
     Application::AnimationExportRequest request;
     request.format=format;request.output=*output;request.width=width;
     request.height=height;request.fps=Application::ExportFrameRateValue(
@@ -6290,15 +6784,31 @@ Workflow::WorkspaceUI::Native::PaintBuffer mainPaintBuffer;
 Application::FramePerformanceProfiler chromeMotionProfile;
 std::chrono::steady_clock::time_point lastChromeUpdate{};
 
+// Use the existing top margin only. No bitmap allocation or animation timer.
+void PaintMenuTransition(HDC dc,const RECT& dirty){
+    const auto height=Scale(12);
+    if(dirty.top>=height||dirty.bottom<=0||!GetMenu(g_app.window))return;
+    using namespace Workflow::WorkspaceUI::Current;
+    const auto old=GetDCBrushColor(dc);
+    for(int y=0;y<height;++y){
+        RECT band{dirty.left,y,dirty.right,y+1};
+        const double t=double(y+1)/height;
+        SetDCBrushColor(dc,ShellSurfaces::mix(Header,Background,int(100*t*t*(3-2*t)+.5)));
+        FillRect(dc,&band,HBRUSH(GetStockObject(DC_BRUSH)));
+    }
+    SetDCBrushColor(dc,old);
+}
+
 void Paint(HWND window)
 {
     Board::Trace paintTrace("paint");
     UI_SAMPLE(paint);
-    if(g_dataMode)
+    if(flowPage||g_dataMode||Scientific3D::ModelPage())
     {
         PAINTSTRUCT paint{};const auto dc=BeginPaint(window,&paint);
         SetDCBrushColor(dc,Workflow::WorkspaceUI::Current::Background);
         FillRect(dc,&paint.rcPaint,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        PaintMenuTransition(dc,paint.rcPaint);
         EndPaint(window,&paint);return;
     }
     const auto presentationStart = std::chrono::steady_clock::now();
@@ -6322,11 +6832,18 @@ void Paint(HWND window)
     HBRUSH brush=CreateSolidBrush(Background);FillRect(dc,&client,brush);DeleteObject(brush);
     brush=CreateSolidBrush(Panel);FillRect(dc,&g_app.left,brush);FillRect(dc,&g_app.inspector,brush);DeleteObject(brush);
     RECT navigationTitle{g_app.left.left+Scale(12),g_app.left.top+Scale(15),g_app.left.right-Scale(8),g_app.left.top+Scale(39)};
-    DrawTextLine(dc,GetString(UIStringKey::Navigation).data(),navigationTitle,Text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    DrawTextLine(dc,g_boardMode?GetString(UIStringKey::Navigation).data():
+        GetUILanguage()==UILanguage::TraditionalChinese?L"圖表編輯":L"Chart editor",navigationTitle,Text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    if(!g_boardMode){
+        const int divider=g_app.left.top+Scale(52)+5*Scale(Workflow::WorkspaceUI::Current::metrics.navigationHeight+8)+Scale(2);
+        RECT separator{g_app.left.left+Scale(16),divider,g_app.left.right-Scale(16),divider+1};
+        SetDCBrushColor(dc,Workflow::WorkspaceUI::Current::ControlBorder);
+        FillRect(dc,&separator,HBRUSH(GetStockObject(DC_BRUSH)));
+    }
     RECT previewTitle{g_app.preview.left,g_app.preview.top-Scale(34),g_app.preview.right,g_app.preview.top-Scale(8)};
     DrawTextLine(dc,GetString(UIStringKey::Preview).data(),previewTitle,Text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
-    RECT inspectorTitle{g_app.inspector.left+Scale(14),Scale(15),g_app.inspector.right-Scale(12),Scale(39)};
-    DrawTextLine(dc,GetString(UIStringKey::Inspector).data(),inspectorTitle,Text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    RECT inspectorTitle{g_app.inspector.left+Scale(14),g_app.inspector.top+Scale(15),g_app.inspector.right-Scale(12),g_app.inspector.top+Scale(39)};
+    if(g_app.inspectorExpanded&&!g_boardMode)DrawTextLine(dc,GetString(UIStringKey::Inspector).data(),inspectorTitle,Text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     if(g_boardMode && (!PreviewDashboard() || PreviewDashboard()->cards.empty())){
         DrawTextLine(dc,GetUILanguage()==UILanguage::TraditionalChinese?L"\u9078\u64c7\u8cc7\u6599\u8207\u6b04\u4f4d\u914d\u5c0d":L"Select a dataset and quantitative pairs",g_app.preview,Text,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }else{
@@ -6337,6 +6854,7 @@ void Paint(HWND window)
     DrawStandaloneDatasetTabs(dc);
     DrawDashboardTimeline(dc);
     const auto bitBltStart = std::chrono::steady_clock::now();
+    PaintMenuTransition(dc,paint.rcPaint);
     if(buffered)BitBlt(target,paint.rcPaint.left,paint.rcPaint.top,
         paint.rcPaint.right-paint.rcPaint.left,paint.rcPaint.bottom-paint.rcPaint.top,
         dc,paint.rcPaint.left,paint.rcPaint.top,SRCCOPY);
@@ -6638,19 +7156,205 @@ bool IsLivePreviewNotification(UINT id, UINT notification) noexcept
     }
 }
 
+// An explicit Data destination also exits the embedded pad using its normal
+// Back path (cancels its preview and keeps a compatible draft in the cache).
+void ShowResearchData(){
+    SwitchWorkspace(true);
+    if(g_dataMode&&!g_statsMode&&IsWindowVisible(g_dataWorkspace))
+        if(auto pad=GetDlgItem(g_dataWorkspace,491))SendMessageW(pad,WM_COMMAND,500,0);
+}
+std::vector<HWND> spatialRestore;
+void RestoreChartControls(HWND window){
+    for(HWND control:spatialRestore)if(IsWindow(control)&&GetParent(control)==window)
+        ShowWindow(control,SW_SHOWNA);
+    spatialRestore.clear();
+    RECT r{};GetClientRect(window,&r);LayoutControls(r.right,r.bottom);
+    InvalidateRect(window,nullptr,FALSE);
+}
+void openGeometry(HWND window,int cmd,Scientific3D::Locate link){
+            std::string source;
+            auto study=g_app.session.DatasetBindings().scientific.study;
+            auto simulation=g_app.session.DatasetBindings().simulation;
+            if(link.source.empty())Standalone::SelectedStudyRow(g_dataWorkspace,link.source,link.revision,link.row);
+            link.reuse=cmd==Scientific3D::RestoreMenu;
+            if(cmd==Scientific3D::MaskMenu){link.mask=true;cmd=Scientific3D::StackMenu;}
+            if(cmd==Scientific3D::StackMenu)link.nextTool=cmd;
+            if(cmd==Scientific3D::EmptySceneMenu){link={};link.emptyScene=true;}
+            if(cmd==Scientific3D::MotionMenu){
+                if(link.source.empty()){
+                    MessageBoxW(window,L"Select a committed Data row (Time, X, Y, Z). / 請選取已套用資料列。",L"Basic_S",MB_OK);return;
+                }
+                link.motion=true;study={};study.type=1;study.source=link.source;study.revision=link.revision;
+            }
+            if(Scientific3D::OpenGeometry(window,g_app.liveDocument,g_app.session.Datasets(),GetUILanguage()==UILanguage::TraditionalChinese,source,(link.reuse||cmd==Scientific3D::StackMenu||cmd==Scientific3D::GeometryMenu)?nullptr:&study,simulation,link,cmd==Scientific3D::OrthogonalMenu)){
+                if(link.statistics){
+                    SwitchWorkspace(true,true);
+                    if(!Standalone::SelectStatisticsSource(g_statsWorkspace,link.source,link.revision))
+                        MessageBoxW(window,L"Source unavailable or analysis busy. / 來源已變更或分析執行中。",L"Basic_S",MB_OK);
+                    return;
+                }
+                SwitchWorkspace(true);
+                if(!source.empty()){
+                    Standalone::RefreshDataWorkspace(g_dataWorkspace);
+                    auto record=g_app.session.Datasets().Resolve({source});
+                    if(record&&!record->dataset.rows.empty())Standalone::LocateStudyRow(g_dataWorkspace,source,record->revision,record->dataset.rows[0].stableId);
+                }else if(!Standalone::LocateStudyRow(g_dataWorkspace,link.source,link.revision,link.row,link.motion))
+                    MessageBoxW(window,L"Cannot locate row. Check selection, draft and revision. / 請檢查選取、草稿與版本。",L"Basic_S",MB_OK);
+            }
+}
+#include "ResearchNavigator.inl"
+namespace AppearanceFade { void begin(HWND,int);void finish(HWND); }
+#include "AssistantPanel.inl"
+void AssistantPane::layout(){
+    RECT r{};GetClientRect(g_app.window,&r);
+    g_app.previewChartDirty=true;
+    LayoutControls(r.right,r.bottom);
+    InvalidateRect(g_app.window,nullptr,FALSE);
+}
+// A single client-only snapshot fades over the already updated native controls.
+// No desktop capture, file output, model requests or input interception.
+namespace AppearanceFade {
+HWND layer{};
+RECT original{};
+ULONGLONG start{};
+constexpr UINT_PTR timer=40247;
+HDC frame{};HBITMAP pixels{};HGDIOBJ previous{};
+void stop(HWND owner){
+    KillTimer(owner,timer);
+    if(auto old=std::exchange(layer,nullptr))DestroyWindow(old);
+    if(frame){SelectObject(frame,previous);DeleteDC(frame);DeleteObject(pixels);frame=nullptr;pixels=nullptr;}
+    RemovePropW(owner,L"BasicS.FadeOpacity");
+}
+bool allowed(){
+    BOOL enabled=TRUE;
+    return Workflow::WorkspaceUI::Native::MotionPreference()==Standalone::UIMotion::Preference::Normal&&
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0)&&enabled;
+}
+void checkBounds(HWND owner){
+    if(!layer)return;
+    RECT now{};GetClientRect(owner,&now);MapWindowPoints(owner,nullptr,(POINT*)&now,2);
+    if(IsIconic(owner)||!EqualRect(&now,&original))stop(owner);
+}
+void begin(HWND owner,int action){
+    stop(owner);
+    GetClientRect(owner,&original);MapWindowPoints(owner,nullptr,(POINT*)&original,2);
+    if(!IsWindowVisible(owner)||IsIconic(owner)||!allowed())return;
+    RECT r{};GetClientRect(owner,&r);
+    if(r.right<=0||r.bottom<=0||1LL*r.right*r.bottom>9000000)return;
+    HDC src=GetDC(owner);
+    if(!src)return;
+    auto mem=CreateCompatibleDC(src);
+    auto bmp=CreateCompatibleBitmap(src,r.right,r.bottom);
+    ReleaseDC(owner,src);
+    if(mem&&bmp){
+        auto saved=SelectObject(mem,bmp);
+        SetDCBrushColor(mem,Workflow::WorkspaceUI::Current::Background);
+        FillRect(mem,&r,(HBRUSH)GetStockObject(DC_BRUSH));
+        if(PrintWindow(owner,mem,PW_CLIENTONLY|2)){
+            // DX surfaces cannot always be captured by GDI. Fade just the header there.
+            if(Scientific3D::Mounted())r.bottom=(std::min)(r.bottom,LONG(Scale(48)));
+            layer=CreateWindowExW(WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",
+                WS_POPUP|WS_DISABLED,0,0,r.right,r.bottom,owner,nullptr,GetModuleHandleW(nullptr),nullptr);
+            POINT zero{};SIZE sz{r.right,r.bottom};BLENDFUNCTION blend{AC_SRC_OVER,0,255,0};
+            POINT origin{};ClientToScreen(owner,&origin);
+            if(layer&&UpdateLayeredWindow(layer,nullptr,&origin,&sz,mem,&zero,0,&blend,ULW_ALPHA)){
+                frame=mem;pixels=bmp;previous=saved;
+                static UINT_PTR serial=0;
+                SetPropW(owner,L"BasicS.FadeId",HANDLE(++serial));
+                SetPropW(owner,L"BasicS.FadeAction",HANDLE(UINT_PTR(action)));
+                SetPropW(owner,L"BasicS.FadeOpacity",HANDLE(255));
+                SetWindowPos(layer,HWND_TOP,0,0,0,0,SWP_SHOWWINDOW|SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE);
+                return;
+            }
+            else stop(owner);
+        }
+        SelectObject(mem,saved);
+    }
+    if(bmp)DeleteObject(bmp);
+    if(mem)DeleteDC(mem);
+}
+void finish(HWND owner){
+    checkBounds(owner);
+    if(!layer)return;
+    SetWindowPos(layer,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+    start=GetTickCount64();
+    if(!SetTimer(owner,timer,16,nullptr))stop(owner);
+}
+void tick(HWND owner){
+    double u=(GetTickCount64()-start)/195.;
+    if(!layer||u>=1||!IsWindowVisible(owner)){stop(owner);return;}
+    BLENDFUNCTION blend{AC_SRC_OVER,0,BYTE(255*(1-u*u*(3-2*u))),0};
+    POINT zero{};
+    if(!UpdateLayeredWindow(layer,nullptr,nullptr,nullptr,frame,&zero,0,&blend,ULW_ALPHA))stop(owner);
+    else SetPropW(owner,L"BasicS.FadeOpacity",HANDLE(UINT_PTR(blend.SourceConstantAlpha)));
+}
+}
+ULONGLONG toolStart{};
+void AnimateTools(){
+    if(Workflow::WorkspaceUI::Native::MotionPreference()==Standalone::UIMotion::Preference::Normal&&
+       SetTimer(g_app.window,40244,16,nullptr))toolStart=GetTickCount64();
+    else toolStart=0;
+}
+void DrawGlobalTool(const DRAWITEMSTRUCT& d){
+    using namespace Workflow::WorkspaceUI::Current;
+    RECT r=d.rcItem;auto dc=d.hDC;
+    const int id=d.CtlID-AIStart,x=r.right/2,y=r.bottom/2;
+    COLORREF bg=(d.itemState&ODS_SELECTED)?Pressed:GetPropW(d.hwndItem,L"BasicS.Hover")?Hover:
+        id==0&&IsWindowVisible(AssistantPane::panel)?Selected:Background;
+    int save=SaveDC(dc);
+    SetDCBrushColor(dc,bg);FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
+    bool dark=theme==Workflow::WorkspaceUI::ThemeMode::Dark;
+    COLORREF ink=id==2?(dark?RGB(196,182,255):RGB(186,100,12)):Accent;
+    double t=toolStart?(std::min)(1.,(GetTickCount64()-toolStart)/220.):1.;
+    auto blend=[&](COLORREF target){
+        auto channel=[&](int a,int b){return int(a+(b-a)*(.55+.45*t*(2-t)));};
+        return RGB(channel(GetRValue(bg),GetRValue(target)),channel(GetGValue(bg),GetGValue(target)),channel(GetBValue(bg),GetBValue(target)));
+    };
+    ink=blend(ink);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,blend(Text));
+    SelectObject(dc,GetStockObject(NULL_PEN));SelectObject(dc,GetStockObject(DC_BRUSH));SetDCBrushColor(dc,ink);
+    if(id==0){
+        auto star=[&](int a,int b,int h){
+            int m=h/3;POINT p[]={{a,b-h},{a+m,b-m},{a+h,b},{a+m,b+m},{a,b+h},{a-m,b+m},{a-h,b},{a-m,b-m}};
+            Polygon(dc,p,8);
+        };
+        star(x-Scale(2),y+Scale(2),Scale(10));star(x+Scale(7),y-Scale(6),Scale(5));
+    }else if(id==1)DrawTextW(dc,GetUILanguage()==UILanguage::English?L"A文":L"文A",-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+    else{
+        int h=Scale(dark?10:6);
+        Ellipse(dc,x-h,y-h,x+h,y+h);
+        if(dark){SetDCBrushColor(dc,bg);Ellipse(dc,x-h/2,y-h-h/2,x+h+h/2,y+h/2);}
+        else for(int i=0;i<8;i++){int a=x+int(Scale(10)*cos(i*.78539816)),b=y+int(Scale(10)*sin(i*.78539816)),k=Scale(2);Ellipse(dc,a-k,b-k,a+k,b+k);}
+    }
+    if(d.itemState&ODS_FOCUS)DrawFocusRect(dc,&r);
+    RestoreDC(dc,save);
+}
 LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
 {
+    struct PageMotion {
+        HWND owner;
+        ~PageMotion(){if(owner&&IsWindow(owner))AppearanceFade::finish(owner);}
+    } motion{};
+    if(message==WM_COMMAND&&HIWORD(wParam)==BN_CLICKED){
+        const int action=LOWORD(wParam);
+        if((action>=IdShellData&&action<=IdShellDashboard)||action==IdModelStudio||
+            action==IdResearchHelp||action==AIStart||action==IdInspectorToggle||action==IdTimelineToggle){
+            motion.owner=window;AppearanceFade::begin(window,LOWORD(wParam));
+        }
+    }
     switch(message)
     {
     case WM_CREATE:g_app.window=window;g_app.inspectorReveal.Start(1,1,0,0,Standalone::UIMotion::Easing::Linear,Standalone::UIMotion::Preference::Disabled);CreateControls();return 0;
     case WM_ERASEBKGND:return 1;
+    case WM_MOVE:AppearanceFade::checkBounds(window);break;
     case WM_ENTERSIZEMOVE:Board::interactiveResize=true;break;
     case WM_EXITSIZEMOVE:
         Board::interactiveResize=false;
         if(g_boardMode)InvalidateRect(window,&g_app.preview,FALSE);
         break;
-    case WM_SIZE:if(wParam!=SIZE_MINIMIZED){g_app.previewChartDirty=true;LayoutControls(LOWORD(lParam),HIWORD(lParam));InvalidateRect(window,nullptr,FALSE);}return 0;
+    case WM_SIZE:AppearanceFade::checkBounds(window);if(wParam!=SIZE_MINIMIZED){g_app.previewChartDirty=true;LayoutControls(LOWORD(lParam),HIWORD(lParam));InvalidateRect(window,nullptr,FALSE);}return 0;
     case WM_DPICHANGED:
+        RebuildApplicationMenu();
         if(const RECT* suggested=reinterpret_cast<const RECT*>(lParam))
             SetWindowPos(window,nullptr,suggested->left,suggested->top,
                 suggested->right-suggested->left,suggested->bottom-suggested->top,
@@ -6660,6 +7364,94 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
         EnableMenuItem(reinterpret_cast<HMENU>(wParam),40980,MF_BYCOMMAND|((g_dataMode||g_statsMode)?MF_GRAYED:MF_ENABLED));
         break;
     case WM_COMMAND:
+        if(ResearchNav::nav&&LOWORD(wParam)!=IdResearchHelp&&(!lParam||IsShellModeControl(HWND(lParam))))
+            ResearchNav::dismiss();
+        if(LOWORD(wParam)>=IdThemeDark&&LOWORD(wParam)<=IdMotionDisabled) {
+            using namespace Workflow::WorkspaceUI;
+            const int id=LOWORD(wParam);
+            if(id==IdThemeDark||id==IdThemeLight)AppearanceFade::begin(window,LOWORD(wParam));else AppearanceFade::stop(window);
+            if(id==IdThemeDark||id==IdThemeLight)Current::SetTheme(id==IdThemeLight?ThemeMode::Light:ThemeMode::Dark);
+            else if(id==IdDensityComfortable||id==IdDensityCompact)Current::SetDensity(id==IdDensityCompact?Density::Compact:Density::Comfortable);
+            else Native::motion=static_cast<Standalone::UIMotion::Preference>(id-IdMotionNormal);
+            AnimateTools();Native::RefreshThreadWindows();RebuildApplicationMenu();Relocalize();AppearanceFade::finish(window);return 0;
+        }
+        if(LOWORD(wParam)==AIStart){
+            if(!lParam&&IsWindowVisible(AssistantPane::panel))SetFocus(AssistantPane::ui[AssistantPane::tab==0?7:AssistantPane::tab==1?10:19]);
+            else AssistantPane::open();
+            return 0;
+        }
+        if(LOWORD(wParam)==AIStart+1){
+            AppearanceFade::begin(window,LOWORD(wParam));
+            bool chinese=GetUILanguage()!=UILanguage::TraditionalChinese;
+            SetUILanguage(chinese?UILanguage::TraditionalChinese:UILanguage::English);
+            SendMessageW(g_app.language,CB_SETCURSEL,chinese?1:0,0);
+            AnimateTools();Relocalize();AssistantPane::layout();AppearanceFade::finish(window);return 0;
+        }
+        if(LOWORD(wParam)==AIStart+2){
+            using namespace Workflow::WorkspaceUI;
+            SendMessageW(window,WM_COMMAND,Current::theme==ThemeMode::Dark?IdThemeLight:IdThemeDark,0);
+            return 0;
+        }
+        if(LOWORD(wParam)>=flowStart&&LOWORD(wParam)<flowStart+flowTools.size()){
+            const int i=LOWORD(wParam)-flowStart;
+            if(i==8){
+                if(flowPage&&HWND(lParam)==flowTools[i]&&HIWORD(wParam)==BN_CLICKED)
+                    ShowStudyModules(window,flowPage,flowTools[i]);
+                return 0;
+            }
+            if(flowPage&&HWND(lParam)==flowTools[i]&&HIWORD(wParam)==BN_CLICKED)
+                SendMessageW(window,WM_COMMAND,flowRoutes[i],0);
+            return 0;
+        }
+        if(LOWORD(wParam)==IdLeaveFlow&&(!flowPage||HWND(lParam)!=flowPage))return 0;
+        if(flowPage&&(LOWORD(wParam)==IdEditUndo||LOWORD(wParam)==IdEditRedo)){
+            RouteEmbeddedWorkflowHistory(flowPage,LOWORD(wParam)==IdEditRedo);
+            return 0;
+        }
+        if(flowPage&&LOWORD(wParam)!=IdResearchHelp&&
+            (LOWORD(wParam)==IdLeaveFlow||!lParam||IsShellModeControl(HWND(lParam)))){
+            if(LOWORD(wParam)==IdWorkflow||LOWORD(wParam)==IdShellWorkflow){SetFocus(flowPage);return 0;}
+            HideFlowTools();ShowWindow(flowPage,SW_HIDE);
+            flowPage=nullptr;
+            RestoreChartControls(window);
+            if(flowPausedPreview&&*flowPausedPreview==g_app.liveDocument.Revision()){
+                g_app.playback.Play();g_app.playbackStartTick=std::chrono::steady_clock::now();
+                ArmPreviewClock();
+            }
+            flowPausedPreview.reset();
+            SetFocus(window);
+            for(auto button:g_shellModes)InvalidateRect(button,nullptr,FALSE);
+            if(LOWORD(wParam)==IdLeaveFlow)return 0;
+        }
+        if(LOWORD(wParam)==Scientific3D::FinishModel&&
+           (!lParam||HWND(lParam)!=Scientific3D::ModelPage()))return 0;
+        if(auto model=Scientific3D::ModelPage()){
+            const int cmd=LOWORD(wParam);
+            if(cmd==IdModelStudio||cmd==Scientific3D::NumericalMenu){SetFocus(GetDlgItem(model,10));return 0;}
+            if(cmd!=IdModelMenu&&cmd!=IdResearchHelp&&(cmd==Scientific3D::FinishModel||!lParam||IsShellModeControl(HWND(lParam)))){
+                auto run=g_app.session.DatasetBindings().simulation;
+                uint64_t motionRow{};
+                bool saved=Scientific3D::LeaveModel(run,motionRow);
+                RestoreChartControls(window);
+                SetFocus(window);
+                if(saved){
+                    g_app.datasetBindingsCandidate.simulation=run;
+                    ShowResearchData();
+                    Standalone::RefreshDataWorkspace(g_dataWorkspace);
+                    if(!Standalone::LocateStudyRow(g_dataWorkspace,run.id,run.revision,motionRow?motionRow:1))
+                        SetStatus(GetUILanguage()==UILanguage::TraditionalChinese?L"模擬已儲存，請在資料集清單選取。":L"Simulation saved. Select it in Data.");
+                    else if(motionRow)openGeometry(window,Scientific3D::MotionMenu,{run.id,run.revision,motionRow,true});
+                }
+                if(cmd==Scientific3D::FinishModel)return 0;
+            }
+        }
+        if(Scientific3D::Mounted()&&LOWORD(wParam)!=Scientific3D::FinishView&&
+           LOWORD(wParam)!=IdVisualMenu&&LOWORD(wParam)!=IdResearchHelp&&
+           (!lParam||IsShellModeControl(HWND(lParam)))){
+            Scientific3D::Suspend();
+            RestoreChartControls(window);
+            SetFocus(window);
+        }
         if(g_boardMode && Board::panel.pendingPage && LOWORD(wParam)!=Board::Cards){
             if(LOWORD(wParam)==40980 || LOWORD(wParam)==40979){
                 SetStatus(L"Wait for the selected page to load.",true);return 0;
@@ -6687,28 +7479,269 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
         if(LOWORD(wParam)>=IdProjectNew && LOWORD(wParam)<=IdProjectSaveAs &&
             !Standalone::CanChangeDataWorkspaceProject(g_dataWorkspace))
         {SwitchWorkspace(true);return 0;}
-        if(LOWORD(wParam)>=IdShellData && LOWORD(wParam)<=IdShellMindMap)
+        if(LOWORD(wParam)==IdPlotTools||LOWORD(wParam)==IdPlotStats){
+            bool stats=LOWORD(wParam)==IdPlotStats;
+            auto id=g_app.session.DatasetBindings().mainChart;
+            if(g_boardMode)LeaveBoard();
+            SwitchWorkspace(true,stats);
+            auto host=stats?g_statsWorkspace:g_dataWorkspace;
+            if(!host||!IsWindowVisible(host))return 0;
+            if(id){
+                auto r=g_app.session.Datasets().Resolve(*id);
+                if(!r||!(stats?Standalone::SelectStatisticsSource(host,id->value,r->revision):
+                              Standalone::SelectDataSource(host,id->value,r->revision))){
+                    MessageBoxW(window,GetUILanguage()==UILanguage::TraditionalChinese?
+                        L"無法安全切換至主圖來源。請檢查資料版本、草稿及選取。":
+                        L"Cannot safely select the main source. Check revision, drafts and selection.",L"Basic_S",MB_ICONWARNING);
+                    return 0;
+                }
+            }
+            if(!stats)SendMessageW(host,WM_COMMAND,530,0);
+            return 0;
+        }
+        if(LOWORD(wParam)==IdResearchHelp){ResearchNav::open(window);return 0;}
+        if(LOWORD(wParam)==IdModelMenu){
+            bool tw=GetUILanguage()==UILanguage::TraditionalChinese;
+            HMENU menu=CreatePopupMenu();
+            if(!menu)return 0;
+            AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tw?L"數學建模與模擬":L"Mathematical Modeling & Simulation");
+            AppendMenuW(menu,MF_STRING,IdShellModel,tw?L"函數與方程式 · 數學編輯器":L"Functions and equations · Math Pad");
+            AppendMenuW(menu,MF_STRING,IdModelLibrary,tw?L"微積分與向量分析 · 科學工具庫…":L"Calculus and fields · Scientific tools…");
+            AppendMenuW(menu,MF_STRING,Scientific3D::NumericalMenu,tw?L"動態系統 · ODE 與模擬採樣…":L"Dynamics · ODE and simulation…");
+            AppendMenuW(menu,MF_STRING|MF_GRAYED,0,tw?L"機率與隨機模型 · 規劃中":L"Stochastic models · Planned");
+            AppendMenuW(menu,MF_STRING,IdCompareFit,tw?L"比較模型 · 線性與指數":L"Compare models · Linear vs exponential");
+            AppendMenuW(menu,MF_STRING,IdExploreFit,tw?L"參數探索 · RMSE 熱圖":L"Parameter scan · RMSE grid");
+            AppendMenuW(menu,MF_STRING,IdScientificModels,tw?L"領域模型 · 酵素與藥物動力學…":L"Domain models · Enzyme kinetics and PK…");
+            RECT anchor{};GetWindowRect(Scientific3D::ModelPage()?GetDlgItem(Scientific3D::ModelPage(),47):g_shellModes[6],&anchor);
+            int cmd=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,anchor.left,anchor.bottom,0,window,nullptr);
+            DestroyMenu(menu);
+            if(cmd)PostMessageW(window,WM_COMMAND,cmd,0);
+            return 0;
+        }
+        if(LOWORD(wParam)==IdModelLibrary||LOWORD(wParam)==IdCompareFit||LOWORD(wParam)==IdExploreFit){
+            ShowResearchData();
+            if(g_dataMode&&!g_statsMode&&IsWindowVisible(g_dataWorkspace))SendMessageW(g_dataWorkspace,WM_COMMAND,LOWORD(wParam)==IdCompareFit?585:LOWORD(wParam)==IdExploreFit?586:530,0);
+            return 0;
+        }
+        if(LOWORD(wParam)==IdShellModel){
+            SwitchWorkspace(true);
+            if(g_dataMode&&!g_statsMode&&IsWindowVisible(g_dataWorkspace))
+                SendMessageW(g_dataWorkspace,WM_COMMAND,490,0);
+            return 0;
+        }
+        if(g_boardMode&&LOWORD(wParam)==IdOriginal){
+            const auto& cards=g_app.datasetBindingsCandidate.dashboardCards;
+            if(g_app.selectedDashboardCards.size()==1){
+                auto it=cards.find(g_app.selectedDashboardCards.front());
+                if(it!=cards.end()){
+                    // Leaving the board may invalidate candidate iterators. Navigation
+                    // must not rebind the main chart or create a document edit.
+                    const auto id=it->second;
+                    if(auto r=g_app.session.Datasets().Resolve(id)){
+                        const auto revision=r->revision;
+                        ShowResearchData();
+                        if(!g_dataMode||g_statsMode||!IsWindowVisible(g_dataWorkspace)||
+                           !Standalone::SelectDataSource(g_dataWorkspace,id.value,revision)){
+                            MessageBoxW(window,GetUILanguage()==UILanguage::TraditionalChinese?
+                                L"無法安全開啟圖卡來源。請檢查資料版本、草稿及選取。":
+                                L"Cannot open the card source safely. Check revision, drafts and selection.",
+                                L"Basic_S",MB_ICONWARNING);
+                        }
+                        return 0;
+                    }
+                }
+            }
+            SetStatus(GetUILanguage()==UILanguage::TraditionalChinese?L"請選擇一張有有效資料來源的圖卡":L"Select one card with a valid source.",true);
+            return 0;
+        }
+        if(LOWORD(wParam)>=IdResults&&LOWORD(wParam)<=IdCompatibility){
+            ShowResearchData();
+            if(g_dataMode&&!g_statsMode&&IsWindowVisible(g_dataWorkspace))
+                SendMessageW(g_dataWorkspace,WM_COMMAND,576+LOWORD(wParam)-IdResults,0);
+            return 0;
+        }
+        if(LOWORD(wParam)>=IdReverse&&LOWORD(wParam)<=IdPingChart){
+            using Motion=Application::TemporalPlaybackController::Motion;
+            SwitchWorkspace(false);
+            PlayPreview(LOWORD(wParam)==IdReverse?Motion::Reverse:LOWORD(wParam)==IdLoopChart?Motion::Loop:Motion::PingPong);
+            return 0;
+        }
+        if(LOWORD(wParam)==IdVisualMenu){
+            bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+            auto menu=CreatePopupMenu();
+            AppendMenuW(menu,MF_STRING,IdShellVisualization,zh?L"二維資料視覺化":L"2D data visualization");
+            AppendMenuW(menu,MF_STRING,IdPlotStats,zh?L"統計圖表…":L"Statistical charts…");
+            AppendMenuW(menu,MF_STRING,Scientific3D::NumericalMenu,zh?L"時空場與數值模擬…":L"Fields and numerical simulation…");
+            AppendMenuW(menu,MF_STRING,Scientific3D::MenuId,zh?L"3D 檢視 · 返回場景":L"3D view · Resume scene");
+            AppendMenuW(menu,MF_POPUP,(UINT_PTR)ScientificMenu(),zh?L"3D 場景與切片":L"3D scene and slices");
+            AppendMenuW(menu,MF_STRING,IdPlotSpatial,zh?L"目前主圖 → 3D 資料":L"Current chart → 3D data");
+            AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+            AppendMenuW(menu,MF_STRING,IdResults,zh?L"研究結果與歷史…":L"Research results and history…");
+            AppendMenuW(menu,MF_STRING,IdOriginal,g_boardMode?(zh?L"圖卡 → 綁定資料集":L"Card → bound dataset"):
+                (zh?L"目前結果 → 來源資料":L"Selected result → source data"));
+            AppendMenuW(menu,MF_STRING,IdRecalculate,zh?L"從來源重新計算快照…":L"Recalculate snapshot from source…");
+            AppendMenuW(menu,MF_STRING,IdCompatibility,zh?L"資料與圖表相容性…":L"Dataset and chart compatibility…");
+            AppendMenuW(menu,MF_STRING,IdPlotTools,zh?L"科學工具庫":L"Scientific tools");
+            AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+            AppendMenuW(menu,MF_STRING,IdNavAnimation,zh?L"主圖動畫與時間軸":L"Chart animation and timeline");
+            AppendMenuW(menu,MF_STRING,IdReverse,zh?L"主圖預覽 · 反向播放":L"Chart preview · Reverse");
+            AppendMenuW(menu,MF_STRING,IdLoopChart,zh?L"主圖預覽 · 循環":L"Chart preview · Loop");
+            AppendMenuW(menu,MF_STRING,IdPingChart,zh?L"主圖預覽 · 往返":L"Chart preview · Ping-pong");
+            AppendMenuW(menu,MF_STRING,IdExportPng,zh?L"主圖匯出…":L"Export chart…");
+            RECT r{};GetWindowRect(visualMenu,&r);
+            auto action=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,window,nullptr);
+            DestroyMenu(menu);
+            if(action==IdNavAnimation||action==IdExportPng)SwitchWorkspace(false);
+            if(action)SendMessageW(window,WM_COMMAND,action,0);
+            return 0;
+        }
+        if(LOWORD(wParam)==IdScientificModels){
+            if(g_boardMode)LeaveBoard();
+            SwitchWorkspace(true);
+            if(g_dataWorkspace&&IsWindowVisible(g_dataWorkspace))
+                SendMessageW(g_dataWorkspace,WM_COMMAND,528,0);
+            return 0;
+        }
+        if(LOWORD(wParam)>=IdShellData && LOWORD(wParam)<=IdShellScientific)
         {
             switch(LOWORD(wParam))
             {
-            case IdShellData:SwitchWorkspace(true);break;
+            case IdShellData:ShowResearchData();break;
             case IdShellStatistics:SwitchWorkspace(true,true);break;
             case IdShellVisualization:SwitchWorkspace(false);break;
             case IdShellWorkflow:SendMessageW(window,WM_COMMAND,IdWorkflow,0);break;
             case IdShellDashboard:EnterBoard();break;
+            case IdShellScientific:{
+                RECT r{};GetWindowRect(visualMenu,&r);
+                auto menu=ScientificMenu();
+                auto action=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,window,nullptr);
+                DestroyMenu(menu);
+                if(action)SendMessageW(window,WM_COMMAND,action,0);
+                break;
+            }
             case IdShellMindMap:SendMessageW(window,WM_COMMAND,IdMindMapButton,0);break;
             }
             return 0;
         }
+        {
+        if(LOWORD(wParam)==Scientific3D::MaskMenu||LOWORD(wParam)==Scientific3D::StackMenu||LOWORD(wParam)==Scientific3D::EmptySceneMenu||LOWORD(wParam)==Scientific3D::RestoreMenu||LOWORD(wParam)==Scientific3D::MotionMenu||LOWORD(wParam)==Scientific3D::GeometryMenu||LOWORD(wParam)==Scientific3D::ConstructMenu||LOWORD(wParam)==Scientific3D::OrthogonalMenu){
+            openGeometry(window,LOWORD(wParam),{});return 0;
+        }
+        if(LOWORD(wParam)==Scientific3D::NumericalMenu||LOWORD(wParam)==IdModelStudio){
+            auto run=g_app.session.DatasetBindings().simulation;
+            bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+            if(auto page=Scientific3D::MountModel(window,g_app.liveDocument,g_app.session.Datasets(),zh,run)){
+                spatialRestore.clear();
+                for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+                    if(child!=page&&!IsShellModeControl(child)&&Workflow::HasExplicitVisibleStyle(child))spatialRestore.push_back(child);
+                for(auto child:spatialRestore)ShowWindow(child,SW_HIDE);
+                RECT area{};GetClientRect(window,&area);LayoutControls(area.right,area.bottom);
+                ShowWindow(page,SW_SHOWNA);SetFocus(GetDlgItem(page,10));
+                RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+            }else SetStatus(zh?L"無法開啟建模工作區":L"Cannot open modeling workspace",true);
+            return 0;
+        }
+        if(LOWORD(wParam)==Scientific3D::FinishView||LOWORD(wParam)==Scientific3D::MenuId||LOWORD(wParam)==IdPlotSpatial){
+            auto preset=g_app.session.DatasetBindings().scientific;
+            auto revision=g_app.liveDocument.Revision();
+            bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+            Scientific3D::Locate locate;
+            std::string preferred,preferredZ;
+            if(LOWORD(wParam)==IdPlotSpatial){
+                auto id=g_app.session.DatasetBindings().mainChart;
+                auto r=id?g_app.session.Datasets().Resolve(*id):nullptr;
+                if(!r||id!=g_app.datasetBindingsCandidate.mainChart){
+                    MessageBoxW(window,zh?L"請先套用主圖資料集綁定，或由 3D 選單直接選擇資料。":
+                        L"Apply the main dataset binding first or select data directly from 3D.",L"Basic_S",MB_ICONINFORMATION);
+                    return 0;
+                }
+                auto& fields=r->analysis.Fields();
+                if(!fields.empty()&&!(fields.size()>6&&fields[0]=="H1"&&(fields[2]=="pca.cov"||fields[2]=="pca.cor"))){
+                    MessageBoxW(window,zh?L"請先建立數值資料集。":L"Create a numeric dataset first.",L"Basic_S",MB_ICONWARNING);return 0;
+                }
+                preferred=id->value;
+                if(r->dataset.lineage.size()==1&&((r->dataset.columns.size()>6&&r->dataset.lineage.front().transformationId.starts_with("PDE."))||r->dataset.lineage.front().transformationId.starts_with("Frames.Grid."))){
+                    if(r->revision!=1||presentedField.source!=preferred||presentedField.revision!=revision){
+                        MessageBoxW(window,zh?L"來源或影格已變更，請重新套用模擬圖。":L"Source or frame changed. Reapply the simulation chart.",L"Basic_S",MB_ICONWARNING);
+                        return 0;
+                    }
+                    preferredZ=presentedField.column;
+                }
+            }
+            Scientific3D::FieldLink link;
+            if(!preferredZ.empty()&&!g_dataMode&&!g_boardMode&&CurrentState().animationEnabled){
+                link.source=preferred;
+                link.presented=[revision,preferred]()->std::string{
+                    if(revision!=g_app.liveDocument.Revision()||revision!=presentedField.revision||
+                        preferred!=presentedField.source||g_dataMode||g_boardMode)return {};
+                    return presentedField.column;
+                };
+                link.play=[](bool on){if(on)PlayPreview();else PausePreview();};
+                link.running=[](){return g_app.playback.NeedsPresentationWakeups();};
+            }
+            if(LOWORD(wParam)!=Scientific3D::FinishView){
+                SwitchWorkspace(false);
+                if(g_dataMode||g_boardMode)return 0;
+                RECT area{};GetClientRect(window,&area);
+                spatialRestore.clear();
+                for(auto child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+                    if(!IsShellModeControl(child)&&Workflow::HasExplicitVisibleStyle(child))spatialRestore.push_back(child);
+                for(HWND child:spatialRestore)ShowWindow(child,SW_HIDE);
+                Scientific3D::Mount(window,g_app.session.Datasets(),zh,preset,revision,preferred,preferredZ,
+                    std::move(link),LayoutShellModes(area.right));
+                if(!Scientific3D::Mounted())RestoreChartControls(window);
+                else if(IsWindowVisible(AssistantPane::panel))LayoutControls(area.right,area.bottom);
+                return 0;
+            }
+            if(!Scientific3D::Mounted())return 0;
+            bool applyView=Scientific3D::Finish(preset,locate,revision);
+            if(Scientific3D::Mounted())return 0;
+            RestoreChartControls(window);
+            if(!locate.source.empty()&&revision==g_app.liveDocument.Revision()){
+                SwitchWorkspace(true);
+                if(!Standalone::LocateStudyRow(g_dataWorkspace,locate.source,locate.revision,locate.row))
+                    MessageBoxW(window,zh?L"請確認資料版本、草稿及既有選取後重試。":L"Check source version, drafts and existing selection.",L"Basic_S",MB_ICONINFORMATION);
+                return 0;
+            }
+            if(!applyView)return 0;
+            if(revision!=g_app.liveDocument.Revision()){
+                SetStatus(zh?L"專案已變更，未套用視角":L"Document changed. View not applied.",true);return 0;
+            }
+            auto continueStudy=[&]{
+                if(locate.nextTool==Scientific3D::MotionMenu){
+                    auto& s=preset.study;
+                    if(s.type!=1||!s.second.empty()||!s.row)return;
+                    openGeometry(window,locate.nextTool,{s.source,s.revision,s.row,true});
+                }else if(locate.nextTool==Scientific3D::NumericalMenu)SendMessageW(window,WM_COMMAND,locate.nextTool,0);
+                else if(locate.nextTool)openGeometry(window,locate.nextTool,{});
+            };
+            if(!locate.region&&preset==g_app.session.DatasetBindings().scientific){continueStudy();return 0;}
+            const auto begun=g_app.liveDocument.BeginTransaction("Scientific view");
+            if(!begun.Succeeded()){SetStatus(begun.error,true);return 0;}
+            const auto prepared=g_app.liveDocument.PrepareTransaction(
+                [&](Application::BasicSDocumentSnapshot& candidate,std::wstring&){
+                    candidate.datasetBindings.scientific=preset;return preset.valid()&&(!locate.region||locate.region->commit(candidate.datasets));
+                });
+            if(!prepared.Succeeded()){g_app.liveDocument.CancelTransaction();SetStatus(prepared.error,true);return 0;}
+            const auto committed=g_app.liveDocument.CommitTransaction();
+            if(!committed.Succeeded()){SetStatus(committed.error,true);return 0;}
+            g_app.datasetBindingsCandidate.scientific=preset;
+            if(locate.region){
+                SwitchWorkspace(true);
+                Standalone::LocateStudyRow(g_dataWorkspace,locate.region->summary.sourceId,1,1);
+                SetStatus(zh?L"已建立區域摘要，原始資料保留。":L"Region summary created. Original data retained.");
+                return 0;
+            }
+            SetStatus(zh?L"三維檢視設定已套用，請儲存專案。":L"3D preset applied. Save the project.");
+            continueStudy();
+            return 0;
+        }
+        }
         if(LOWORD(wParam)==IdWorkspaceVisualization || LOWORD(wParam)==IdWorkspaceData)
         {SwitchWorkspace(LOWORD(wParam)==IdWorkspaceData);return 0;}
-        if(LOWORD(wParam)>=IdThemeDark&&LOWORD(wParam)<=IdMotionDisabled) {
-            using namespace Workflow::WorkspaceUI;
-            const int id=LOWORD(wParam);
-            if(id==IdThemeDark||id==IdThemeLight)Current::SetTheme(id==IdThemeLight?ThemeMode::Light:ThemeMode::Dark);
-            else if(id==IdDensityComfortable||id==IdDensityCompact)Current::SetDensity(id==IdDensityCompact?Density::Compact:Density::Comfortable);
-            else Native::motion=static_cast<Standalone::UIMotion::Preference>(id-IdMotionNormal);
-            Native::RefreshThreadWindows();RebuildApplicationMenu();return 0;
+        if(LOWORD(wParam)==IdPaperPreview){
+            paperColors=!paperColors;LabelPaperPreview();g_app.previewChartDirty=true;
+            InvalidateRect(window,&g_app.preview,FALSE);return 0;
         }
         if(LOWORD(wParam)==IdInspectorToggle) {
             g_app.inspectorExpanded=!g_app.inspectorExpanded;
@@ -6798,10 +7831,36 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
         else if(LOWORD(wParam)==IdProjectMenuButton&&HIWORD(wParam)==BN_CLICKED)
             ShowProjectMenu();
         else if(LOWORD(wParam)==IdWorkflow&&HIWORD(wParam)==BN_CLICKED)
-            ShowWorkflowWindow(g_app.window, g_app.workflow.Model(),
+            {
+            auto page=ShowWorkflowWindow(g_app.window, g_app.workflow.Model(),
                 StandaloneWorkflowNavigate, g_app.window,
                 &g_app.workflow.History(), StandaloneWorkflowHistoryCommand,
-                g_app.window);
+                g_app.window,IdLeaveFlow);
+            if(!page)return 0;
+            if(!g_boardMode&&!g_dataMode&&g_app.playback.NeedsPresentationWakeups()){
+                flowPausedPreview=g_app.liveDocument.Revision();
+                PausePreview();
+            }
+            flowPage=page;
+            spatialRestore.clear();
+            for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+                if(child!=page&&!IsShellModeControl(child)&&Workflow::HasExplicitVisibleStyle(child))spatialRestore.push_back(child);
+            for(auto child:spatialRestore)ShowWindow(child,SW_HIDE);
+            const bool tw=GetUILanguage()==UILanguage::TraditionalChinese;
+            const wchar_t* labelsZh[]={L"選擇資料",L"模型比較",L"參數掃描",L"建模模擬",L"科學工具",L"結果歷史",L"回查來源",L"另存重算",L"模組 ▾"};
+            const wchar_t* labelsEn[]={L"Data",L"Compare",L"RMSE grid",L"Simulate",L"Tools",L"History",L"Source",L"Recompute",L"Modules ▾"};
+            for(int i=0;i<int(flowTools.size());++i){
+                if(!flowTools[i]){
+                    flowTools[i]=AddControl(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,flowStart+i);
+                    ShellHint(flowTools[i],i==8?(tw?L"新增節點或開啟工具":L"Add a node or open a tool"):tw?L"開啟目前資料集的研究工具，不執行流程節點":L"Open tools for the current dataset, without running graph nodes",true);
+                }
+                SetWindowTextW(flowTools[i],tw?labelsZh[i]:labelsEn[i]);
+            }
+            RECT area{};GetClientRect(window,&area);LayoutControls(area.right,area.bottom);
+            ShowWindow(page,SW_SHOWNA);SetFocus(page);
+            InvalidateRect(window,nullptr,FALSE);
+            for(auto button:g_shellModes)InvalidateRect(button,nullptr,FALSE);
+            }
         else if(LOWORD(wParam)==IdMindMapButton&&HIWORD(wParam)==BN_CLICKED)
             Standalone::ShowMindMapWindow(window,g_app.liveDocument);
         else if(LOWORD(wParam)==IdDashboard&&HIWORD(wParam)==BN_CLICKED)
@@ -6853,7 +7912,7 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
         else if(LOWORD(wParam)==IdAngleEditor&&HIWORD(wParam)==BN_CLICKED)
             OpenAngleEditor();
         else if(LOWORD(wParam)==IdLanguage&&HIWORD(wParam)==CBN_SELCHANGE)
-        {SetUILanguage(ComboValue(g_app.language,0)==1?UILanguage::TraditionalChinese:UILanguage::English);Relocalize();PopulateControls();UpdateContext();}
+        {AppearanceFade::begin(window,LOWORD(wParam));SetUILanguage(ComboValue(g_app.language,0)==1?UILanguage::TraditionalChinese:UILanguage::English);Relocalize();PopulateControls();UpdateContext();AppearanceFade::finish(window);}
         else if(!g_app.synchronizingControls&&IsLivePreviewNotification(
             LOWORD(wParam),HIWORD(wParam)))PreviewCurrentPage();
         return 0;
@@ -6861,6 +7920,25 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
     {
         const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         if(BeginTimelineInteraction(point))return 0;
+        if(!g_boardMode&&!g_dataMode&&!kineticPick.hits.empty()&&PtInRect(&g_app.preview,point)&&
+           kineticPick.revision==g_app.liveDocument.Revision()&&kineticPick.width==g_app.preview.right-g_app.preview.left&&
+           kineticPick.height==g_app.preview.bottom-g_app.preview.top){
+            double best=10;const KineticChart::Hit* picked=nullptr;
+            for(auto& h:kineticPick.hits){
+                auto distance=std::hypot(point.x-g_app.preview.left-h.x,point.y-g_app.preview.top-h.y);
+                if(distance<best){best=distance;picked=&h;}
+            }
+            if(picked){
+                std::wstring msg=GetUILanguage()==UILanguage::TraditionalChinese?L"來源列 ":L"Source row ";
+                auto region=kineticPick.regions?KineticChart::regionAt(*kineticPick.regions,picked->s,picked->v):std::wstring{};
+                if(region.empty())region=GetUILanguage()==UILanguage::TraditionalChinese?L"相區未知":L"Unknown region";
+                SetStatus(msg+std::to_wstring(picked->row)+L" · "+std::wstring(kineticPick.source.begin(),kineticPick.source.end())+
+                    (picked->trace?L" · "+picked->group+(picked->trace==4?L" · n=":L" · t (s)=")+KineticChart::number(picked->s)+L" · y="+KineticChart::number(picked->v):
+                    picked->phase?L" · T (K)="+KineticChart::number(picked->s)+L" · P (Pa)="+KineticChart::number(picked->v)+L" · "+picked->group+L" · "+region:
+                    L" · S="+KineticChart::number(picked->s)+L" · I="+KineticChart::number(picked->level)+L" · v="+KineticChart::number(picked->v)));
+                return 0;
+            }
+        }
         if(g_boardMode&&(wParam&MK_SHIFT)&&PtInRect(&g_app.preview,point)){
             try{
                 SetFocus(window);
@@ -7117,6 +8195,12 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
         if (wParam == VK_RIGHT && NavigateStandaloneDatasetTab(1)) return 0;
         break;
     case WM_TIMER:
+        if(wParam==AppearanceFade::timer){AppearanceFade::tick(window);return 0;}
+        if(wParam==40244){
+            if(!toolStart||GetTickCount64()-toolStart>=220){KillTimer(window,40244);toolStart=0;}
+            for(HWND tool:aiTools)InvalidateRect(tool,nullptr,FALSE);
+            return 0;
+        }
         if(wParam==Board::Panel::pageTimer){Board::panel.pollPage();return 0;}
         if(wParam==Board::timer){
             if(!std::any_of(Board::slots.begin(),Board::slots.end(),[](const auto& s){return s.projection.pending();})){
@@ -7164,6 +8248,7 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
     {
         const auto* item=reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
         if(!item)return FALSE;
+        if(item->CtlType==ODT_BUTTON&&item->CtlID>=AIStart&&item->CtlID<AIStart+3){DrawGlobalTool(*item);return TRUE;}
         if(item->CtlType==ODT_BUTTON){DrawOwnerButton(*item);return TRUE;}
         if(item->CtlType==ODT_COMBOBOX){DrawOwnerCombo(*item);return TRUE;}
         return FALSE;
@@ -7195,13 +8280,18 @@ LRESULT CALLBACK WindowProcedure(HWND window,UINT message,WPARAM wParam,LPARAM l
         SetBkColor(reinterpret_cast<HDC>(wParam),Input);
         SetDCBrushColor(reinterpret_cast<HDC>(wParam),Input);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
-    case WM_GETMINMAXINFO:reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize={Scale(900),Scale(560)};return 0;
+    case WM_GETMINMAXINFO:reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize={Scale(900),Scale(Scientific3D::ModelPage()?645:560)};return 0;
     case WM_PAINT:Paint(window);return 0;
     case WM_CLOSE:
         if(!Standalone::CanChangeDataWorkspaceProject(g_dataWorkspace)){SwitchWorkspace(true);return 0;}
         if (ConfirmUnsavedChanges()) DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        AppearanceFade::stop(window);
+        RemovePropW(window,L"BasicS.FadeId");RemovePropW(window,L"BasicS.FadeAction");
+        Scientific3D::DisposeModel();
+        Scientific3D::DisposeView();
+        Scientific3D::ReleaseDevice();
         KillTimer(window,projectionTimer);
         previewProjection.reset();
         Board::Reset();
@@ -7265,6 +8355,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int showCommand)
         static_cast<int>(std::size(accelerators)));
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0)
     {
+        // WM_TIMER is low priority. Retire stale frames even during input/paint bursts.
+        if(AppearanceFade::layer&&(GetTickCount64()-AppearanceFade::start>=195||
+            message.message==WM_LBUTTONDOWN||message.message==WM_KEYDOWN))
+            AppearanceFade::stop(window);
+        if(AssistantPane::panel&&IsChild(AssistantPane::panel,message.hwnd)){
+            if(!IsDialogMessageW(AssistantPane::panel,&message)){TranslateMessage(&message);DispatchMessageW(&message);}
+            continue;
+        }
+        if(ResearchNav::handle(message,window))continue;
+        if(auto scene=flowPage?flowPage:Scientific3D::ModelPage()?Scientific3D::ModelPage():Scientific3D::Mounted();scene&&(scene==message.hwnd||IsChild(scene,message.hwnd))){
+            if((flowPage&&message.message==WM_KEYDOWN&&message.wParam!=VK_TAB)||!IsDialogMessageW(scene,&message)){
+                TranslateMessage(&message);DispatchMessageW(&message);
+            }
+            continue;
+        }
         if(message.message==WM_KEYDOWN&&message.wParam==VK_F8&&!(message.lParam&(1LL<<30))){
             SendMessageW(window,WM_COMMAND,40979,0);continue;
         }
@@ -7294,6 +8399,57 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int showCommand)
         if (!handledHistory&&!handledMindMap&&(!acceleratorTable || !TranslateAcceleratorW(window, acceleratorTable,
         &message)) && !IsDialogMessageW(window,&message))
         {TranslateMessage(&message);DispatchMessageW(&message);}}
+    shellMenuStyle.clear();
     if (acceleratorTable) DestroyAcceleratorTable(acceleratorTable);
     return static_cast<int>(message.wParam);
+}
+
+bool Standalone::AddWorkflowStudy(const Application::DatasetRecord& record,
+    StudyAction action,const std::string& time,const std::string& response,bool liveBinding)
+{
+    using namespace Workflow;
+    const auto* live=g_app.session.Datasets().Resolve(record.id);
+    if(!live||live->revision!=record.revision||live->dataset.rows.size()>(action==StudyAction::Grid?32000u:131072u)||
+       !liveBinding&&
+       live->dataset.rows.size()>1000000/(std::max)(size_t{1},live->dataset.columns.size()))return false;
+    auto& model=g_app.workflow.Model();
+    const bool zh=GetUILanguage()==UILanguage::TraditionalChinese;
+    const auto method=action==StudyAction::Derivative?ResearchOperation::Derivative:
+        action==StudyAction::Integral?ResearchOperation::Integral:
+        action==StudyAction::Agreement?ResearchOperation::Agreement:
+        action==StudyAction::Spectrum?ResearchOperation::Spectrum:
+        action==StudyAction::Compare?ResearchOperation::Compare:
+        action==StudyAction::Grid?ResearchOperation::Grid:ResearchOperation::Fit;
+    const bool added=g_app.workflow.History().Execute(liveBinding?"Add live study":"Add fixed research snapshot",[&]{
+        auto d=live->dataset;
+        d.schemaVersion=DataModel::kTypedDatasetSchemaVersion;
+        d.origin=DataModel::DatasetOrigin::Derived;
+        d.sourceId="workflow.fixed."+live->id.value+"@"+std::to_string(live->revision);
+        d.lineage.push_back({live->id.value,"Workflow.Fixed.v1@"+std::to_string(live->revision)});
+        const auto start=model.AvailableInsertionPosition(WorkflowNodeFactoryKind::Data,{40,80});
+        const auto input=model.CreateDatasetNode(d,start);
+        if(!input)return false;
+        if(liveBinding){
+            auto* resource=model.InstanceStore().FindDataForNode(*input);
+            if(!resource||model.InstanceStore().BindRegisteredDataset(resource->resourceId,live->id)!=InstanceStateError::None)return false;
+        }
+        constexpr auto kind=WorkflowNodeFactoryKind::DatasetTransformation;
+        const auto node=model.CreateNode(kind,model.AvailableInsertionPosition(kind,{start.x+320,start.y}));
+        const char* label=action==StudyAction::Derivative?(zh?"數值微分":"Derivative"):
+            action==StudyAction::Integral?(zh?"累積積分":"Integral"):
+            action==StudyAction::Agreement?(zh?"配對差":"Paired difference"):
+            action==StudyAction::Spectrum?(zh?"頻譜":"Spectrum"):
+            action==StudyAction::Compare?(zh?"線性與指數比較":"Compare models"):
+            action==StudyAction::Grid?(zh?"局部 RMSE 掃描":"Local RMSE grid"):(zh?"指數配適":"Exponential fit");
+        return node&&model.ConfigureResearch(*node,{method,time,response})&&
+            model.BeginConnectionDrag(*input,kDataDatasetOutputPortId)&&
+            model.CompleteConnectionDrag(*node,kDatasetTransformInputPortId).IsValid()&&
+            model.Runtime().SetNodeName(*input,liveBinding?std::string(zh?"即時來源 · ":"Live · ")+live->id.value:std::string(zh?"固定快照 v":"Snapshot v")+std::to_string(live->revision))&&
+            model.Runtime().SetNodeName(*node,label)&&model.Session().SetActiveNode(*node).IsSuccess();
+    });
+    if(added){
+        MarkDocumentDirty();
+        PostMessageW(g_app.window,WM_COMMAND,IdShellWorkflow,0);
+    }
+    return added;
 }

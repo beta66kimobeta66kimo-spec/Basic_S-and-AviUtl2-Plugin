@@ -9,6 +9,7 @@ namespace Standalone
 {
 inline constexpr std::size_t kMindMapToolbarDefinitionCount=25;
 void ShowMindMapWindow(HWND owner, Application::LiveDocumentController& document);
+bool MindMapIsOpen();
 void RelocalizeMindMapWindow();
 [[nodiscard]] bool TranslateMindMapMessage(MSG& message);
 #ifdef BASICS_MINDMAP_RUNTIME_TESTING

@@ -1271,6 +1271,24 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
     return DefWindowProcW(h,m,w,l);
 }
 }
+bool SelectStatisticsSource(HWND window,const std::string& id,std::uint64_t revision){
+    if(!window)return false;
+    auto p=reinterpret_cast<Study::Pane*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    if(!p||p->job)return false;
+    p->Refresh();
+    for(size_t i=0;i<p->sources.size();++i){
+        if(p->sources[i].value!=id)continue;
+        auto record=p->registry.Resolve(p->sources[i]);
+        if(!record||record->revision!=revision)return false;
+        p->Msg(Study::Sources,CB_SETCURSEL,i);
+        p->Msg(Study::History,LB_SETCURSEL,-1);
+        p->Fields();p->Display();p->Layout();
+        p->Say(record->displayName+L" · "+std::to_wstring(record->dataset.rows.size())+
+            Tr(L" source rows · Select variables",L" 筆來源資料 · 請選擇變數"));
+        return p->Source()==record;
+    }
+    return false;
+}
 HWND CreateStatisticsWorkspace(HWND owner,Application::LiveDocumentController& live,
     std::function<void()> changed,std::function<void(std::string)> bind)
 {

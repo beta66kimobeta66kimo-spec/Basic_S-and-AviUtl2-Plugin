@@ -2,6 +2,7 @@
 
 #include "TypedDataset.h"
 #include "DatasetIdentity.h"
+#include "ScientificSettings.h"
 #include "DataTransformationPipeline.h"
 
 #include <compare>
@@ -323,6 +324,8 @@ struct DatasetConsumerBindings
     std::map<Workflow::ResourceId, DatasetId> workflowResources;
     HalfLifeBinding halfLife;
     ProbeCollection probes;
+    Scientific3D::Settings scientific;
+    Scientific3D::Simulation simulation;
     auto operator<=>(const DatasetConsumerBindings&) const = default;
 };
 

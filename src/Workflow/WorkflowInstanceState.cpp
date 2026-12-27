@@ -20,6 +20,7 @@ WorkflowInstanceStore& WorkflowInstanceStore::operator=(
     if (this == &other) return *this;
     dataResources_ = other.dataResources_;
     datasetResolver_ = other.datasetResolver_;
+    revisionResolver_ = other.revisionResolver_;
     dataNodeResources_ = other.dataNodeResources_;
     visualInstances_ = other.visualInstances_;
     matrixInstances_ = other.matrixInstances_;

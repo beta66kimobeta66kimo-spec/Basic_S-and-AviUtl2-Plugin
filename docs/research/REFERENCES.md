@@ -176,3 +176,15 @@ CDC, Principles of Epidemiology in Public Health Practice, Lesson 3 [morbidity f
 - REF-HF-HC · SciPy community, [scipy.cluster.hierarchy.linkage, SciPy 1.18.0 Manual](https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.linkage.html). Consulted method definitions and Ward Euclidean restriction. Basic_S uses its own bounded centroid update. NumPy verification uses brute force inter-point distances and changes in within-cluster SSE. No SciPy runtime or source imported.
 - REF-HF-D3D · Microsoft, [How to use dynamic resources](https://learn.microsoft.com/en-us/windows/win32/direct3d11/how-to--use-dynamic-resources). Planning only.
 - REF-HF-PV · ParaView documentation, [Displaying data](https://docs.paraview.org/en/latest/UsersGuide/displayingData.html), coordinate shift and scale. Planning only. See existing patent and third-party registers for review limitations.
+
+## Method references · 研究來源
+
+[Metadata and dates](references.bib) · Method and validation references only. No third-party solver is bundled.
+
+- [An Algorithm for Least-Squares Estimation of Nonlinear Parameters](https://doi.org/10.1137/0111030)
+- [Non-linear Least Squares Solving](https://ceres-solver.readthedocs.io/latest/nnls_solving.html)
+- [scipy.optimize.curve_fit](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.curve_fit.html)
+- [Bootstrap Methods: Another Look at the Jackknife](https://doi.org/10.1214/aos/1176344552)
+- [scipy.stats.bootstrap](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html)
+- [Uncertainty of a single response](https://www.itl.nist.gov/div898/handbook/pmd/section5/pmd512.htm)
+- [Generator.multivariate_normal](https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.multivariate_normal.html)

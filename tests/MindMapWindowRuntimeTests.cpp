@@ -185,7 +185,15 @@ int main()
     SetFocus(window);
     // Real link creation must participate in the same history as node edits.
     SelectNode(window,map.nodes.at(*root),map.viewport);
+    // CanvasCommand reads the thread key state, even for sent test messages.
+    // A physical Ctrl/Alt/Shift must not turn this synthetic L into a chord.
+    assert(Standalone::GetMindMapRuntimeTestSelectionCount()==1);
+    std::array<BYTE,256> priorKeys{};assert(GetKeyboardState(priorKeys.data()));
+    auto plain=priorKeys;
+    plain[VK_CONTROL]=plain[VK_MENU]=plain[VK_SHIFT]=plain[VK_SPACE]=0;
+    assert(SetKeyboardState(plain.data()));
     SendMessageW(window,WM_KEYDOWN,'L',0);
+    assert(SetKeyboardState(priorKeys.data()));
     SelectNode(window,map.nodes.at(*container),map.viewport);
     assert(live.Capture().mindMap->referenceLinks.size()==1);
     // The connector midpoint below is calculated from committed coordinates.
@@ -489,6 +497,7 @@ int main()
     auto selectionState=*live.Capture().mindMap;
     Standalone::ResetMindMapRuntimeTestRenderingDiagnostics();
     SelectNode(window,selectionState.nodes.at(*root),selectionState.viewport);
+    assert(Standalone::GetMindMapRuntimeTestSelectionCount()==1);
     assert(Standalone::HasMindMapRuntimeTestSelectedObjectGlow());
     assert(Standalone::IsMindMapRuntimeTestMotionActive());
     for(int index=0;index<24;++index)

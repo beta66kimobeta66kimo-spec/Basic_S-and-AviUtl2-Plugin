@@ -145,6 +145,7 @@ class Parser
 {
 public:
     explicit Parser(std::wstring_view source) : tokenizer_(source) { Advance(); }
+    std::vector<std::pair<std::wstring,double>> bindings;
 
     ParseExpressionResult Parse()
     {
@@ -296,6 +297,7 @@ private:
         if (current_.kind != TokenKind::LeftParenthesis)
         {
             std::optional<VariableIdentifier> variable;
+            for(const auto& [key,v]:bindings)if(name==key)return Constant(v);
             if (name == L"x") variable = VariableIdentifier::X;
             else if (name == L"y") variable = VariableIdentifier::Y;
             else if (name == L"z") variable = VariableIdentifier::Z;
@@ -314,7 +316,7 @@ private:
         }
 
         const auto function = FindFunction(name);
-        if (!function)
+        if (!function && name != L"pow")
         {
             SetError(ParseError::UnknownFunction, position);
             return {};
@@ -337,31 +339,52 @@ private:
             return {};
         }
         Advance();
-        if (arguments.size() != 1)
+        if (arguments.size() != (name == L"pow" || TwoInputs(*function) || *function == FunctionKind::Minimum || *function == FunctionKind::Maximum || *function == FunctionKind::Atan2 ? 2u : 1u))
         {
             SetError(ParseError::InvalidArity, position);
             return {};
         }
+        if(name==L"pow")return Binary(BinaryOperator::Power,std::move(arguments[0]),std::move(arguments[1]));
         auto node = std::make_unique<AstNode>();
         node->kind = AstNode::Kind::FunctionCall;
         node->function = *function;
         node->left = std::move(arguments.front());
+        if (arguments.size() == 2) node->right = std::move(arguments.back());
         return node;
     }
 
+    static bool TwoInputs(FunctionKind f){
+        using F=FunctionKind;
+        return f==F::Perm||f==F::Comb||f==F::Beta||f==F::LogBeta||f==F::BesselJ||f==F::BesselY;
+    }
     static std::optional<FunctionKind> FindFunction(const std::wstring& name)
     {
+        for(unsigned i=0;i<std::size(SpecialNames);++i)
+            if(name==SpecialNames[i])return FunctionKind(unsigned(FunctionKind::Factorial)+i);
+        if (name == L"log1p") return FunctionKind::Log1p;
+        if (name == L"expm1") return FunctionKind::Expm1;
+        if (name == L"cbrt") return FunctionKind::Cbrt;
+        if (name == L"log2") return FunctionKind::Log2;
+        if (name == L"min") return FunctionKind::Minimum;
+        if (name == L"max") return FunctionKind::Maximum;
         if (name == L"sin") return FunctionKind::Sin;
         if (name == L"cos") return FunctionKind::Cos;
         if (name == L"tan") return FunctionKind::Tan;
-        if (name == L"asin") return FunctionKind::Asin;
-        if (name == L"acos") return FunctionKind::Acos;
-        if (name == L"atan") return FunctionKind::Atan;
+        if (name == L"asin" || name == L"arcsin") return FunctionKind::Asin;
+        if (name == L"acos" || name == L"arccos") return FunctionKind::Acos;
+        if (name == L"atan" || name == L"arctan") return FunctionKind::Atan;
+        if (name == L"atan2") return FunctionKind::Atan2;
+        if (name == L"sinh") return FunctionKind::Sinh;
+        if (name == L"cosh") return FunctionKind::Cosh;
+        if (name == L"tanh") return FunctionKind::Tanh;
+        if (name == L"asinh" || name == L"arcsinh") return FunctionKind::Asinh;
+        if (name == L"acosh" || name == L"arccosh") return FunctionKind::Acosh;
+        if (name == L"atanh" || name == L"arctanh") return FunctionKind::Atanh;
         if (name == L"sqrt") return FunctionKind::Sqrt;
         if (name == L"abs") return FunctionKind::Abs;
         if (name == L"exp") return FunctionKind::Exp;
         if (name == L"ln") return FunctionKind::Ln;
-        if (name == L"log") return FunctionKind::Log10;
+        if (name == L"log" || name == L"log10") return FunctionKind::Log10;
         return std::nullopt;
     }
 
@@ -488,6 +511,53 @@ EvaluationResult EvaluateNode(const AstNode& node,
         auto argument = EvaluateNode(*node.left, variables);
         if (!argument.valid) return argument;
         const double value = argument.value;
+        if(SpecialName(node.function)){
+            using F=FunctionKind;
+            auto f=node.function;
+            double x=value,y=0;
+            if(node.right){
+                auto b=EvaluateNode(*node.right,variables);
+                if(!b.valid)return b;
+                y=b.value;
+            }
+            auto bad=[](){return Failure(EvaluationError::DomainError);};
+            auto natural=[](double n){return n>=0&&n==std::floor(n)&&n<=9007199254740991.;};
+            double result=0;
+            errno=0;
+            try{
+                if(f==F::Factorial||f==F::DoubleFactorial||f==F::LogFactorial){
+                    if(!natural(x))return bad();
+                    if(f==F::LogFactorial)return Checked(std::lgamma(x+1),true);
+                    if(x>300)return Failure(EvaluationError::Overflow);
+                    result=1;
+                    for(int i=int(x);i>1;i-=f==F::Factorial?1:2)result*=i;
+                }else if(f==F::Comb||f==F::Perm){
+                    if(!natural(x)||!natural(y)||y>x)return bad();
+                    if(f==F::Comb)y=std::min(y,x-y);
+                    if(y>1024)return Failure(EvaluationError::Overflow);
+                    result=1;
+                    for(int i=1;i<=int(y);++i)result*=(x-y+i)/(f==F::Comb?i:1);
+                    if(result<1e12)result=std::round(result);
+                }else if(f==F::Gamma||f==F::LogGamma){
+                    if(x<=0&&x==std::floor(x))return bad();
+                    if(f==F::LogGamma)return Checked(std::lgamma(x),true);
+                    result=std::tgamma(x);
+                }else if(f==F::Beta||f==F::LogBeta){
+                    if(!(x>0&&y>0)||x>10000||y>10000)return bad();
+                    double logB=std::lgamma(x)+std::lgamma(y)-std::lgamma(x+y);
+                    if(f==F::LogBeta)return Checked(logB,true);
+                    result=std::exp(logB);
+                }else if(f==F::Erf)return Checked(std::erf(x));
+                else if(f==F::Erfc)result=std::erfc(x);
+                else{
+                    if(!natural(x)||x>32||y<0||y>1000||(f==F::BesselY&&y==0))return bad();
+                    if(y==0)return Checked(x==0?1.:0.);
+                    result=f==F::BesselJ?std::cyl_bessel_j(x,y):std::cyl_neumann(x,y);
+                }
+            }catch(...){return bad();}
+            if(result==0||std::fpclassify(result)==FP_SUBNORMAL)return Failure(EvaluationError::Underflow);
+            return Checked(result,true);
+        }
         switch (node.function)
         {
         case FunctionKind::Sin: return Checked(std::sin(value));
@@ -500,6 +570,28 @@ EvaluationResult EvaluateNode(const AstNode& node,
             if (value < -1.0 || value > 1.0) return Failure(EvaluationError::DomainError);
             return Checked(std::acos(value));
         case FunctionKind::Atan: return Checked(std::atan(value));
+        case FunctionKind::Minimum:
+        case FunctionKind::Maximum:
+        case FunctionKind::Atan2:
+        {
+            if (!node.right) return Failure(EvaluationError::DomainError);
+            auto x = EvaluateNode(*node.right, variables);
+            if (!x.valid) return x;
+            if(node.function==FunctionKind::Minimum)return Checked(std::fmin(value,x.value));
+            if(node.function==FunctionKind::Maximum)return Checked(std::fmax(value,x.value));
+            if (x.value == 0 && value == 0) return Failure(EvaluationError::DomainError);
+            return Checked(std::atan2(value, x.value));
+        }
+        case FunctionKind::Sinh: return Checked(std::sinh(value));
+        case FunctionKind::Cosh: return Checked(std::cosh(value));
+        case FunctionKind::Tanh: return Checked(std::tanh(value));
+        case FunctionKind::Asinh: return Checked(std::asinh(value));
+        case FunctionKind::Acosh:
+            if (value < 1) return Failure(EvaluationError::DomainError);
+            return Checked(std::acosh(value));
+        case FunctionKind::Atanh:
+            if (std::abs(value) >= 1) return Failure(EvaluationError::DomainError);
+            return Checked(std::atanh(value));
         case FunctionKind::Sqrt:
             if (value < 0.0) return Failure(EvaluationError::DomainError);
             return Checked(std::sqrt(value));
@@ -513,6 +605,14 @@ EvaluationResult EvaluateNode(const AstNode& node,
         case FunctionKind::Ln:
             if (value <= 0.0) return Failure(EvaluationError::DomainError);
             return Checked(std::log(value));
+        case FunctionKind::Cbrt: return Checked(std::cbrt(value));
+        case FunctionKind::Expm1: return Checked(std::expm1(value),true);
+        case FunctionKind::Log1p:
+            if(value<=-1)return Failure(EvaluationError::DomainError);
+            return Checked(std::log1p(value));
+        case FunctionKind::Log2:
+            if(value<=0)return Failure(EvaluationError::DomainError);
+            return Checked(std::log2(value));
         case FunctionKind::Log10:
             if (value <= 0.0) return Failure(EvaluationError::DomainError);
             return Checked(std::log10(value));
@@ -532,6 +632,30 @@ void CollectNodeVariables(const AstNode* node,
     CollectNodeVariables(node->left.get(), found);
     CollectNodeVariables(node->right.get(), found);
 }
+}
+
+ParseExpressionResult ParseBoundExpression(std::wstring_view source,bool allowTime)
+{
+    auto sep=source.find(L';');
+    Parser parser(source.substr(0,sep));
+    auto bad=[](){return Parser(L"?").Parse();};
+    while(sep!=source.npos){
+        source.remove_prefix(sep+1);
+        sep=source.find(L';');
+        auto part=source.substr(0,sep);
+        auto eq=part.find(L'=');
+        if(eq==part.npos||parser.bindings.size()>=16)return bad();
+        auto key=Lower(std::wstring(part.substr(0,eq)));
+        if(key.empty()||key.size()>24||key.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789_")!=key.npos||
+           key.front()<L'a'||key.front()>L'z'||key==L"x"||key==L"y"||key==L"z"||(!allowTime&&key==L"t")||key==L"e"||key==L"pi")return bad();
+        for(auto& b:parser.bindings)if(b.first==key)return bad();
+        auto rhs=Parser(part.substr(eq+1)).Parse();
+        if(!rhs.valid||!CollectVariables(rhs.ast).empty())return bad();
+        auto v=EvaluateExpression(rhs.ast,VariableBindings{});
+        if(!v.valid||!std::isfinite(v.value))return bad();
+        parser.bindings.emplace_back(key,v.value);
+    }
+    return parser.Parse();
 }
 
 ParseExpressionResult ParseExpression(std::wstring_view expression)

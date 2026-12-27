@@ -117,6 +117,19 @@ struct Panel {
                     Ls(L"Drag · Shift to resize",L"拖曳移動 · Shift 調整大小");
             }
         }
+        if(count==1&&chart){
+            using namespace Application::SnapshotHistory;
+            auto& bindings=g_app.datasetBindingsCandidate.dashboardCards;
+            auto it=bindings.find(g_app.selectedDashboardCards.front());
+            auto& db=g_app.session.Datasets();
+            auto record=it==bindings.end()?nullptr:db.Resolve(it->second);
+            if(record){
+                auto ref=describe(*record);
+                if((!record->analysis.empty()||!record->dataset.lineage.empty())&&
+                    status(db,*record,ref)!=Application::SnapshotHistory::State::Current)
+                    info=Ls(L"Historical or unverified source · ",L"歷史或待確認來源 · ")+record->displayName;
+            }
+        }
         if(count==1&&note)info=Ls(L"Edit the annotation below",L"編輯下方說明文字");
         Text(Caption,count==1&&note?caption:L"");
         EnableWindow(W(Caption),count==1&&note);EnableWindow(W(SaveText),count==1&&note);
@@ -345,7 +358,7 @@ struct Panel {
             item(AlignLeft,L"Align left",L"靠左對齊");item(AlignTop,L"Align top",L"靠上對齊");
             item(AlignWidth,L"Equal width",L"等寬");item(AlignHeight,L"Equal height",L"等高");
             RECT r{};GetWindowRect(W(Change),&r);
-            int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,g_app.window,nullptr);
+            int choice=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.bottom,0,g_app.window,nullptr);
             DestroyMenu(menu);
             if(choice)Command(choice,0);return;
         }

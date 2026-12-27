@@ -18,6 +18,12 @@
 #include <optional>
 #include <set>
 #include <type_traits>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace Application
 {
@@ -31,7 +37,21 @@ constexpr std::array<std::byte, 8> kMagic{
 // This is a reader/writer admission limit, not a wire-format change.
 // Source (3.2M cells), packed scores and one materialized score table can
 // coexist. Keep the encoded cap below the shared 512 MiB background budget.
-constexpr std::size_t kMaximumProjectBytes = 256 * 1024 * 1024;
+// A 1M x 10 schema-34 table needs ~298 MB (28 bytes/cell plus
+// row IDs, length fields and text). Preserve the old ceiling on x86.
+constexpr std::size_t kMaximumProjectBytes = (sizeof(void*)==8?320:256) * 1024 * 1024;
+static bool LargeArchiveFits(std::size_t bytes,bool reading){
+#ifdef _WIN32
+    if(bytes>(256ULL<<20)){
+        MEMORYSTATUSEX m{sizeof(m)};
+        // Reserve input plus expansion to typed cells and validation scratch.
+        const auto required=bytes*(reading?6ULL:2ULL)+(512ULL<<20);
+        return GlobalMemoryStatusEx(&m)&&m.ullAvailPhys>=required&&
+               m.ullAvailPageFile>=required&&m.ullAvailVirtual>=required;
+    }
+#endif
+    return true;
+}
 constexpr std::size_t kMaximumStringBytes = 1024 * 1024;
 constexpr std::size_t kMaximumCollectionEntries = 10000;
 constexpr std::size_t kMaximumDatasetRows = 1'000'000;
@@ -1080,6 +1100,46 @@ template<typename A> bool Io(A& archive, DatasetConsumerBindings& value)
         }else if constexpr(A::reading)value.probes.ranges.clear();
         if(!value.probes.valid()){archive.failure=CodecFailure::Invalid;return false;}
     }else if constexpr(A::reading)value.probes={};
+    if(archive.projectSchema>=ProjectSerializer::kScientificSchemaVersion){
+        auto& view=value.scientific;
+        auto& c=view.camera;
+        IO_FIELD(c,yaw);IO_FIELD(c,pitch);IO_FIELD(c,x);IO_FIELD(c,y);IO_FIELD(c,zoom);
+        IO_FIELD(c,ortho);IO_FIELD(c,axes);IO_FIELD(c,grid);
+        IO_FIELD(view,equal);
+        for(auto& a:view.axes){
+            IO_FIELD(a,log);IO_FIELD(a,custom);IO_FIELD(a,lo);IO_FIELD(a,hi);IO_FIELD(a,label);
+        }
+        auto& s=view.study;
+        if(archive.projectSchema>=32){
+            IO_FIELD(s,type);IO_FIELD(s,name);IO_FIELD(s,source);IO_FIELD(s,revision);
+            IO_FIELD(s,result);IO_FIELD(s,resultRevision);IO_FIELD(s,cluster);IO_FIELD(s,clusterRevision);
+            IO_FIELD(s,second);IO_FIELD(s,secondRevision);IO_FIELD(s,series);IO_FIELD(s,row);
+            IO_FIELD(s,visible);IO_FIELD(s,size);
+            for(auto& id:s.columns)if(!Io(archive,id))return false;
+            for(auto& f:s.formula)if(!Io(archive,f))return false;
+            IO_FIELD(s,a);IO_FIELD(s,b);IO_FIELD(s,c);IO_FIELD(s,d);IO_FIELD(s,samples);
+            if(archive.projectSchema>=34){
+                auto& m=s.model;
+                IO_FIELD(m,kind);IO_FIELD(m,space);IO_FIELD(m,residuals);
+                for(auto& x:m.beta)if(!Io(archive,x))return false;
+                for(auto& x:m.se)if(!Io(archive,x))return false;
+                IO_FIELD(m,sse);IO_FIELD(m,condition);IO_FIELD(m,count);
+            }else if constexpr(A::reading)s.model={};
+        }else if constexpr(A::reading)s={};
+        if(!view.valid()){archive.failure=CodecFailure::Invalid;return false;}
+    }else if constexpr(A::reading)value.scientific={};
+    if(archive.projectSchema>=33){
+        auto& s=value.simulation;
+        IO_FIELD(s,id);IO_FIELD(s,revision);IO_FIELD(s,oscillator);IO_FIELD(s,rk4);IO_FIELD(s,space);
+        if(archive.projectSchema>=34){IO_FIELD(s,adaptive);}
+        else if constexpr(A::reading)s.adaptive=false;
+        IO_FIELD(s,start);IO_FIELD(s,end);IO_FIELD(s,step);IO_FIELD(s,x);IO_FIELD(s,v);
+        IO_FIELD(s,rate);IO_FIELD(s,time);IO_FIELD(s,speed);
+        auto& c=s.camera;
+        IO_FIELD(c,yaw);IO_FIELD(c,pitch);IO_FIELD(c,x);IO_FIELD(c,y);IO_FIELD(c,zoom);
+        IO_FIELD(c,ortho);IO_FIELD(c,axes);IO_FIELD(c,grid);
+        if(!s.valid()){archive.failure=CodecFailure::Invalid;return false;}
+    }else if constexpr(A::reading)value.simulation={};
     IO_FIELD(value,mainChart);IO_FIELD(value,mainAnalysis);
     IO_FIELD(value,statisticalInference);
     std::vector<std::string> dashboardKeys;
@@ -1261,7 +1321,13 @@ template<typename A> bool Io(A& archive, PersistentRelationSamplingRecord& value
 template<typename A> bool Io(A& archive, PersistentDatasetTransformationRecord& value)
 {
     IO_FIELD(value, version); IO_FIELD(value, nodeId); IO_FIELD(value, pipeline);
-    IO_FIELD(value, revision); return true;
+    IO_FIELD(value, revision);
+    if(value.version==1)return value.research==Workflow::ResearchBinding{};
+    if(value.version!=2||!value.revision||!value.pipeline.steps.empty())return false;
+    IO_FIELD(value, research.method);
+    IO_FIELD(value, research.time);
+    IO_FIELD(value, research.response);
+    return value.research.valid();
 }
 template<typename A> bool Io(A& archive, PersistentDatasetStatisticsRecord& value)
 {
@@ -1365,7 +1431,20 @@ template<typename A> bool Io(A& archive, MindMap::NodeStyle& value)
 {
     IO_FIELD(value,fillColor);IO_FIELD(value,borderColor);IO_FIELD(value,textColor);
     IO_FIELD(value,borderWidth);IO_FIELD(value,cornerRadius);IO_FIELD(value,fontSize);
-    IO_FIELD(value,alignment);return true;
+    IO_FIELD(value,alignment);
+    if(archive.projectSchema>=35){
+        // Preserve v35 solid/gradient (0/1), with independent transparent stops.
+        std::uint8_t flags=static_cast<std::uint8_t>(value.gradient | (value.transparentStart<<1) | (value.transparentEnd<<2));
+        if(!Io(archive,flags)||flags>7)return false;
+        if constexpr(A::reading){
+            value.gradient=(flags&1)!=0;
+            value.transparentStart=(flags&2)!=0;
+            value.transparentEnd=(flags&4)!=0;
+        }
+        IO_FIELD(value,gradientEnd);IO_FIELD(value,gradientDegrees);
+        if(value.gradientEnd>0xffffffu||value.gradientDegrees>=360)return false;
+    }
+    return true;
 }
 template<typename A> bool Io(A& archive, MindMap::StaticTable& value)
 { IO_FIELD(value,headerRow);IO_FIELD(value,cells);return true; }
@@ -1579,9 +1658,32 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
         schemaVersion != kProbeSchemaVersion &&
         schemaVersion != kChartProbeSchemaVersion &&
         schemaVersion != kBoardContentSchemaVersion &&
+        schemaVersion != kViewportSchemaVersion &&
+        schemaVersion != kScientificSchemaVersion &&
+        schemaVersion != 32 && schemaVersion != 33 && schemaVersion != 34 &&
         schemaVersion != kSchemaVersion)
         return {ProjectSerializerStatus::UnsupportedSchema,
             "unsupported compatibility project schema version"};
+    if(schemaVersion<35&&snapshot.mindMap){
+        auto requiresGradient=[](const auto& page){
+            const MindMap::NodeStyle defaults;
+            for(auto& [id,node]:page.nodes)
+                if(node.style.transparentStart||node.style.transparentEnd||node.style.gradient||node.style.gradientEnd!=defaults.gradientEnd||
+                   node.style.gradientDegrees!=defaults.gradientDegrees)return true;
+            return false;
+        };
+        if(requiresGradient(*snapshot.mindMap)||std::any_of(snapshot.mindMap->inactivePages.begin(),
+           snapshot.mindMap->inactivePages.end(),requiresGradient))
+            return {ProjectSerializerStatus::UnsupportedPersistentState,"Mind map gradient settings require schema 35"};
+    }
+    if(schemaVersion<34&&(snapshot.datasetBindings.scientific.study.model.kind||snapshot.datasetBindings.simulation.adaptive))
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Spatial regression and RK45 require schema 34"};
+    if(schemaVersion<33&&snapshot.datasetBindings.simulation!=Scientific3D::Simulation{})
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Simulation requires schema 33"};
+    if(schemaVersion<32&&snapshot.datasetBindings.scientific.study!=Scientific3D::Study{})
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Research scene requires schema 32"};
+    if(schemaVersion<kScientificSchemaVersion&&snapshot.datasetBindings.scientific!=Scientific3D::Settings{})
+        return {ProjectSerializerStatus::UnsupportedPersistentState,"Scientific view requires schema 31"};
     if(schemaVersion<kViewportSchemaVersion&&!snapshot.datasetBindings.probes.ranges.empty())
         return {ProjectSerializerStatus::UnsupportedPersistentState,"Viewport requires schema 30"};
     if(schemaVersion<kBoardContentSchemaVersion&&snapshot.dashboard)
@@ -1716,6 +1818,11 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
          !snapshot.dashboard->animationTracks.empty()))
         return {ProjectSerializerStatus::UnsupportedPersistentState,
             "project schema predates Dashboard timeline state"};
+    if (schemaVersion < kSchemaVersion)
+        for (const auto& [id,state] : snapshot.workflow.instances.DatasetTransformationInstances())
+            if (state && state->research.method != Workflow::ResearchOperation::None)
+                return {ProjectSerializerStatus::UnsupportedPersistentState,
+                    "Legacy schema cannot store workflow research bindings."};
     if (schemaVersion < kWorkflowAnalysisSchemaVersion &&
         (!snapshot.workflow.instances.DatasetTransformationInstances().empty() ||
          !snapshot.workflow.instances.DatasetStatisticsInstances().empty()))
@@ -1963,6 +2070,15 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
 
     Writer writer;
     writer.projectSchema = schemaVersion;
+    for(const auto& item:snapshot.datasets.Records()){
+        const auto& d=item.second.dataset;
+        if(d.rows.size()*(16ULL+28ULL*d.columns.size())>(256ULL<<20)){
+            if(!LargeArchiveFits(kMaximumProjectBytes,false))
+                return {ProjectSerializerStatus::LimitExceeded,"insufficient memory for large project save"};
+            writer.bytes.reserve(kMaximumProjectBytes);
+            break;
+        }
+    }
     writer.bytes.insert(writer.bytes.end(), kMagic.begin(), kMagic.end());
     auto schema = schemaVersion;
     if (!Io(writer, schema) || !Io(writer, record))
@@ -1975,7 +2091,7 @@ ProjectSerializerResult ProjectSerializer::EncodeCompatible(
 ProjectSerializerResult ProjectSerializer::Decode(
     std::span<const std::byte> bytes, BasicSDocumentSnapshot& snapshot)
 {
-    if (bytes.size() > kMaximumProjectBytes)
+    if (bytes.size() > kMaximumProjectBytes || !LargeArchiveFits(bytes.size(),true))
         return {ProjectSerializerStatus::LimitExceeded,
             "project exceeds the maximum encoded size"};
     if (bytes.size() < kMagic.size() ||
@@ -2015,6 +2131,9 @@ ProjectSerializerResult ProjectSerializer::Decode(
         schema != kProbeSchemaVersion &&
         schema != kChartProbeSchemaVersion &&
         schema != kBoardContentSchemaVersion &&
+        schema != kViewportSchemaVersion &&
+        schema != kScientificSchemaVersion &&
+        schema != 32 && schema != 33 && schema != 34 &&
         schema != kSchemaVersion)
         return {ProjectSerializerStatus::UnsupportedSchema,
             "unsupported project schema version"};
@@ -2164,7 +2283,7 @@ ProjectSerializerResult ProjectSerializer::Load(
     if (error)
         return {ProjectSerializerStatus::IoError,
             "could not inspect project file"};
-    if (size > kMaximumProjectBytes)
+    if (size > kMaximumProjectBytes || !LargeArchiveFits(size,true))
         return {ProjectSerializerStatus::LimitExceeded,
             "project exceeds the maximum encoded size"};
     std::ifstream stream(path, std::ios::binary);

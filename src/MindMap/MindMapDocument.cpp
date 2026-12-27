@@ -53,7 +53,8 @@ bool ValidGeometry(Point p,const Geometry& g)
 }
 bool ValidStyle(const NodeStyle& s)
 {
-    return s.fillColor<=0xffffffu&&s.borderColor<=0xffffffu&&
+    return s.gradientEnd<=0xffffffu&&s.gradientDegrees<360&&
+        s.fillColor<=0xffffffu&&s.borderColor<=0xffffffu&&
         s.textColor<=0xffffffu&&std::isfinite(s.borderWidth)&&
         std::isfinite(s.cornerRadius)&&std::isfinite(s.fontSize)&&
         s.borderWidth>=0.0&&s.borderWidth<=32.0&&s.cornerRadius>=0.0&&

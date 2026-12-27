@@ -47,6 +47,21 @@ void ExpectEvaluationError(std::wstring_view expression, EvaluationError expecte
 
 int main()
 {
+    ExpectValue(L"factorial(0)+doublefactorial(7)",106);
+    ExpectValue(L"logfactorial(5)",std::log(120.));
+    ExpectValue(L"perm(8,2)+comb(8,2)",84);
+    ExpectValue(L"gamma(0.5)",std::sqrt(std::acos(-1.)));
+    ExpectValue(L"loggamma(-0.5)",std::log(2*std::sqrt(std::acos(-1.))));
+    ExpectValue(L"beta(2,3)",1./12);
+    ExpectValue(L"logbeta(2,3)",-std::log(12.));
+    ExpectValue(L"erf(1)",.8427007929497149);
+    ExpectValue(L"erfc(1)",.15729920705028513);
+    ExpectValue(L"besselj(0,1)",.7651976865579666);
+    ExpectValue(L"bessely(0,1)",.08825696421567696);
+    for(auto s:{L"gamma(-1)",L"beta(0,1)",L"comb(3,4)",L"factorial(.5)",L"bessely(0,0)"})
+        ExpectEvaluationError(s,EvaluationError::DomainError);
+    ExpectEvaluationError(L"erfc(100)",EvaluationError::Underflow);
+    ExpectEvaluationError(L"factorial(171)",EvaluationError::Overflow);
     // Arithmetic, precedence, right associativity, and mathematical unary-minus.
     ExpectValue(L"1+2*3", 7);
     ExpectValue(L"(1+2)*3", 9);
@@ -82,9 +97,28 @@ int main()
     ExpectValue(L"asin(1)", pi / 2);
     ExpectValue(L"acos(1)", 0);
     ExpectValue(L"atan(0)", 0);
+    ExpectValue(L"min(-2,3)",-2);
+    ExpectValue(L"max(-4,min(2,3))",2);
+    ExpectValue(L"min(1,max(0,acos(1)))",0);
+    ExpectParseError(L"min(2)", ParseError::InvalidArity);
+    ExpectParseError(L"max(1,2,3)", ParseError::InvalidArity);
+    ExpectValue(L"atan2(1,-1)", .75*std::acos(-1.));
+    ExpectValue(L"asinh(sinh(-2))", -2);
+    ExpectValue(L"log1p(expm1(0.5))",0.5);
+    ExpectValue(L"log2(8)+cbrt(-27)",0);
+    ExpectValue(L"expm1(0)+pi",std::acos(-1.0));
+    ExpectValue(L"acosh(cosh(2))", 2);
+    ExpectValue(L"atanh(tanh(1))", 1);
+    for (auto invalid : {L"atan2(0,0)", L"atanh(-1)", L"acosh(.5)", L"sinh(10000)", L"max(0,acos(2))", L"min(1/0,2)"})
+        assert(!Evaluate(invalid).valid);
+    ExpectParseError(L"atan2(1)", ParseError::InvalidArity);
     ExpectValue(L"sqrt(abs(-4))", 2);
     ExpectValue(L"ln(e)", 1);
     ExpectValue(L"log(100)", 2);
+    ExpectValue(L"log10(pow(10,3))",3);
+    ExpectValue(L"pow(-2,3)",-8);
+    ExpectParseError(L"pow(3)",ParseError::InvalidArity);
+    ExpectEvaluationError(L"pow(-1,.5)",EvaluationError::DomainError);
     ExpectValue(L"sin(cos(0))", std::sin(1.0));
     ExpectValue(L"exp(-x^2)", std::exp(-4.0), 2);
 

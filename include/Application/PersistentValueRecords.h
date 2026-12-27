@@ -130,6 +130,7 @@ struct PersistentDatasetTransformationRecord
     Workflow::NodeId nodeId;
     DataModel::TransformationPipeline pipeline;
     std::uint64_t revision = 0;
+    Workflow::ResearchBinding research;
 };
 struct PersistentDatasetStatisticsRecord
 {
