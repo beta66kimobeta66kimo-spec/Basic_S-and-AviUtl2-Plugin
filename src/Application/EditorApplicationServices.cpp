@@ -173,6 +173,8 @@ CommitResult EditorStateSession::CommitDocument(EditorState candidate,
             std::wstring(registryDiagnostic.begin(),registryDiagnostic.end())};
     const auto exists=[&](const std::optional<DatasetId>& id)
         {return !id||datasetsCandidate.Resolve(*id);};
+    if(!bindingsCandidate.scientific.valid()||!bindingsCandidate.simulation.valid())
+        return {CommitStatus::InvalidCandidate,L"Invalid scientific view or simulation."};
     if(!bindingsCandidate.probes.valid()||!bindingsCandidate.halfLife.valid()||!exists(bindingsCandidate.mainChart)||
         !exists(bindingsCandidate.mainAnalysis)||
         !exists(bindingsCandidate.statisticalInference)||
@@ -423,8 +425,15 @@ void TemporalPlaybackController::SetProgress(double normalized) noexcept
 
 void TemporalPlaybackController::Play() noexcept
 {
-    if (state_ == PlaybackState::Completed || progress_ >= 1.0)
-        progress_ = 0.0;
+    Play(Motion::Forward);
+}
+
+void TemporalPlaybackController::Play(Motion motion) noexcept
+{
+    motion_=motion;
+    if(motion==Motion::Reverse){
+        if(progress_<=0)progress_=1;
+    }else if(progress_>=1&&motion!=Motion::PingPong)progress_=0;
     playStartProgress_ = progress_;
     state_ = PlaybackState::Playing;
 }
@@ -451,9 +460,17 @@ bool TemporalPlaybackController::AdvanceFromPlayStart(
         durationSeconds_ <= 0.0)
         return false;
     const double previous = progress_;
-    progress_ = (std::min)(1.0, playStartProgress_ +
-        elapsedSincePlay.count() / durationSeconds_);
-    if (progress_ >= 1.0) state_ = PlaybackState::Completed;
+    const double elapsed=elapsedSincePlay.count()/durationSeconds_;
+    if(!std::isfinite(elapsed))return false;
+    if(motion_==Motion::Reverse){
+        progress_=(std::max)(0.,playStartProgress_-elapsed);
+        if(progress_<=0)state_=PlaybackState::Completed;
+    }else if(motion_==Motion::Loop)progress_=std::fmod(playStartProgress_+elapsed,1.);
+    else if(motion_==Motion::PingPong)progress_=1.-std::abs(1.-std::fmod(playStartProgress_+elapsed,2.));
+    else{
+        progress_=(std::min)(1.,playStartProgress_+elapsed);
+        if(progress_>=1)state_=PlaybackState::Completed;
+    }
     return progress_ != previous;
 }
 
@@ -692,6 +709,9 @@ LiveDocumentController::LiveDocumentController(EditorStateSession& editor,
         {
             const auto* record=editor.Datasets().Resolve(id);
             return record?&record->dataset:nullptr;
+        },[&editor](const DataModel::DatasetId& id)->std::uint64_t{
+            const auto* record=editor.Datasets().Resolve(id);
+            return record?record->revision:0;
         });
     editor_->SetHistoryObserver([this](const EditorStateSession::HistoryEvent& event)
         { ObserveMainHistory(event); });
@@ -747,6 +767,8 @@ void LiveDocumentController::AppendHistoryEntry(HistoryEntry entry)
 void LiveDocumentController::ObserveMainHistory(
     const EditorStateSession::HistoryEvent& event)
 {
+    for(const auto& [resource,binding]:workflow_->Model().InstanceStore().DataResources())
+        if(binding.datasetId)(void)workflow_->Model().Runtime().MarkResourceDirty(resource);
     if (executingHistory_) return;
     if (event.operation == EditorStateSession::HistoryOperation::Commit)
     {

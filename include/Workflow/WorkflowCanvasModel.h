@@ -234,6 +234,7 @@ public:
     [[nodiscard]] const std::map<NodeId, NodePresentation>& Presentations() const noexcept;
     [[nodiscard]] std::shared_ptr<RelationSamplingNodeState>
         FindRelationSamplingState(const NodeId& nodeId) const noexcept;
+    [[nodiscard]] bool ConfigureResearch(const NodeId&, ResearchBinding);
     [[nodiscard]] bool ConfigureDatasetTransformation(const NodeId& nodeId,
         DataModel::TransformationPipeline pipeline);
     [[nodiscard]] bool ConfigureDatasetStatistics(const NodeId& nodeId,

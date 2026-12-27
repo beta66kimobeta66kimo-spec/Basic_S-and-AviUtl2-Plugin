@@ -180,7 +180,10 @@ public:
     [[nodiscard]] Workflow::TemporalEvaluationContext Context() const noexcept;
 
     void SetProgress(double normalized) noexcept;
+    enum class Motion { Forward, Reverse, Loop, PingPong };
     void Play() noexcept;
+    void Play(Motion direction) noexcept;
+    [[nodiscard]] Motion Direction() const noexcept {return motion_;}
     void Pause() noexcept;
     void Stop() noexcept;
     // elapsedSincePlay is measured from the most recent Play/Resume call.
@@ -195,6 +198,7 @@ private:
     double durationSeconds_ = 3.0;
     double progress_ = 0.0;
     double playStartProgress_ = 0.0;
+    Motion motion_=Motion::Forward;
     PlaybackState state_ = PlaybackState::Stopped;
 };
 

@@ -44,7 +44,7 @@ NodeAddError WorkflowRuntime::AddNode(WorkflowNode node)
 {
     const NodeId nodeId = node.Id();
     const NodeAddError result = graph_.AddNode(std::move(node));
-    if (result == NodeAddError::None) cache_.try_emplace(nodeId);
+    if (result == NodeAddError::None) { Supersede(); cache_.try_emplace(nodeId); }
     return result;
 }
 
@@ -60,6 +60,7 @@ bool WorkflowRuntime::RemoveNode(const NodeId& nodeId)
             affectedTargets.push_back(connection.targetNodeId);
     }
     if (!graph_.RemoveNode(nodeId)) return false;
+    Supersede();
     evaluators_.erase(nodeId);
     cache_.erase(nodeId);
     for (const NodeId& target : affectedTargets)
@@ -151,10 +152,16 @@ std::size_t WorkflowRuntime::MarkResourceDirty(const ResourceId& resourceId)
 
 ExecutionResult WorkflowRuntime::Execute(std::optional<NodeId> target)
 {
+    Supersede();
+    return ExecutePlan(BuildExecutionPlan(graph_,target),{},nullptr);
+}
+
+ExecutionResult WorkflowRuntime::ExecutePlan(const WorkflowExecutionPlan& plan,
+    std::stop_token stop,std::atomic_size_t* progress)
+{
     EnsureCacheEntries();
     ExecutionResult result;
     result.generation = ++generation_;
-    const WorkflowExecutionPlan plan = BuildExecutionPlan(graph_, target);
     result.planError = plan.error;
     result.cycleNodes = plan.cycleNodes;
     if (!plan.IsValid())
@@ -167,8 +174,11 @@ ExecutionResult WorkflowRuntime::Execute(std::optional<NodeId> target)
         return result;
     }
 
+    std::size_t processed=0;
     for (const NodeId& nodeId : plan.order)
     {
+        if(stop.stop_requested())break;
+        if(progress)progress->store(processed++);
         const WorkflowNode* node = graph_.FindNode(nodeId);
         CacheEntry& entry = cache_[nodeId];
         if (entry.status.state == NodeExecutionState::Succeeded)
@@ -211,7 +221,7 @@ ExecutionResult WorkflowRuntime::Execute(std::optional<NodeId> target)
         try
         {
             evaluation = evaluator->second->Evaluate(
-                NodeEvaluationContext{*node, inputs, result.generation});
+                NodeEvaluationContext{*node, inputs, result.generation,stop});
         }
         catch (...)
         {
@@ -286,6 +296,7 @@ void WorkflowRuntime::EnsureCacheEntries()
 
 void WorkflowRuntime::MarkNodeAndDownstreamDirty(const NodeId& nodeId)
 {
+    Supersede();
     EnsureCacheEntries();
     std::set<NodeId> visited;
     std::vector<NodeId> pending{nodeId};

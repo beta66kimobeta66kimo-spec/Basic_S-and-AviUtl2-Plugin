@@ -46,6 +46,11 @@ struct NodeStyle
         textColor=0x00f1f4f8u;
     double borderWidth=1.0,cornerRadius=12.0,fontSize=14.0;
     TextAlignment alignment=TextAlignment::Center;
+    // Screen-space degrees clockwise, 0 points right. Solid is the legacy default.
+    bool gradient=false;
+    bool transparentStart=false,transparentEnd=false;
+    std::uint32_t gradientEnd=0x00845766u;
+    std::uint32_t gradientDegrees=90;
     auto operator<=>(const NodeStyle&) const=default;
 };
 struct StaticTable

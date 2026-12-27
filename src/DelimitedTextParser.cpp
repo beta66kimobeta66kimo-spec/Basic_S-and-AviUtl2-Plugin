@@ -1,4 +1,5 @@
 #include "DelimitedTextParser.h"
+#include "PackedImport.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -98,7 +99,7 @@ DelimiterMode DetectDelimiter(std::string_view text) noexcept
 }
 
 static ParseResult ParseBlock(std::string_view text, DelimiterMode delimiterMode,
-    const ParseLimits& limits, const ParseControl* control,bool firstBlock)
+    const ParseLimits& limits, const ParseControl* control,bool firstBlock,bool packed=false)
 {
     if(control && control->cancelled && control->cancelled())return Failure(ParseErrorCode::Cancelled,0,1,1);
     if (text.empty()) return Failure(ParseErrorCode::EmptyInput, 0, 1, 1);
@@ -152,6 +153,7 @@ static ParseResult ParseBlock(std::string_view text, DelimiterMode delimiterMode
         return true;
     };
     const auto finishField = [&](std::size_t offset, ParseResult& errorResult) {
+        if(packed&&row.size()>=10000)throw std::length_error("Dataset exceeds 10,000 columns");
         if (++totalFields > limits.maximumFields)
         {
             errorResult = fail(ParseErrorCode::TooManyFields, offset);
@@ -262,14 +264,21 @@ ParseResult ParseDelimitedText(std::string_view text,DelimiterMode mode,const Pa
 
 // Split only after complete records. Quote parity survives buffer boundaries,
 // including a doubled quote split across two reads. ParseBlock checks grammar.
-ParseResult ParseDatasetStream(std::istream& in,size_t bytes,DelimiterMode mode,
-                               const ParseControl* control,StreamProfile* profile){
+static ParseResult Stream(std::istream& in,size_t bytes,DelimiterMode mode,
+                               const ParseControl* control,StreamProfile* profile,PackedImport* compact){
     using Clock=std::chrono::steady_clock;
     if(profile)*profile={};
     if(bytes>datasetFileLimit)throw std::length_error("Dataset input exceeds 128 MiB. Split the file.");
     if(!bytes)return Failure(ParseErrorCode::EmptyInput,0,1,1);
     ParseResult out;
     ParseLimits remaining;
+    if(compact){
+        remaining.maximumFields=10010000;
+        remaining.maximumRows=1000001;
+        compact->rows.data.reserve(bytes);
+        compact->rows.ends.reserve((std::min)(bytes+1,size_t(10010001)));
+        compact->rows.starts.reserve((std::min)(bytes+1,size_t(1000002)));
+    }
     std::string buffer(256u<<10,0),batch;
     bool quoted=false;
     size_t consumed=0,base=0,record=0;
@@ -277,9 +286,9 @@ ParseResult ParseDatasetStream(std::istream& in,size_t bytes,DelimiterMode mode,
     auto flush=[&](){
         ParseControl inner;
         if(control)inner.cancelled=control->cancelled;
-        auto part=ParseBlock(batch,mode,remaining,&inner,base==0);
+        auto part=ParseBlock(batch,mode,remaining,&inner,base==0,compact!=nullptr);
         if(!part.Succeeded()){
-            out.error=part.error;out.error.byteOffset+=base;out.error.row+=out.table.rows.size();
+            out.error=part.error;out.error.byteOffset+=base;out.error.row+=compact?compact->rows.size():out.table.rows.size();
             out.table={};return false;
         }
         out.table.delimiter=part.table.delimiter;
@@ -289,6 +298,19 @@ ParseResult ParseDatasetStream(std::istream& in,size_t bytes,DelimiterMode mode,
         for(size_t i=0;i<part.table.rows.size();++i){
             auto& row=part.table.rows[i];
             remaining.maximumFields-=row.size();--remaining.maximumRows;
+            if(compact){
+                auto& r=compact->rows;
+                compact->columnCount=out.table.columnCount;
+                for(size_t j=0;j<row.size();++j){
+                    r.data.append(row[j]);
+                    r.ends.push_back(uint32_t(r.data.size())|(part.table.ExplicitEmpty(i,j)?PackedImport::quoted:0));
+                    if(row[j].size()>15)compact->externalBytes+=row[j].size()+48;
+                }
+                r.starts.push_back(uint32_t(r.ends.size()-1));
+                if(compact->storage()>(240u<<20))throw std::length_error("Packed CSV exceeds parsing budget");
+                // A bounded header probe only. Never expose it as the full dataset.
+                if(r.size()>32||base>=(1u<<20))continue;
+            }
             estimate+=256.+row.capacity()*sizeof(std::string)+row.size()*80.;
             for(auto& field:row)if(field.capacity()>15)estimate+=2.*(field.capacity()+32.);
             if(estimate>480.*1024*1024)throw std::length_error("Dataset exceeds 480 MiB estimated working budget. Split the file.");
@@ -324,6 +346,17 @@ ParseResult ParseDatasetStream(std::istream& in,size_t bytes,DelimiterMode mode,
     }
     if(in.peek()!=std::char_traits<char>::eof()||in.bad())throw std::runtime_error("File changed or unreadable");
     if(control&&control->cancelled&&control->cancelled())return Failure(ParseErrorCode::Cancelled,bytes,0,0);
+    return out;
+}
+ParseResult ParseDatasetStream(std::istream& in,size_t bytes,DelimiterMode mode,
+                               const ParseControl* control,StreamProfile* profile){
+    return Stream(in,bytes,mode,control,profile,nullptr);
+}
+ParseResult ParsePacked(std::istream& in,size_t bytes,DelimiterMode mode,PackedImport& dest,
+                        const ParseControl* control,StreamProfile* profile){
+    PackedImport scratch;
+    auto out=Stream(in,bytes,mode,control,profile,&scratch);
+    if(out.Succeeded())dest=std::move(scratch);
     return out;
 }
 }

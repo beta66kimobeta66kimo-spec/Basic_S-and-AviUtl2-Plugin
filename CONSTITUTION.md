@@ -45,7 +45,7 @@ Basic_S 是以 C++ 為主要開發語言的通用統計分析、資料處理及�
 相關文件：
 
 - [開發者指南](docs/developer/README.md)
-- [架構決策紀錄](docs/research/ARCHITECTURE_DECISIONS.md)
+- [架構決策紀錄](docs/developer/README.md)
 
 ## Article 4 — 開發原則
 
@@ -83,7 +83,7 @@ Basic_S 是以 C++ 為主要開發語言的通用統計分析、資料處理及�
 
 - [科學方法參考](docs/scientific/README.md)
 - [統計方法手冊](docs/statistics/README.md)
-- [統計數值驗證](docs/research/STATISTICAL_VALIDATION.md)
+- [統計數值驗證](docs/scientific/README.md)
 
 ## Article 6 — 資料完整性
 
@@ -133,7 +133,7 @@ Basic_S 是以 C++ 為主要開發語言的通用統計分析、資料處理及�
 相關文件：
 
 - [建置指南](BUILDING.md)
-- [開發同步狀態](docs/development/CURRENT_STATUS.md)
+- [開發同步狀態](docs/FEATURES.md)
 - [版本紀錄](CHANGELOG.md)
 
 ## Article 9 — AI 輔助開發
@@ -164,8 +164,8 @@ AI 生成內容須接受與人工開發相同的品質要求。
 相關文件：
 
 - [第三方授權聲明](THIRD_PARTY_NOTICES.md)
-- [開源參考登錄](docs/research/OPEN_SOURCE_REGISTER.md)
-- [專利審查登錄](docs/research/PATENT_REVIEW_REGISTER.md)
+- [開源參考登錄](THIRD_PARTY_NOTICES.md)
+- [第三方使用範圍](THIRD_PARTY_NOTICES.md)
 
 本規約不限制 GPLv3 所授予的權利。
 
@@ -199,6 +199,6 @@ AI 生成內容須接受與人工開發相同的品質要求。
 - [貢獻規範](CONTRIBUTING.md)
 - [社群行為準則](CODE_OF_CONDUCT.md)
 - [安全政策](SECURITY.md)
-- [文件總索引](docs/README.md)
-- [專案歷程](docs/PROJECT_HISTORY.md)
+- [文件總索引](README.md)
+- [專案歷程](CHANGELOG.md)
 - [授權全文](LICENSE.txt)

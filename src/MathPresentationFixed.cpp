@@ -32,11 +32,18 @@ std::wstring Variable(FunctionExpression::VariableIdentifier value)
 std::wstring FunctionName(FunctionExpression::FunctionKind value)
 {
     using F = FunctionExpression::FunctionKind;
+    if(auto name=FunctionExpression::SpecialName(value))return name;
     switch (value) { case F::Sin:return L"sin"; case F::Cos:return L"cos";
     case F::Tan:return L"tan"; case F::Asin:return L"asin";
     case F::Acos:return L"acos"; case F::Atan:return L"atan";
+    case F::Atan2:return L"atan2"; case F::Sinh:return L"sinh";
+    case F::Cosh:return L"cosh"; case F::Tanh:return L"tanh";
+    case F::Asinh:return L"asinh"; case F::Acosh:return L"acosh"; case F::Atanh:return L"atanh";
+    case F::Minimum:return L"min"; case F::Maximum:return L"max";
     case F::Sqrt:return L"sqrt"; case F::Abs:return L"abs";
     case F::Exp:return L"exp"; case F::Ln:return L"ln";
+    case F::Expm1:return L"expm1"; case F::Log1p:return L"log1p";
+    case F::Cbrt:return L"cbrt"; case F::Log2:return L"log2";
     case F::Log10:return L"log"; }
     return L"?";
 }
@@ -66,6 +73,7 @@ MathPresentationNode FromAst(const FunctionExpression::AstNode* ast,
             MathPresentationKind::Radical : MathPresentationKind::FunctionCall;
         node.text = FunctionName(ast->function);
         node.children.push_back(FromAst(ast->left.get(), ChildId(id, 0)));
+        if(ast->right)node.children.push_back(FromAst(ast->right.get(), ChildId(id, 1)));
     }
     else
     {
@@ -131,7 +139,8 @@ std::wstring FlattenMathPresentation(const MathPresentationNode& node)
     if (node.kind == MathPresentationKind::Radical)
         return L"\u221a(" + FlattenMathPresentation(node.children.front()) + L")";
     if (node.kind == MathPresentationKind::FunctionCall)
-        return node.text + L"(" + FlattenMathPresentation(node.children.front()) + L")";
+        return node.text + L"(" + FlattenMathPresentation(node.children.front()) +
+            (node.children.size()==2 ? L", "+FlattenMathPresentation(node.children[1]) : L"") + L")";
     if (node.kind == MathPresentationKind::Superscript)
     {
         const auto exponent = FlattenMathPresentation(node.children[1]);

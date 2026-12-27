@@ -534,7 +534,7 @@ void TestSemanticRoundTripAndIsolation()
     source.elements[3].visual.heatmapColumns = 2;
     source.elements[3].visual.backgroundImage.enabled = 1;
     source.elements[3].visual.backgroundImage.fitMode = 2;
-    Require(CompositeSemanticState::EncodeBoundedUtf8("C:/image.png",
+    Require(CompositeSemanticState::EncodeBoundedUtf8("image.png",
         source.elements[3].visual.backgroundPath) ==
         CompositeSemanticState::TextError::None, "background path encodes");
     Require(CompositeSemanticState::EncodeBoundedUtf8("R1\nR2", "C1\nC2",

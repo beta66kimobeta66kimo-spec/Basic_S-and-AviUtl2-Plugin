@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ChartGallery.h"
 
@@ -9,6 +9,7 @@
 
 namespace Standalone
 {
+enum class GalleryRoute { Chart, ScientificTools, SpatialData, Statistics };
 struct ChartGallerySelection
 {
     ChartType type = ChartType::Bar;
@@ -19,5 +20,5 @@ struct ChartGallerySelection
     HWND owner, ChartGallerySelection current,
     const DataModel::TypedDataset* dataset,
     const DataModel::DatasetChartMapping* mapping,
-    bool traditionalChinese) noexcept;
+    bool traditionalChinese, GalleryRoute* route=nullptr) noexcept;
 }

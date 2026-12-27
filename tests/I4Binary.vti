@@ -1,0 +1,5 @@
+<VTKFile type="ImageData" byte_order="LittleEndian">
+<ImageData WholeExtent="-1 1 1 2 0 1" Origin="1 2 3" Spacing="0.5 2 4">
+<Piece Extent="-1 1 1 2 0 1"><PointData Scalars="signal">
+<DataArray type="Int16" Name="signal" format="binary">GAAAAPv//P/9//7///8AAAEAAgADAAQABQAGAA==</DataArray>
+</PointData><CellData/></Piece></ImageData></VTKFile>

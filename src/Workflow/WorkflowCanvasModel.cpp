@@ -214,6 +214,17 @@ WorkflowCanvasModel::FindRelationSamplingState(const NodeId& nodeId) const noexc
     return instanceStore_.FindRelationSampling(nodeId);
 }
 
+bool WorkflowCanvasModel::ConfigureResearch(const NodeId& id,ResearchBinding binding)
+{
+    auto state=instanceStore_.FindDatasetTransformation(id);
+    if(!state||!state->pipeline.steps.empty()||!binding.valid()||
+       !runtime_.Graph().FindNode(id)||state->revision==UINT64_MAX)return false;
+    if(binding==state->research)return true;
+    state->research=std::move(binding);
+    ++state->revision;
+    return runtime_.MarkNodeDirty(id);
+}
+
 bool WorkflowCanvasModel::ConfigureDatasetTransformation(const NodeId& nodeId,
     DataModel::TransformationPipeline pipeline)
 {
@@ -221,6 +232,7 @@ bool WorkflowCanvasModel::ConfigureDatasetTransformation(const NodeId& nodeId,
     std::string diagnostic;
     if (!state || !DataModel::ValidateTransformationPipeline(pipeline, diagnostic))
         return false;
+    state->research = {};
     state->pipeline = std::move(pipeline);
     ++state->revision;
     return runtime_.MarkNodeDirty(nodeId);
@@ -574,6 +586,10 @@ std::vector<NodeId> WorkflowCanvasModel::CloneNodes(
         (void)ResizeNode(*cloned, presentation->second.width,
             presentation->second.height);
         (void)runtime_.SetNodeName(*cloned, source->Name());
+        if (auto config = instanceStore_.FindDatasetTransformation(sourceId))
+            *instanceStore_.FindDatasetTransformation(*cloned) = *config;
+        if (auto config = instanceStore_.FindDatasetStatistics(sourceId))
+            *instanceStore_.FindDatasetStatistics(*cloned) = *config;
         if (source->Data())
         {
             const auto* clonedData = instanceStore_.FindDataForNode(*cloned);

@@ -1,4 +1,4 @@
-#include "Workflow/WorkspaceAppearance.h"
+﻿#include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/StandaloneChartGallery.h"
 #include "Standalone/StandaloneChartGalleryLayout.h"
 #include "Workflow/WorkflowWorkspaceUI.h"
@@ -55,7 +55,8 @@ struct State
     const DataModel::TypedDataset* dataset{};
     const DataModel::DatasetChartMapping* mapping{};
     bool chinese=false,accepted=false;
-    HWND search{},category{},grid{},details{},ok{},cancel{};
+    HWND search{},category{},grid{},details{},ok{},cancel{},related{};
+    GalleryRoute* route{};
     HFONT titleFont{},headingFont{},bodyFont{},secondaryFont{};
     std::vector<const ChartGallery::Descriptor*> filtered;
     int selectedIndex=-1,focusedIndex=-1,hoverIndex=-1,gridScroll=0;
@@ -382,13 +383,28 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
         state->category=CreateWindowExW(0,kCategoryClassName,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_CLIPSIBLINGS,0,0,0,0,window,reinterpret_cast<HMENU>(IdCategory),GetModuleHandleW(nullptr),state);
         state->grid=CreateWindowExW(0,kGridClassName,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|WS_BORDER,0,0,0,0,window,reinterpret_cast<HMENU>(IdGrid),GetModuleHandleW(nullptr),state);
         state->details=CreateWindowExW(0,kDetailsClassName,L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|WS_BORDER|WS_CLIPSIBLINGS,0,0,0,0,window,reinterpret_cast<HMENU>(IdDetails),GetModuleHandleW(nullptr),state);
+        if(state->route)state->related=add(L"BUTTON",T(state->chinese,L"Scientific / 3D…",L"科學圖表／3D…"),WS_TABSTOP,9105);
         state->ok=add(L"BUTTON",T(state->chinese,L"Confirm",L"確認"),BS_DEFPUSHBUTTON|WS_TABSTOP,IdOk);state->cancel=add(L"BUTTON",T(state->chinese,L"Cancel",L"取消"),WS_TABSTOP,IdCancel);
         NONCLIENTMETRICSW ncm{sizeof(ncm)};SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(ncm),&ncm,0);LOGFONTW base=ncm.lfMessageFont;base.lfHeight=MulDiv(-11,GetDpiForWindow(window),72);base.lfWeight=FW_NORMAL;state->bodyFont=CreateFontIndirectW(&base);base.lfHeight=MulDiv(-10,GetDpiForWindow(window),72);state->secondaryFont=CreateFontIndirectW(&base);base.lfHeight=MulDiv(-11,GetDpiForWindow(window),72);base.lfWeight=FW_SEMIBOLD;state->headingFont=CreateFontIndirectW(&base);base.lfHeight=MulDiv(-19,GetDpiForWindow(window),72);base.lfWeight=FW_SEMIBOLD;state->titleFont=CreateFontIndirectW(&base);SendMessageW(state->search,WM_SETFONT,reinterpret_cast<WPARAM>(state->bodyFont),TRUE);SendMessageW(state->ok,WM_SETFONT,reinterpret_cast<WPARAM>(state->bodyFont),TRUE);SendMessageW(state->cancel,WM_SETFONT,reinterpret_cast<WPARAM>(state->bodyFont),TRUE);
         SendMessageW(state->search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(T(state->chinese,L"Search charts",L"搜尋圖表")));
         Refresh(*state);return 0;
     }
-    case WM_SIZE:if(state){RECT c{};GetClientRect(window,&c);const int cw=static_cast<int>(c.right),ch=static_cast<int>(c.bottom),m=Scale(window,12),gap=Scale(window,10),row=Scale(window,30),categories=Scale(window,36),button=Scale(window,92);const int top=m+row+gap+categories+gap,bottom=ch-m-row-gap;const auto body=CalculateBodyMetrics((std::max)(1,cw-m*2),(std::max)(1,bottom-top),static_cast<int>(GetDpiForWindow(window)));MoveWindow(state->search,m,m,(std::max)(1,cw-m*2),row,TRUE);MoveWindow(state->category,m,m+row+gap,(std::max)(1,cw-m*2),categories,TRUE);MoveWindow(state->grid,m+body.grid.x,top+body.grid.y,body.grid.width,body.grid.height,TRUE);MoveWindow(state->details,m+body.details.x,top+body.details.y,body.details.width,body.details.height,TRUE);const int by=ch-m-row;MoveWindow(state->cancel,cw-m-button,by,button,row,TRUE);MoveWindow(state->ok,cw-m-button*2-gap,by,button,row,TRUE);UpdateGridScroll(*state);UpdateDetailsScroll(*state);}return 0;
-    case WM_COMMAND:if(!state)break;if(LOWORD(wParam)==IdSearch&&HIWORD(wParam)==EN_CHANGE){Refresh(*state);return 0;}if(LOWORD(wParam)==IdOk&&HIWORD(wParam)==BN_CLICKED){if(IsWindowEnabled(state->ok))Close(window,*state,true);return 0;}if(LOWORD(wParam)==IdCancel&&HIWORD(wParam)==BN_CLICKED){Close(window,*state,false);return 0;}break;
+    case WM_SIZE:if(state){RECT c{};GetClientRect(window,&c);const int cw=static_cast<int>(c.right),ch=static_cast<int>(c.bottom),m=Scale(window,12),gap=Scale(window,10),row=Scale(window,30),categories=Scale(window,36),button=Scale(window,92);const int top=m+row+gap+categories+gap,bottom=ch-m-row-gap;const auto body=CalculateBodyMetrics((std::max)(1,cw-m*2),(std::max)(1,bottom-top),static_cast<int>(GetDpiForWindow(window)));MoveWindow(state->search,m,m,(std::max)(1,cw-m*2),row,TRUE);MoveWindow(state->category,m,m+row+gap,(std::max)(1,cw-m*2),categories,TRUE);MoveWindow(state->grid,m+body.grid.x,top+body.grid.y,body.grid.width,body.grid.height,TRUE);MoveWindow(state->details,m+body.details.x,top+body.details.y,body.details.width,body.details.height,TRUE);const int by=ch-m-row;
+        if(state->related)MoveWindow(state->related,m,by,(std::max)(1,(std::min)(Scale(window,175),cw-m*2-button*2-gap*2)),row,TRUE);
+        MoveWindow(state->cancel,cw-m-button,by,button,row,TRUE);MoveWindow(state->ok,cw-m-button*2-gap,by,button,row,TRUE);UpdateGridScroll(*state);UpdateDetailsScroll(*state);}return 0;
+    case WM_COMMAND:if(!state)break;
+        if(LOWORD(wParam)==9105&&state->route&&HIWORD(wParam)==BN_CLICKED){
+            auto menu=CreatePopupMenu();if(!menu)return 0;
+            AppendMenuW(menu,MF_STRING,1,T(state->chinese,L"Scientific plots and calculations · Data…",L"科學製圖與計算 · 資料工具庫…"));
+            AppendMenuW(menu,MF_STRING,2,T(state->chinese,L"3D · Map source columns to XYZ…",L"3D · 對應來源資料的 XYZ 欄位…"));
+            AppendMenuW(menu,MF_STRING,3,T(state->chinese,L"Statistical analysis and diagnostics…",L"統計分析與結果診斷…"));
+            RECT r{};GetWindowRect(state->related,&r);
+            int choice=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,r.left,r.top,0,window,nullptr);
+            DestroyMenu(menu);
+            if(choice){*state->route=GalleryRoute(choice);Close(window,*state,false);}
+            return 0;
+        }
+        if(LOWORD(wParam)==IdSearch&&HIWORD(wParam)==EN_CHANGE){Refresh(*state);return 0;}if(LOWORD(wParam)==IdOk&&HIWORD(wParam)==BN_CLICKED){if(IsWindowEnabled(state->ok))Close(window,*state,true);return 0;}if(LOWORD(wParam)==IdCancel&&HIWORD(wParam)==BN_CLICKED){Close(window,*state,false);return 0;}break;
     case WM_CLOSE:if(state){Close(window,*state,false);return 0;}break;
     case WM_DESTROY:if(state){for(HFONT font:{state->titleFont,state->headingFont,state->bodyFont,state->secondaryFont})if(font)DeleteObject(font);state->titleFont=state->headingFont=state->bodyFont=state->secondaryFont=nullptr;}return 0;
     case WM_ERASEBKGND:{RECT r{};GetClientRect(window,&r);Fill(reinterpret_cast<HDC>(wParam),r,Background);return 1;}
@@ -408,9 +424,9 @@ bool Register(HINSTANCE instance)
 
 std::optional<ChartGallerySelection> ShowChartGallery(HWND owner,
     ChartGallerySelection current,const DataModel::TypedDataset* dataset,
-    const DataModel::DatasetChartMapping* mapping,bool traditionalChinese) noexcept
+    const DataModel::DatasetChartMapping* mapping,bool traditionalChinese,GalleryRoute* route) noexcept
 {
-    if(!owner||!Register(GetModuleHandleW(nullptr)))return std::nullopt;State state;state.opening=current;state.selected=current;state.dataset=dataset;state.mapping=mapping;state.chinese=traditionalChinese;
+    if(!owner||!Register(GetModuleHandleW(nullptr)))return std::nullopt;State state;state.route=route;state.opening=current;state.selected=current;state.dataset=dataset;state.mapping=mapping;state.chinese=traditionalChinese;
     int width=Scale(owner,980),height=Scale(owner,620);RECT bounds{};GetWindowRect(owner,&bounds);MONITORINFO monitor{sizeof(monitor)};if(GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&monitor)){width=(std::min)(width,static_cast<int>(monitor.rcWork.right-monitor.rcWork.left)-32);height=(std::min)(height,static_cast<int>(monitor.rcWork.bottom-monitor.rcWork.top)-32);}
     HWND window=CreateWindowExW(WS_EX_DLGMODALFRAME,kClassName,T(traditionalChinese,L"Chart Gallery",L"圖表畫廊"),WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_SIZEBOX,bounds.left+((bounds.right-bounds.left)-width)/2,bounds.top+((bounds.bottom-bounds.top)-height)/2,width,height,owner,nullptr,GetModuleHandleW(nullptr),&state);if(!window)return std::nullopt;
     EnableWindow(owner,FALSE);ShowWindow(window,SW_SHOW);UpdateWindow(window);MSG message{};while(IsWindow(window)&&GetMessageW(&message,nullptr,0,0)>0){if(message.message==WM_KEYDOWN&&message.wParam==VK_ESCAPE){SendMessageW(window,WM_COMMAND,MAKEWPARAM(IDCANCEL,BN_CLICKED),0);continue;}if(!IsDialogMessageW(window,&message)){TranslateMessage(&message);DispatchMessageW(&message);}}EnableWindow(owner,TRUE);SetActiveWindow(owner);return state.accepted?std::optional<ChartGallerySelection>(state.selected):std::nullopt;

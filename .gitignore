@@ -1,4 +1,4 @@
-﻿# CMake generated files
+# CMake generated files
 /build/
 /Testing/
 CMakeCache.txt
@@ -37,7 +37,30 @@ x86/
 *.temp
 *.log
 *~
-# Allowlisted local review packages only
-/dist/Basic_S_v2.0_Windows/
-/dist/Basic_S_v2.0_Windows_RC47/
-/dist/Basic_S_v2.0_Windows_RC47b/
+/build_*/
+/build-*/
+/out/
+/dist/
+*.aux2
+*.exe
+*.dmp
+*.etl
+*.bspj
+*.mp4
+*.mov
+*.avi
+*.stl
+*.vti
+*.vtp
+*.pem
+*.pfx
+.env
+.env.*
+*.local
+*.secret
+*.credentials
+__pycache__/
+**/private/
+!tests/I3SyntheticPath.vtp
+!tests/I4Binary.vti
+!tests/I4Grid.vti

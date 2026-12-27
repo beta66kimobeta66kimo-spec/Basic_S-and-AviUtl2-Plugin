@@ -1,6 +1,6 @@
 # H 方法契約 · v1
 
-共同規則詳見 [引擎](PHASE_H_STATISTICAL_ENGINE.md)。僅以完整資料、等權重運算。Float64 必須有限，Int64 僅接受 ±2^53 閉區間內的數值投影，分組鍵保留原型。Invalid、非有限、無法投影、來源不符與未知版本皆失敗。輸出為 binary64，不承諾整數總和逐位精確。溢位與可檢出的變異數下溢拒絕。無推論、權重或設限處理。
+共同規則詳見 引擎 (historical reference)。僅以完整資料、等權重運算。Float64 必須有限，Int64 僅接受 ±2^53 閉區間內的數值投影，分組鍵保留原型。Invalid、非有限、無法投影、來源不符與未知版本皆失敗。輸出為 binary64，不承諾整數總和逐位精確。溢位與可檢出的變異數下溢拒絕。無推論、權重或設限處理。
 
 ## H-DESC-1 · describe · 描述統計
 
@@ -54,7 +54,7 @@ Statistics::Methods registers pearson.v1, spearman.v1 and kendall.b.v1. Select 2
 
 ## H.5 · h5MatrixGroup · 2026-12-15
 
-The method IDs are stable. The algorithm version is part of every result. No new distribution library. [Numerical fixtures and GUI steps](STATISTICAL_VALIDATION.md#h5matrixgroup). See H5-S, H5-R and related links in [the register](OPEN_SOURCE_REGISTER.md). All methods use the full snapshot, never rendered points. Invalid, nonfinite or unsafe numeric projections fail. Missing observations follow explicit policy.
+The method IDs are stable. The algorithm version is part of every result. No new distribution library. Numerical fixtures and GUI steps (historical reference). See H5-S, H5-R and related links in [the register](OPEN_SOURCE_REGISTER.md). All methods use the full snapshot, never rendered points. Invalid, nonfinite or unsafe numeric projections fail. Missing observations follow explicit policy.
 
 ### H5-PAIR and H5-TAU
 
@@ -174,11 +174,11 @@ cluster.lloyd v1 (H9-KPP, H9-RKM). Use a single complete-case sample across sele
 
 * H-DESC-1 沿用既有公式。有效數 n，不含缺失，缺失比例使用該變數組內總列數。中位與四分位數採 Type 7。樣本 SD 分母 n−1。超額峰度為 m4/m2²−3。箱鬚為 1.5 IQR 圍籬內最外觀測，外側僅提示。直方圖以 floor(√n) 限 2 至 40 箱，常數一箱，左閉右開，末箱含上界。F(x)=#{X≤x}/n，從完整排序值二分查找。QQ 使用 Φ⁻¹((j+0.5)/n)，j 從 0 起，最多 256 個排序位置。舊結果若無分布快照，僅依原表解讀。
 * H9-HC 研究，未登錄 GUI。Single / Complete 對跨群距離取小 / 大，Average 取所有跨群配對均值，按群大小合併。Ward 使用歐氏質心與高度 √(2ab/(a+b))‖μA−μB‖，a、b 為群大小。等距以原始槽位順序處理，Cut(k) 取 n−k 次合併後的節點，不保證與其他實作並列時相同。見 REF-HF-HC。
-* [方法 × 模式](H_FINAL_METHOD_MATRIX.md) 依目前 46 個方法列出。門檻預覽不改變原分析的 2×2 表。
+* 方法 × 模式 (historical reference) 依目前 46 個方法列出。門檻預覽不改變原分析的 2×2 表。
 
 ### hExplorerTree · H9-TREE、H9-KM、H-DESC-1 · 2026-12-17
 
-此節取代上方 H9-HC 研究階段及 46 項計數。現為 47 個正式方法。見[逐項矩陣](H_FINAL_METHOD_MATRIX.md)。
+此節取代上方 H9-HC 研究階段及 46 項計數。現為 47 個正式方法。見逐項矩陣 (historical reference)。
 
 - H9-TREE 延續 H9-HC 和 REF-HF-HC。cluster.tree 使用歐氏距離，Single、Complete、Average 與 Ward 供選擇。Ward 高度為 √(2ΔSSE)，不可把任意相異度套用至此公式。高度 h 包含所有 ≤h 的合併，群數 k 依合併次序截斷，同高時可有不同合法分割。群號為類別，沒有數量順序。每筆均保留高低字及來源列文字識別。2–512 來源列，2–32 相異數值欄，拒絕缺失或共同完整列，標準化可選。不做隱式補值。
 - H9-KM 追加逐列 s=(b−a)/max(a,b)，a 為同群其他點平均距離，b 為其他各群平均距離的最小值。單點群和雙零定義為 0。僅限 2≤k<n 且 n≤1500。手肘比較不同 k 各自多次起點最小的已收斂 WCSS，不宣稱全域最小，結果截短須看警告。分群 PCA 檢視沿用 H9-PCA 的中心化或標準化尺度。

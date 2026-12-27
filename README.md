@@ -1,10 +1,14 @@
 # Basic_S — Integrated Statistical Research Platform
 
-<img width="550" height="276" alt="LOGO設計初稿2" src="https://github.com/user-attachments/assets/75ef7a2f-e8b0-4f05-97f6-dbdbc4843726" />
+*From Mathematics to Life.*
 
 [繁體中文](README.zh-TW.md) · [Quick start](docs/getting-started/README.md) · [Windows build](BUILDING.md) · [Methods](docs/scientific/README.md) · [Changes](CHANGELOG.md)
 
-Basic_S is a statistical research platform that integrates data processing, statistical analysis, mathematical modeling, scientific visualization, and reproducible research workflows across multiple disciplines.
+Basic_S is a general-purpose statistical research platform integrating data processing, statistical analysis, mathematical modeling, scientific visualization, and reproducible research workflows.
+
+**AI Research Assistant — Currently Unavailable**
+
+ChatGPT integration is currently under development and pending authorization resolution. Core statistical analysis, mathematical modeling, scientific visualization and local research tools remain available offline.
 
 **Windows x64 · In development · [GPLv3](LICENSE.txt)**
 
@@ -16,7 +20,8 @@ Start with a question you can check by hand. In the [six-row example](docs/getti
 | --- | --- |
 | Data | Import CSV or TSV, inspect missing values and manage multiple datasets. |
 | Statistics | Explore distributions, compare groups, fit regression models and examine survival or multivariate data. Check the [47 method entries](docs/statistics/README.md) for input requirements. |
-| Visualization | Map columns to 2D charts and adjust styles and animation. |
+| Modeling | Define equations in Math Pad, fit parameters and sample numerical solutions. |
+| Visualization | Map columns to 2D charts, explore 3D sections and export supported views. |
 | Workflow | Connect data processing steps. |
 | Dashboard | Compare charts side by side and check their scales. |
 | Mind Map | Organize questions, assumptions and notes. |
@@ -29,21 +34,26 @@ Use [48 synthetic weekly observations](docs/user/images/showcase/Study.csv). In 
 
 Read points as weekly scores and lines as variable loadings on separate scales. Compare the [results table](docs/user/images/showcase/results.png) with the [Dashboard](docs/user/images/showcase/dashboard.png), where the two pressure axes have different ranges. The [Mind Map](docs/user/images/showcase/mindmap.png) illustrates study planning. See the [capture notes](docs/user/images/showcase/README.md).
 
-## Experimental Features
 
-Explore formula previews in Math Pad. Treat interactive chart queries as method-specific. For example, empirical CDF queries use steps within the sample range. Check the [method matrix](docs/research/H_FINAL_METHOD_MATRIX.md) before relying on a view. Some views still need verification.
+The screenshots show the earlier RC47b interface with synthetic data. Inspect the [data lifecycle](docs/user/images/showcase/Basic_S_Data_Lifecycle.png) for the original design.
 
-## Known Limitations
+### How well does a model fit?
 
-There is no stable binary advertised here. The standalone app is the focus. The original AviUtl2 plug-ins are unmaintained. Long sessions, bilingual layouts and clean-machine deployment still need review. Historical tests cover specific builds. See the [release checklist](docs/development/RELEASE_CHECKLIST.md).
+Fit an exponential decay to a synthetic time series. Inspect individual residuals before comparing parameter settings. A local minimum does not establish a unique solution. For biostatistics, review censoring before reading a survival curve. For an enzyme example, fit Michaelis–Menten only under a common, uninhibited condition.
 
-Basic_S is intended for research. It has no claim of clinical validation or regulatory approval. The examples provide no diagnostic guidance. Full molecular dynamics, CFD and FEM solvers are outside the current scope.
+### What can I export?
+
+Save a new BSPJ project before changing source data. Export charts to PNG. Selected scientific animations support GIF or MP4 with a separately configured encoder. The [feature matrix](docs/FEATURES.md) separates previews from established workflows.
+
+## Limits and plans
+
+See the [alpha notes](RELEASE_NOTES.md) and [validation guide](docs/scientific/README.md). No binary is distributed with this source candidate. Historical AviUtl2 plug-ins are discontinued. This software is for research and teaching. It has no clinical validation or regulatory approval. Full molecular dynamics, CFD and FEM solvers are outside the current scope.
 
 ## Future Roadmap
 
 Statistics is the core, mathematics provides the theoretical foundation, and data connects the research disciplines. Reproducibility and rigor guide how we integrate external scientific tools to complement that core. See the [roadmap](docs/development/ROADMAP.md).
 
-*From Mathematics to Life.*
+
 
 ## Participate
 

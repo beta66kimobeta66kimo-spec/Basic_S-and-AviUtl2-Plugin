@@ -1,6 +1,6 @@
 # Open-source register
 
-Metadata/license retrieval: 2026-12-03 Asia/Taipei; documentation review continued 2026-12-04. Machine-readable responses and actual license text: [sources/](sources/). `collect_sources.py` makes public read-only requests. No candidate library was installed or added to Basic_S. Release labels below were discovered separately; the inspected HEAD SHA is **not claimed to be that release**. References concern official docs and license files, not a source-code audit of each engine.
+Metadata/license retrieval: 2026-12-03 Asia/Taipei; documentation review continued 2026-12-04. External license snapshots are omitted. No candidate library was installed or added to Basic_S. Release labels below were discovered separately; the inspected HEAD SHA is **not claimed to be that release**. References concern official docs and license files, not a source-code audit of each engine.
 
 | ID / repository | Inspected version / full commit SHA | Release metadata observed | License verified / actual reference |
 |---|---|---|---|

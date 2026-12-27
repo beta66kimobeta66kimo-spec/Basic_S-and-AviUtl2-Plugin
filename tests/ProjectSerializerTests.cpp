@@ -943,6 +943,59 @@ int main()
         legacyState->series.points.size() == 3);
 
     BasicSDocumentSnapshot unchanged = source;
+    {
+        auto scientific=source;
+        auto& view=scientific.datasetBindings.scientific;
+        std::vector<std::byte> blob;
+        assert(ProjectSerializer::EncodeCompatible(scientific,30,blob).IsSuccess());
+        view.camera.ortho=true;view.camera.zoom=1.5f;view.camera.grid=false;
+        view.axes[0]={true,true,1e-50,1e60,L"X (mm)"};
+        auto check=scientific;
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess());
+        assert(check.datasetBindings.scientific==Scientific3D::Settings{});
+        assert(ProjectSerializer::EncodeCompatible(scientific,30,blob).status==ProjectSerializerStatus::UnsupportedPersistentState);
+        assert(ProjectSerializer::Encode(scientific,blob).IsSuccess());
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.scientific==view);
+        assert(ProjectSerializer::EncodeCompatible(scientific,31,blob).IsSuccess());
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.scientific==view);
+        auto& scene=view.study;
+        scene.type=1;scene.source="raw";scene.revision=9;scene.second="other";scene.secondRevision=8;
+        scene.visible=2;scene.series=1;scene.row=1ULL<<58;scene.size=2;scene.columns={"x","y","z"};
+        assert(!ProjectSerializer::EncodeCompatible(scientific,31,blob).IsSuccess());
+        assert(ProjectSerializer::Encode(scientific,blob).IsSuccess());
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.scientific==view);
+        assert(ProjectSerializer::EncodeCompatible(scientific,32,blob).IsSuccess());
+        auto& run=scientific.datasetBindings.simulation;
+        run.id="simulation.v1.1";run.revision=1;run.time=.25;run.camera.zoom=2;run.space=true;
+        check=scientific;
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.simulation.id.empty());
+        assert(!ProjectSerializer::EncodeCompatible(scientific,32,blob).IsSuccess());
+        assert(ProjectSerializer::Encode(scientific,blob).IsSuccess());
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.simulation==run);
+        assert(ProjectSerializer::EncodeCompatible(scientific,33,blob).IsSuccess());
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&!check.datasetBindings.simulation.adaptive);
+        run.adaptive=true;run.rk4=false;
+        auto backup=scene;
+        scene.second.clear();scene.secondRevision=0;scene.series=0;scene.visible=3;
+        scene.model.kind=2;scene.model.count=48;scene.model.condition=5;scene.model.beta[5]=-.75;
+        assert(!ProjectSerializer::EncodeCompatible(scientific,33,blob).IsSuccess());
+        assert(ProjectSerializer::Encode(scientific,blob).IsSuccess());
+        assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.scientific==view&&check.datasetBindings.simulation==run);
+        scene=backup;
+        run.step=0;assert(!ProjectSerializer::Encode(scientific,blob).IsSuccess());run={};
+        scene.visible=1;assert(!ProjectSerializer::Encode(scientific,blob).IsSuccess());
+        for(unsigned type:{3u,4u}){
+            scene={};scene.type=type;scene.a=-2;scene.b=9;scene.samples=257;
+            scene.formula=type==3?std::array<std::wstring,3>{L"x^2+y^2",L"",L""}:
+                std::array<std::wstring,3>{L"cos(t)",L"sin(t)",L"t"};
+            assert(ProjectSerializer::Encode(scientific,blob).IsSuccess());
+            assert(ProjectSerializer::Decode(blob,check).IsSuccess()&&check.datasetBindings.scientific==view);
+            scene.samples=1;assert(!ProjectSerializer::Encode(scientific,blob).IsSuccess());
+        }
+        scene={};
+        view.axes[0].lo=0;
+        assert(!ProjectSerializer::Encode(scientific,blob).IsSuccess());
+    }
     const int unchangedWidth = unchanged.singleChart.width;
     assert(ProjectSerializer::Decode({}, unchanged).status ==
         ProjectSerializerStatus::WrongMagic);
@@ -1130,6 +1183,20 @@ int main()
     auto statisticsState = analysisWorkflow.Model().InstanceStore().
         FindDatasetStatistics(*statisticsNode);
     assert(transformState && statisticsState);
+    {
+        Workflow::ResearchBinding binding{Workflow::ResearchOperation::Grid,"time_s","response"};
+        assert(analysisWorkflow.Model().ConfigureResearch(*transformNode,binding));
+        auto study=CaptureBasicSDocument(analysisEditor,analysisWorkflow);
+        std::vector<std::byte> bytes;
+        assert(!ProjectSerializer::EncodeCompatible(study,
+            ProjectSerializer::kWorkflowAnalysisSchemaVersion,bytes).IsSuccess());
+        assert(ProjectSerializer::Encode(study,bytes).IsSuccess());
+        BasicSDocumentSnapshot restored;
+        assert(ProjectSerializer::Decode(bytes,restored).IsSuccess());
+        const auto config=restored.workflow.instances.FindDatasetTransformation(*transformNode);
+        assert(config && config->research==binding && config->revision==transformState->revision);
+        transformState->research={};
+    }
     transformState->pipeline.steps = {clean};
     statisticsState->columnId = "scaled";
     statisticsState->percentiles = {0.1, 0.5, 0.9};
@@ -1259,7 +1326,7 @@ int main()
 
     std::filesystem::remove_all(directory, error);
     {
-        std::vector<std::byte> oversized(256ULL*1024*1024+1);
+        std::vector<std::byte> oversized((sizeof(void*)==8?320ULL:256ULL)*1024*1024+1);
         BasicSDocumentSnapshot rejected;
         assert(ProjectSerializer::Decode(oversized,rejected).status==ProjectSerializerStatus::LimitExceeded);
     }

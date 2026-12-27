@@ -1,38 +1,20 @@
-# Build and run on Windows x64
+# Build Basic_S on Windows x64 · 本機建置
 
-Use a complete source tree, Visual Studio 2026 Build Tools with Desktop development with C++, the Windows SDK and CMake supporting the Visual Studio 18 2026 generator. The project declares CMake 3.20 as a minimum and uses C++20. Check generator availability with `cmake --help`.
+Install Visual Studio 2026 Build Tools with Desktop development with C++, a Windows SDK including C++/WinRT, and CMake with the Visual Studio 18 2026 generator. Use a short local path and a separate output directory. No AviUtl2 installation, login, API key or video encoder is needed for the standalone build.
 
-From the source root, run the PowerShell block below in a developer shell. It chooses an unused sibling directory, configures tests, builds Release and Debug, runs CTest in each and checks completion order. Stop at the first error. For the desktop target alone, run the configuration lines through the configure check, then the standalone command below the block.
+~~~powershell
+cmake -S . -B out -G "Visual Studio 18 2026" -A x64 -DBUILD_TESTING=ON
+cmake --build out --config Release --parallel 4
+ctest --test-dir out -C Release --output-on-failure
+.\out\Release\BasicS.exe
+~~~
 
-Launch with `& "$build/Release/BasicS.exe"` in the same shell. Use a new project for the [smoke exercise](docs/getting-started/README.md). No plug-in deployment is required. Report generator, SDK, configuration, source revision and failing step if the build fails. Clean-machine verification remains open.
+Use Debug in both commands for a debug test run. The three historical government CSVs are deliberately absent. PhaseGPublicDataTests is built but registered only when BASICS_PUBLIC_FIXTURES points to an independently obtained, authorized directory containing the exact reference files. Never substitute patient data. Private benchmark targets are omitted. Plug-in deployment is opt-in.
 
-## Windows 建置 / Windows build
+請使用上述工具鏈和獨立輸出目錄。切換 Debug 時建置與測試要使用相同組態。三份歷史資料未隨附，外部資料測試預設不登錄。啟動後依[入門範例](docs/getting-started/README.md)核對結果。
 
-## GitHub Actions
+## Historical plug-ins
 
-[Windows CI](.github/workflows/ci.yml) 會在開啟或更新 PR、推送至 `master` 或 `feat/ci_test` 時執行。工作流程進入預設分支後，也可從 **Actions → Windows CI → Run workflow** 手動執行。
+The default build retains both discontinued AviUtl2 targets for compatibility. Use -DBASIC_S_BUILD_LEGACY_PLUGINS=OFF for a standalone-only build. The host application is separate. Manual deployment requires an explicit BASIC_S_AVIUTL2_PLUGIN_DIRECTORY and the DeployDataVisualization target. No binaries are published by these steps.
 
-Debug 與 Release 各自建置 Windows x64 桌面程式、兩個外掛及測試，並執行完整 CTest（含 Core 與 Standalone 邊界檢查）。Release 另跑 `--completion-order`。失敗時可在對應組態的步驟查看錯誤輸出。CI 不會部署外掛或發布版本。
-
-## 本機建置 / Local build
-
-使用 Windows x64、Visual Studio 2026 Build Tools 的 C++ 桌面工作負載、Windows SDK 及 CMake。CMakeLists 宣告最低 3.20，實際版本還需支援所選 Visual Studio generator。下列命令從完整來源目錄執行，選用不存在的新輸出目錄。不要部署至 AviUtl2。英文環境命令相同。
-
-```powershell
-$build = Join-Path (Split-Path -Parent $PWD.Path) ('basic-verify-' + (Get-Date -Format yyyyMMddHHmmss))
-if (Test-Path $build) { throw 'Choose a new path' }
-cmake -G "Visual Studio 18 2026" -A x64 -S . -B $build -DBUILD_TESTING=ON
-if ($LASTEXITCODE) { throw 'configure' }
-foreach ($cfg in 'Release','Debug') {
-  cmake --build $build --config $cfg --parallel 4
-  if ($LASTEXITCODE) { throw 'build' }
-  ctest --test-dir $build -C $cfg --output-on-failure
-  if ($LASTEXITCODE) { throw 'regression' }
-}
-& "$build/Release/StatisticalEngineTests.exe" --completion-order
-if ($LASTEXITCODE) { throw 'completion order' }
-```
-
-The executable is `Release/BasicS.exe` under the new directory. Build only the desktop target with `cmake --build $build --config Release --target BasicSStandalone`. Do not run DeployDataVisualization. For the optional documentation audit run `python tools/check_docs.py` in a full evidence checkout.
-
-來源快照至少需 CMakeLists.txt、include、src、tests 與 docs/research/benchmarks/{phase_g,public_data} 中的建置來源及測試資料。可用 [獨立驗證工具](tools/verify_clean.py) 複製白名單檔案至全新外部路徑。原工作樹有未追蹤程式，只有 Git 歷史不代表本次輸入。使用者電腦既有工具鏈的隔離目錄測試仍需另機驗證 SDK、字型、執行階段與權限。
+預設保留兩個已停止維護的外掛建置目標，可關閉。既有預發行不變，不會自動安裝或發布。

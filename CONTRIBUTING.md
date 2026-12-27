@@ -27,7 +27,7 @@ Basic_S 是以統計分析、資料處理與科學視覺化為核心的開源軟
 ## 3. 開發原則
 
 - 遵守 [專案規約](CONSTITUTION.md) 及既有架構決策。
-- 修改前確認目前版本、工作樹及[開發狀態](docs/development/CURRENT_STATUS.md)。
+- 修改前確認目前版本、工作樹及[開發狀態](docs/FEATURES.md)。
 - 採用漸進式開發，避免不必要的重構。
 - 每個 Pull Request 應具有明確且獨立的目標。
 - 不得任意破壞既有功能及資料相容性。
@@ -62,7 +62,7 @@ Basic_S 是以統計分析、資料處理與科學視覺化為核心的開源軟
 
 - [科學方法參考文件](docs/scientific/README.md)
 - [統計方法手冊](docs/statistics/README.md)
-- [統計數值驗證紀錄](docs/research/STATISTICAL_VALIDATION.md)
+- [統計數值驗證紀錄](docs/scientific/README.md)
 
 ## 6. AI 輔助開發
 
@@ -102,9 +102,13 @@ Basic_S 是以統計分析、資料處理與科學視覺化為核心的開源軟
 - [安全通報](SECURITY.md)
 - [建置指南](BUILDING.md)
 - [開發者指南](docs/developer/README.md)
-- [架構決策紀錄](docs/research/ARCHITECTURE_DECISIONS.md)
-- [同步狀態](docs/development/CURRENT_STATUS.md)
-- [文件維護規範](docs/development/DOCUMENTATION.md)
+- [架構決策紀錄](docs/developer/README.md)
+- [同步狀態](docs/FEATURES.md)
+- [文件維護規範](README.md)
 - [第三方授權聲明](THIRD_PARTY_NOTICES.md)
 - [使用及研究指引](docs/user/USAGE_GUIDELINES.md)
 - [授權全文](LICENSE.txt)
+
+## Source candidate
+
+For a source review, use the [checklist](docs/development/RELEASE_CHECKLIST.md). Report external fixture tests separately from the default suite.

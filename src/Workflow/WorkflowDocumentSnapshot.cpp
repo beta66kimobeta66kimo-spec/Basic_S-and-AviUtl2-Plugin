@@ -199,7 +199,11 @@ void WorkflowCanvasModel::ResetForDocumentRestore(WorkflowId workflowId)
     // Keep the model, runtime and instance-store objects at their existing
     // addresses. Node evaluators own non-owning pointers to these authorities.
     runtime_ = WorkflowRuntime{};
-    instanceStore_ = WorkflowInstanceStore{};
+    // Resolver lifetime belongs to the open editor, not a serialized snapshot.
+    WorkflowInstanceStore empty;
+    empty.SetDatasetResolver(std::move(instanceStore_.datasetResolver_),
+        std::move(instanceStore_.revisionResolver_));
+    instanceStore_=std::move(empty);
     session_ = WorkflowEditorSession(std::move(workflowId), runtime_.Graph());
     viewport_ = WorkflowViewport{};
     presentations_.clear();

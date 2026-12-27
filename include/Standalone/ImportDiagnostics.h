@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <chrono>
+#include <psapi.h>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -14,6 +15,12 @@ inline void Record(const char* stage,double milliseconds) noexcept {
         static std::mutex mutex;std::lock_guard lock(mutex);
         std::ofstream out(std::filesystem::path(path),std::ios::app);
         out<<stage<<','<<milliseconds<<'\n';
+        PROCESS_MEMORY_COUNTERS_EX p{};
+        if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&p),sizeof(p))){
+            auto file=std::filesystem::path(path);file+=L".memory.csv";
+            std::ofstream mem(file,std::ios::app);
+            mem<<stage<<','<<GetTickCount64()<<','<<p.PrivateUsage<<','<<p.WorkingSetSize<<','<<p.PeakWorkingSetSize<<','<<p.PeakPagefileUsage<<'\n';
+        }
     }catch(...){} // Diagnostics cannot change import success/atomicity.
 }
 inline void Record(const char* stage,Clock::time_point begin) noexcept {

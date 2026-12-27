@@ -1,4 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
+#include "ShellSurfaces.h"
+#include "MindMap/FillContrast.h"
 #include "Workflow/WorkspaceAppearance.h"
 #include "Standalone/MindMapWindow.h"
 #include "Standalone/StandaloneWorkspaceUI.h"
@@ -67,7 +69,7 @@ enum : int
     IdInspectorResetSelected,IdInspectorResetAll,IdInspectorGrid,
     IdInspectorGlobalTab,IdInspectorIndividualTab
     ,IdSizeAuto,IdSizeManual,IdSizeMinimum,IdLockAspect,IdToolbarOverflow,
-    IdPageAdd,IdPageRename,IdPageDuplicate,IdPageDelete,IdPageMoveLeft,IdPageMoveRight,IdSearchBox,IdSizeCrop
+    IdPageAdd,IdPageRename,IdPageDuplicate,IdPageDelete,IdPageMoveLeft,IdPageMoveRight,IdSearchBox,IdSizeCrop,IdGradientToggle,IdGradientColor,IdGradientAngle,IdClearStart,IdClearEnd
 };
 struct ToolbarDefinition
 {
@@ -106,7 +108,7 @@ enum InspectorDirty : std::uint32_t
   DirtyNodeWidth=1u<<10,DirtyNodeHeight=1u<<11,DirtyFill=1u<<12,
   DirtyBorderColor=1u<<13,DirtyTextColor=1u<<14,
   DirtyBorderWidth=1u<<15,DirtyCornerRadius=1u<<16,
-  DirtyFontSize=1u<<17,DirtyAlignment=1u<<18 };
+  DirtyFontSize=1u<<17,DirtyAlignment=1u<<18,DirtyGradient=1u<<19,DirtyEnd=1u<<20,DirtyAngle=1u<<21,DirtyClearStart=1u<<22,DirtyClearEnd=1u<<23 };
 struct State
 {
     struct NativeControlPlacement
@@ -138,7 +140,7 @@ struct State
     bool showingKeys=false;
     std::array<HWND,kMindMapToolbarDefinitionCount> toolbar{};
     HWND toolbarOverflow{};std::size_t visibleToolbarCount=kMindMapToolbarDefinitionCount;
-    std::array<HWND,34> inspector{};
+    std::array<HWND,40> inspector{};
     MindMap::NodeStyle inspectorStyle{};
     MindMap::ConnectorStyle inspectorConnectorStyle{};
     InspectorMode inspectorMode=InspectorMode::Global;
@@ -171,7 +173,7 @@ struct State
     SIZE backSize{};
     HFONT uiFont{};
     int toolbarHeight=kToolbarHeight;
-    std::array<NativeControlPlacement,34> inspectorPlacements{};
+    std::array<NativeControlPlacement,40> inspectorPlacements{};
     bool motionTimerActive=false;
     std::optional<MindMap::PageId> editPage;
 };
@@ -843,7 +845,7 @@ void LayoutInspector(HWND window,State& state)
     ++g_renderingDiagnostics.layoutCalls;
 #endif
     using Placement=State::NativeControlPlacement;
-    std::array<Placement,34> desired{};
+    std::array<Placement,40> desired{};
     const auto sameRect=[](const RECT& left,const RECT& right)
     {return left.left==right.left&&left.top==right.top&&
         left.right==right.right&&left.bottom==right.bottom;};
@@ -961,6 +963,10 @@ void LayoutInspector(HWND window,State& state)
          place(30,x+half+gap,y,labelWidth,row);place(9,x+half+gap+labelWidth,y,half-labelWidth,row);y+=row+gap;});
         section(20,2,[&]()
         {const int third=(width-gap*2)/3;for(int index=10;index<13;++index)place(index,x+(index-10)*(third+gap),y,third,row);y+=row+gap;
+         const int half=(width-gap)/2;
+         place(34,x,y,half,row);place(35,x+half+gap,y,width-half-gap,row);y+=row+gap;
+         place(38,x,y,half,row);place(39,x+half+gap,y,width-half-gap,row);y+=row+gap;
+         place(36,x,y,half,row);place(37,x+half+gap,y,width-half-gap,row);y+=row+gap;
          const int numericLabel=MulDiv(88,static_cast<int>(dpi),96);
          for(int index=13;index<16;++index)
          {place(31+(index-13),x,y,numericLabel,row);place(index,x+numericLabel,y,width-numericLabel,row);y+=row+gap;}
@@ -1069,9 +1075,9 @@ void UpdateInspector(HWND window,State& state)
     {
         SetWindowTextW(state.inspector[2],zh?L"\u5167\u5bb9\u985e\u578b":L"Content type");
         SetWindowTextW(state.inspector[4],zh?L"\u5f62\u72c0":L"Shape");
-        SetWindowTextW(state.inspector[10],zh?L"\u586b\u6eff\u8272":L"Fill color");
-        SetWindowTextW(state.inspector[11],zh?L"\u908a\u6846\u8272":L"Border color");
-        SetWindowTextW(state.inspector[12],zh?L"\u6587\u5b57\u8272":L"Text color");
+        SetWindowTextW(state.inspector[10],zh?L"\u586b\u6eff\u8272":L"Fill");
+        SetWindowTextW(state.inspector[11],zh?L"\u908a\u6846\u8272":L"Border");
+        SetWindowTextW(state.inspector[12],zh?L"\u6587\u5b57\u8272":L"Text");
         SetWindowTextW(state.inspector[17],zh?L"\u7b2c\u4e00\u5217\u70ba\u6a19\u984c\u5217":L"First row is header");
         const wchar_t* numericEn[]{L"X",L"Y",L"W",L"H",L"Border",L"Radius",L"Font"};
         const wchar_t* numericZh[]{L"X",L"Y",L"\u5bec",L"\u9ad8",L"\u908a\u6846",L"\u5713\u89d2",L"\u5b57\u865f"};
@@ -1089,6 +1095,16 @@ void UpdateInspector(HWND window,State& state)
             SetNumber(state.inspector[6],found->second.position.x);SetNumber(state.inspector[7],found->second.position.y);
             SetNumber(state.inspector[8],found->second.geometry.width);SetNumber(state.inspector[9],found->second.geometry.height);
             state.inspectorStyle=found->second.style;
+            SetWindowTextW(state.inspector[34],zh?L"\u6f38\u5c64":L"Gradient");
+            SetWindowTextW(state.inspector[35],zh?L"\u7d42\u9ede\u8272":L"End color");
+            SetWindowTextW(state.inspector[36],zh?L"\u9806\u6642\u91dd\u89d2\u5ea6 (\u00b0)":L"Clockwise (\u00b0)");
+            SendMessageW(state.inspector[34],BM_SETCHECK,state.inspectorStyle.gradient?BST_CHECKED:BST_UNCHECKED,0);
+            SetWindowTextW(state.inspector[38],state.inspectorStyle.gradient?
+                (zh?L"\u8d77\u9ede\u900f\u660e":L"Fade start"):zh?L"\u586b\u8272\u900f\u660e":L"Transparent");
+            SetWindowTextW(state.inspector[39],zh?L"\u7d42\u9ede\u900f\u660e":L"Fade end");
+            SendMessageW(state.inspector[38],BM_SETCHECK,state.inspectorStyle.transparentStart?BST_CHECKED:BST_UNCHECKED,0);
+            SendMessageW(state.inspector[39],BM_SETCHECK,state.inspectorStyle.transparentEnd?BST_CHECKED:BST_UNCHECKED,0);
+            SetDlgItemInt(window,IdGradientAngle,state.inspectorStyle.gradientDegrees,FALSE);
             SetNumber(state.inspector[13],found->second.style.borderWidth);
             SetNumber(state.inspector[14],found->second.style.cornerRadius);
             SetNumber(state.inspector[15],found->second.style.fontSize);
@@ -1119,6 +1135,11 @@ void UpdateInspector(HWND window,State& state)
                 if(!sameStyle(&MindMap::NodeStyle::cornerRadius))SetWindowTextW(state.inspector[14],L"");
                 if(!sameStyle(&MindMap::NodeStyle::fontSize))SetWindowTextW(state.inspector[15],L"");
                 if(!sameStyle(&MindMap::NodeStyle::alignment))SendMessageW(state.inspector[16],CB_SETCURSEL,-1,0);
+                if(!sameStyle(&MindMap::NodeStyle::gradient))SendMessageW(state.inspector[34],BM_SETCHECK,BST_INDETERMINATE,0);
+                if(!sameStyle(&MindMap::NodeStyle::transparentStart))SendMessageW(state.inspector[38],BM_SETCHECK,BST_INDETERMINATE,0);
+                if(!sameStyle(&MindMap::NodeStyle::transparentEnd))SendMessageW(state.inspector[39],BM_SETCHECK,BST_INDETERMINATE,0);
+                if(!sameStyle(&MindMap::NodeStyle::gradientDegrees))SetWindowTextW(state.inspector[37],L"");
+                if(!sameStyle(&MindMap::NodeStyle::gradientEnd))SetWindowTextW(state.inspector[35],zh?L"\u6df7\u5408":L"Mixed");
                 if(!sameStyle(&MindMap::NodeStyle::fillColor))SetWindowTextW(state.inspector[10],zh?L"\u586b\u6eff\uff1a\u6df7\u5408":L"Fill: Mixed");
                 if(!sameStyle(&MindMap::NodeStyle::borderColor))SetWindowTextW(state.inspector[11],zh?L"\u908a\u6846\uff1a\u6df7\u5408":L"Border: Mixed");
                 if(!sameStyle(&MindMap::NodeStyle::textColor))SetWindowTextW(state.inspector[12],zh?L"\u6587\u5b57\uff1a\u6df7\u5408":L"Text: Mixed");
@@ -1171,6 +1192,22 @@ void UpdateInspector(HWND window,State& state)
     else if(state.selectedNodes.size()>1)
     {const std::wstring label=(zh?L"\u5df2\u9078\u53d6 ":L"Selected ")+std::to_wstring(state.selectedNodes.size())+(zh?L" \u500b\u7bc0\u9ede":L" nodes");SetWindowTextW(state.inspector[0],label.c_str());}
     else SetWindowTextW(state.inspector[0],zh?L"\u7bc0\u9ede\u5c6c\u6027":L"Node Properties");
+    if(state.inspectorMode==InspectorMode::Node&&state.selected&&state.selectedNodes.size()==1){
+        auto it=state.document.nodes.find(*state.selected);
+        if(it!=state.document.nodes.end()&&it->second.shape!=MindMap::NodeShape::PlainText&&
+           it->second.contentType==MindMap::ContentType::Text){
+            const auto& style=it->second.style;
+            if(style.transparentStart||(style.gradient&&style.transparentEnd)){
+                SetWindowTextW(state.inspector[0],zh?L"\u900f\u660e\u586b\u8272 \xb7 \u6587\u5b57\u5c0d\u6bd4\u4f9d\u80cc\u666f\u800c\u5b9a":L"Transparent \xb7 contrast varies");
+            }else{
+            double ratio=MindMap::SampledContrast(style);
+            wchar_t caption[120]{};
+            swprintf_s(caption,zh?L"\u7bc0\u9ede \u00b7 \u6587\u5b57\u5c0d\u6bd4\u7d04 %.2f:1%s":L"Node \u00b7 contrast ~%.2f:1%s",ratio,
+                ratio<4.5?(zh?L" \u00b7 \u504f\u4f4e":L" \u00b7 low"):L"");
+            SetWindowTextW(state.inspector[0],caption);
+            }
+        }
+    }
     const bool multiple=state.selectedNodes.size()>1;
     for(int index=1;index<17;++index)EnableWindow(state.inspector[index],state.inspectorMode!=InspectorMode::Node||!multiple);
     if(state.inspectorMode==InspectorMode::Node&&multiple)
@@ -1230,6 +1267,15 @@ bool ApplyInspector(HWND window,State& state)
             "Edit Mind Map global settings":"Edit Mind Map connector overrides");
         UpdateInspector(window,state);return result;
     }
+    if(state.inspectorDirty&DirtyAngle){
+        auto angle=ReadNumber(state.inspector[37]);
+        if(!angle||!std::isfinite(*angle)||std::trunc(*angle)!=*angle||std::abs(*angle)>360000){
+            MessageBeep(MB_ICONWARNING);
+            UpdateInspector(window,state);
+            return false;
+        }
+        state.inspectorStyle.gradientDegrees=(static_cast<int>(*angle)%360+360)%360;
+    }
     if(state.selectedNodes.size()>1)
     {
         const auto before=state.document;auto candidate=state.document;bool changed=false;
@@ -1252,6 +1298,11 @@ bool ApplyInspector(HWND window,State& state)
             if((state.inspectorDirty&DirtyNodeY)&&y){changed=node.position.y!=*y||changed;node.position.y=*y;}
             if((state.inspectorDirty&DirtyNodeWidth)&&width&&*width>0.0){changed=node.geometry.width!=*width||changed;node.geometry.width=*width;}
             if((state.inspectorDirty&DirtyNodeHeight)&&height&&*height>0.0){changed=node.geometry.height!=*height||changed;node.geometry.height=*height;}
+            if(state.inspectorDirty&DirtyClearStart){changed|=node.style.transparentStart!=state.inspectorStyle.transparentStart;node.style.transparentStart=state.inspectorStyle.transparentStart;}
+            if(state.inspectorDirty&DirtyClearEnd){changed|=node.style.transparentEnd!=state.inspectorStyle.transparentEnd;node.style.transparentEnd=state.inspectorStyle.transparentEnd;}
+            if(state.inspectorDirty&DirtyGradient){changed|=node.style.gradient!=state.inspectorStyle.gradient;node.style.gradient=state.inspectorStyle.gradient;}
+            if(state.inspectorDirty&DirtyEnd){changed|=node.style.gradientEnd!=state.inspectorStyle.gradientEnd;node.style.gradientEnd=state.inspectorStyle.gradientEnd;}
+            if(state.inspectorDirty&DirtyAngle){changed|=node.style.gradientDegrees!=state.inspectorStyle.gradientDegrees;node.style.gradientDegrees=state.inspectorStyle.gradientDegrees;}
             if(state.inspectorDirty&DirtyFill){changed=node.style.fillColor!=state.inspectorStyle.fillColor||changed;node.style.fillColor=state.inspectorStyle.fillColor;}
             if(state.inspectorDirty&DirtyBorderColor){changed=node.style.borderColor!=state.inspectorStyle.borderColor||changed;node.style.borderColor=state.inspectorStyle.borderColor;}
             if(state.inspectorDirty&DirtyTextColor){changed=node.style.textColor!=state.inspectorStyle.textColor||changed;node.style.textColor=state.inspectorStyle.textColor;}
@@ -1364,9 +1415,9 @@ void Relocalize(HWND window,State& state)
     SetWindowTextW(state.inspector[0],zh?L"\u7bc0\u9ede\u5c6c\u6027":L"Node Properties");
     SetWindowTextW(state.inspector[2],zh?L"\u5167\u5bb9\u985e\u578b":L"Content type");
     SetWindowTextW(state.inspector[4],zh?L"\u5f62\u72c0":L"Shape");
-    SetWindowTextW(state.inspector[10],zh?L"\u586b\u6eff\u8272":L"Fill color");
-    SetWindowTextW(state.inspector[11],zh?L"\u908a\u6846\u8272":L"Border color");
-    SetWindowTextW(state.inspector[12],zh?L"\u6587\u5b57\u8272":L"Text color");
+    SetWindowTextW(state.inspector[10],zh?L"\u586b\u6eff\u8272":L"Fill");
+    SetWindowTextW(state.inspector[11],zh?L"\u908a\u6846\u8272":L"Border");
+    SetWindowTextW(state.inspector[12],zh?L"\u6587\u5b57\u8272":L"Text");
     SetWindowTextW(state.inspector[17],zh?L"\u7b2c\u4e00\u5217\u70ba\u6a19\u984c\u5217":L"First row is header");
     SetWindowTextW(state.inspector[1],zh?L"\u5957\u7528":L"Apply");
     const auto repopulate=[](HWND combo,std::initializer_list<const wchar_t*> labels)
@@ -1687,7 +1738,11 @@ bool ExecuteCommand(HWND window,State& state,int command)
     case IdToggleGrid:state.document.showGrid=!state.document.showGrid;changed=true;break;
     case IdRoot:
     {
-        const auto position=state.contextPosition.value_or(MindMap::Point{40,40});
+        auto position=state.contextPosition.value_or(MindMap::Point{40,40});
+        if(!state.contextPosition&&!state.dockRight&&state.document.nodes.empty()){
+            auto left=state.rail.right+MulDiv(16,GetDpiForWindow(window),96);
+            position.x=(std::max)(position.x,ClientToWorld(state,POINT{left,state.toolbarHeight}).x);
+        }
         state.contextPosition.reset();
         if(const auto id=state.document.CreateRoot(
             std::wstring(GetString(UIStringKey::MindMapNewTopic)),position))
@@ -2493,6 +2548,84 @@ void DrawNodeShape(HDC dc,const RECT& r,const MindMap::Node& node)
     case MindMap::NodeShape::PlainText:break;
     }
 }
+// Linear projection in screen space. Both triangles interpolate the same
+// affine colour field, including for non-square bounds and reversed angles.
+// A transparent stop retains its stored RGB but contributes no premultiplied color.
+// Tile only the clipped region so zoom and off-screen bounds cannot grow scratch memory.
+bool DrawNodeFade(HDC dc,RECT r,const MindMap::NodeStyle& style,double dx,double dy,double offset,double span)
+{
+    RECT clip{};
+    const int kind=GetClipBox(dc,&clip);
+    if(kind==ERROR)return false;
+    if(kind==NULLREGION||!IntersectRect(&clip,&clip,&r))return true;
+    constexpr int side=256;
+    BITMAPINFO info{};
+    info.bmiHeader={sizeof(BITMAPINFOHEADER),side,-side,1,32,BI_RGB};
+    void* bits=nullptr;
+    HDC src=CreateCompatibleDC(dc);
+    if(!src)return false;
+    HBITMAP bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    auto previous=bmp?SelectObject(src,bmp):nullptr;
+    bool ok=previous&&bits;
+    const COLORREF color=style.transparentStart?style.gradientEnd:style.fillColor;
+    const double slopeX=dx/(r.right-r.left),slopeY=dy/(r.bottom-r.top);
+    for(int y=clip.top;ok&&y<clip.bottom;y+=side)for(int x=clip.left;ok&&x<clip.right;x+=side){
+        const int w=(std::min)(side,int(clip.right-x)),h=(std::min)(side,int(clip.bottom-y));
+        GdiFlush();
+        for(int j=0;j<h;++j){
+            auto* pixel=static_cast<DWORD*>(bits)+side*j;
+            const double base=(x-r.left+.5)*slopeX+(y+j-r.top+.5)*slopeY-offset;
+            for(int i=0;i<w;++i){
+                const double t=std::clamp((base+i*slopeX)/span,0.,1.);
+                const DWORD a=static_cast<DWORD>(255*(style.transparentStart?t:1-t)+.5);
+                pixel[i]=(a<<24)|(((a*GetRValue(color)+127)/255)<<16)|
+                    (((a*GetGValue(color)+127)/255)<<8)|((a*GetBValue(color)+127)/255);
+            }
+        }
+        ok=GdiAlphaBlend(dc,x,y,w,h,src,0,0,w,h,{AC_SRC_OVER,0,255,AC_SRC_ALPHA})!=FALSE;
+    }
+    if(previous)SelectObject(src,previous);
+    if(bmp)DeleteObject(bmp);
+    DeleteDC(src);
+    return ok;
+}
+
+bool DrawNodeGradient(HDC dc,RECT r,const MindMap::Node& node)
+{
+    if(!node.style.gradient||node.shape==MindMap::NodeShape::PlainText||
+        r.right<=r.left||r.bottom<=r.top)return false;
+    const int saved=SaveDC(dc);
+    if(!saved)return false;
+    bool ok=false;
+    if(BeginPath(dc)){
+        DrawNodeShape(dc,r,node);
+        if(EndPath(dc)&&SelectClipPath(dc,RGN_AND)){
+            const double angle=node.style.gradientDegrees*(std::acos(-1.)/180.);
+            const double dx=std::cos(angle)*(r.right-r.left),dy=std::sin(angle)*(r.bottom-r.top);
+            const double span=std::abs(dx)+std::abs(dy);
+            const double offset=(std::min)(dx,0.)+(std::min)(dy,0.);
+            if(node.style.transparentStart||node.style.transparentEnd){
+                ok=DrawNodeFade(dc,r,node.style,dx,dy,offset,span);
+                RestoreDC(dc,saved);
+                return ok;
+            }
+            auto vertex=[&](int i,int j){
+                double t=std::clamp((dx*i+dy*j-offset)/span,0.,1.);
+                auto c=[&](unsigned shift){
+                    double start=(node.style.fillColor>>shift)&255,end=(node.style.gradientEnd>>shift)&255;
+                    return static_cast<COLOR16>(std::lround((start+(end-start)*t)*256));
+                };
+                return TRIVERTEX{i?r.right:r.left,j?r.bottom:r.top,c(0),c(8),c(16),0};
+            };
+            TRIVERTEX corners[]{vertex(0,0),vertex(1,0),vertex(1,1),vertex(0,1)};
+            GRADIENT_TRIANGLE triangles[]{{0,1,2},{0,2,3}};
+            ok=GdiGradientFill(dc,corners,4,triangles,2,GRADIENT_FILL_TRIANGLE)!=FALSE;
+        }else AbortPath(dc);
+    }
+    RestoreDC(dc,saved);
+    return ok;
+}
+
 void DrawNodeGlow(HDC dc,RECT bounds,const MindMap::Node& node,double strength)
 {
     strength=std::clamp(strength,0.0,1.0);
@@ -2592,9 +2725,11 @@ bool DrawModernButton(State& state,const DRAWITEMSTRUCT& item)
             std::lround((indicator.right-indicator.left)*(1.0-progress)));
         else indicator.right=indicator.left+static_cast<int>(
             std::lround((indicator.right-indicator.left)*progress));
-        if(indicator.right>indicator.left)
-            DrawRoundedSurface(item.hDC,indicator,Workflow::WorkspaceUI::Current::Selected,
-                Workflow::WorkspaceUI::Current::Selected,8,1);
+        if(indicator.right>indicator.left){
+            const auto band=ShellSurfaces::gradients(Workflow::WorkspaceUI::Current::Panel).selection;
+            InflateRect(&indicator,-1,-1);
+            ShellSurfaces::wash(item.hDC,indicator,8,band.start,band.end);
+        }
     }
     wchar_t label[256]{};GetWindowTextW(control,label,static_cast<int>(std::size(label)));
     RECT text=item.rcItem;
@@ -2602,9 +2737,16 @@ bool DrawModernButton(State& state,const DRAWITEMSTRUCT& item)
     {
         const int index=static_cast<int>(section-(state.inspector.begin()+18));
         const double reveal=state.sectionReveal[index].Current();
+        if(!pressed&&reveal>0){
+            const auto panel=Workflow::WorkspaceUI::Current::Panel;
+            RECT band=text;
+            InflateRect(&band,-2,-2);
+            ShellSurfaces::wash(item.hDC,band,6,ShellSurfaces::mix(panel,Workflow::WorkspaceUI::Current::Selected,
+                static_cast<int>(reveal*36)),panel);
+        }
         const int cx=text.left+14,cy=(text.top+text.bottom)/2;
         constexpr double pi=3.14159265358979323846;
-        const double angle=reveal*pi/2.0;
+        const double angle=(1.-reveal)*pi/2.0;
         const double direction1=angle-pi/4.0,direction2=angle+pi/4.0;
         HPEN chevron=CreatePen(PS_SOLID,2,Workflow::WorkspaceUI::Current::SecondaryText);
         const auto old=SelectObject(item.hDC,chevron);
@@ -2759,6 +2901,18 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
         for(int index=27;index<34;++index)
             state->inspector[index]=CreateWindowExW(0,L"STATIC",numericLabels[index-27],WS_CHILD|SS_CENTERIMAGE,
                 0,0,0,0,window,nullptr,GetModuleHandleW(nullptr),nullptr);
+        const auto makeGradientControl=[&](int index,LPCWSTR cls,DWORD flags,int id){
+            state->inspector[index]=CreateWindowExW(0,cls,L"",WS_CHILD|flags,0,0,0,0,window,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
+        };
+        makeGradientControl(34,L"BUTTON",WS_TABSTOP|BS_3STATE,IdGradientToggle);
+        makeGradientControl(35,L"BUTTON",WS_TABSTOP|BS_OWNERDRAW,IdGradientColor);
+        makeGradientControl(36,L"STATIC",SS_CENTERIMAGE,0);
+        makeGradientControl(37,L"EDIT",WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL,IdGradientAngle);
+        makeGradientControl(38,L"BUTTON",WS_TABSTOP|BS_3STATE,IdClearStart);
+        makeGradientControl(39,L"BUTTON",WS_TABSTOP|BS_3STATE,IdClearEnd);
+        SetWindowSubclass(state->inspector[37],InspectorEditProcedure,37,0);
+        SendMessageW(state->inspector[37],EM_SETLIMITTEXT,7,0);
         const wchar_t* contents[]{L"Text",L"Table",L"Image",L"Container"};
         const wchar_t* shapes[]{L"Rectangle",L"Rounded rectangle",L"Diamond",L"Ellipse",L"Capsule",L"Plain text"};
         for(const auto text:contents)SendMessageW(state->inspector[3],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));
@@ -2845,6 +2999,30 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
         {(void)ExecuteCommand(window,*state,IdResetConnectorOverrides);return 0;}
         if(LOWORD(wParam)==IdInspectorResetAll)
         {(void)ExecuteCommand(window,*state,IdResetAllConnectorOverrides);return 0;}
+        if(state->inspectorMode==InspectorMode::Node&&(LOWORD(wParam)==IdClearStart||LOWORD(wParam)==IdClearEnd)){
+            const bool start=LOWORD(wParam)==IdClearStart;
+            const bool checked=SendMessageW(state->inspector[start?38:39],BM_GETCHECK,0,0)!=BST_CHECKED;
+            if(start)state->inspectorStyle.transparentStart=checked;
+            else state->inspectorStyle.transparentEnd=checked;
+            state->inspectorDirty|=start?DirtyClearStart:DirtyClearEnd;
+            if(!start&&checked){state->inspectorStyle.gradient=true;state->inspectorDirty|=DirtyGradient;}
+            (void)ApplyInspector(window,*state);return 0;
+        }
+        if(state->inspectorMode==InspectorMode::Node&&LOWORD(wParam)==IdGradientToggle){
+            state->inspectorStyle.gradient=SendMessageW(state->inspector[34],BM_GETCHECK,0,0)!=BST_CHECKED;
+            state->inspectorDirty|=DirtyGradient;
+            (void)ApplyInspector(window,*state);return 0;
+        }
+        if(state->inspectorMode==InspectorMode::Node&&LOWORD(wParam)==IdGradientColor){
+            COLORREF color=state->inspectorStyle.gradientEnd;
+            if(ChooseInspectorColor(window,color)){
+                state->inspectorStyle.gradientEnd=color;
+                state->inspectorStyle.gradient=true;
+                state->inspectorDirty|=DirtyGradient|DirtyEnd;
+                (void)ApplyInspector(window,*state);
+            }
+            return 0;
+        }
         if(LOWORD(wParam)==IdInspectorApply){(void)ApplyInspector(window,*state);return 0;}
         if(LOWORD(wParam)>=IdInspectorFill&&LOWORD(wParam)<=IdInspectorText)
         {
@@ -2875,7 +3053,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
                 control==state->inspector[16])&&HIWORD(wParam)==CBN_SELCHANGE||
                 (control==state->inspector[17]||control==state->inspector[23])&&HIWORD(wParam)==BN_CLICKED;
             if(discrete){(void)ApplyInspector(window,*state);return 0;}
-            const bool numeric=std::find(state->inspector.begin()+6,state->inspector.begin()+10,control)!=state->inspector.begin()+10||
+            const bool numeric=control==state->inspector[37]||std::find(state->inspector.begin()+6,state->inspector.begin()+10,control)!=state->inspector.begin()+10||
                 std::find(state->inspector.begin()+13,state->inspector.begin()+16,control)!=state->inspector.begin()+16;
             if(numeric&&HIWORD(wParam)==EN_CHANGE)
             {
@@ -2887,6 +3065,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
                 else if(control==state->inspector[13])state->inspectorDirty|=DirtyBorderWidth;
                 else if(control==state->inspector[14])state->inspectorDirty|=DirtyCornerRadius;
                 else if(control==state->inspector[15])state->inspectorDirty|=DirtyFontSize;
+                else if(control==state->inspector[37])state->inspectorDirty|=DirtyAngle;
             }
             if(numeric&&HIWORD(wParam)==EN_KILLFOCUS&&state->inspectorDirty!=DirtyNone)
             {(void)ApplyInspector(window,*state);return 0;}
@@ -3114,6 +3293,10 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
         PAINTSTRUCT paint{};HDC dc=BeginPaint(window,&paint);RECT client{};GetClientRect(window,&client);
         if(!EnsureBackBuffer(*state,dc,client.right,client.bottom)){EndPaint(window,&paint);return 0;}
         HDC memory=state->backBuffer;
+        // Geometry is culled to rcPaint. Keep the rest of the cached image intact.
+        const int paintSave=SaveDC(memory);
+        if(paintSave)IntersectClipRect(memory,paint.rcPaint.left,paint.rcPaint.top,
+            paint.rcPaint.right,paint.rcPaint.bottom);
         HBRUSH background=CreateSolidBrush(Workflow::WorkspaceUI::Current::Background);FillRect(memory,&client,background);DeleteObject(background);
         const auto workspace=ResolveWorkspaceLayout(window,*state);
         RECT toolbarRect{workspace.toolbar.left,workspace.toolbar.top,workspace.toolbar.right,workspace.toolbar.bottom};
@@ -3198,9 +3381,25 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
             2.0*(1.0-state->selectionFeedback.Current()))):0;
          HPEN border=CreatePen(PS_SOLID,selected?3+selectionPulse:hover?2:(std::max)(1,static_cast<int>(std::lround(node.style.borderWidth))),
              selected?Workflow::WorkspaceUI::Current::Accent:hover?Workflow::WorkspaceUI::Current::Hover:node.style.borderColor);
-         auto ob=SelectObject(memory,fill);auto op=SelectObject(memory,border);DrawNodeShape(memory,r,node);
+         const bool clear=node.style.transparentStart&&(!node.style.gradient||node.style.transparentEnd);
+         const bool shaded=clear||DrawNodeGradient(memory,r,node);
+         auto ob=SelectObject(memory,shaded?GetStockObject(NULL_BRUSH):static_cast<HGDIOBJ>(fill));
+         auto op=SelectObject(memory,border);DrawNodeShape(memory,r,node);
          SelectObject(memory,ob);SelectObject(memory,op);DeleteObject(fill);DeleteObject(border);
-         SetTextColor(memory,node.style.textColor);RECT text=r;text.left+=12;text.right-=12;
+         COLORREF ink=node.style.textColor;
+         if((clear||(node.style.gradient&&(node.style.transparentStart||node.style.transparentEnd)))&&
+            ink==MindMap::NodeStyle{}.textColor){
+             // Adapt only default ink, without mutating the document or explicit custom colors.
+             auto sample=node.style;
+             sample.gradient=false;
+             sample.fillColor=Workflow::WorkspaceUI::Current::Background;
+             if(!clear)sample.fillColor=BlendWorkspaceColor(sample.fillColor,
+                 node.style.transparentStart?node.style.gradientEnd:node.style.fillColor,.5);
+             const double original=MindMap::SampledContrast(sample);
+             sample.textColor=Workflow::WorkspaceUI::Current::Text;
+             if(original<4.5&&MindMap::SampledContrast(sample)>original)ink=sample.textColor;
+         }
+         SetTextColor(memory,ink);RECT text=r;text.left+=12;text.right-=12;
          const int pixels=(std::max)(8,static_cast<int>(std::lround(node.style.fontSize*state->document.viewport.Zoom())));
          auto& font=fonts[pixels];
          if(!font)font=CreateFontW(-pixels,
@@ -3383,6 +3582,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
             MoveToEx(memory,panel.left,panel.top,nullptr);LineTo(memory,panel.left,panel.bottom);
             SelectObject(memory,oldPanelPen);DeleteObject(panelBorder);
         }
+        if(paintSave)RestoreDC(memory,paintSave);
         BitBlt(dc,paint.rcPaint.left,paint.rcPaint.top,
             paint.rcPaint.right-paint.rcPaint.left,paint.rcPaint.bottom-paint.rcPaint.top,
             memory,paint.rcPaint.left,paint.rcPaint.top,SRCCOPY);
@@ -3411,7 +3611,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
             if(DrawModernButton(*state,*item))return TRUE;
             const bool combo=item->hwndItem==state->inspector[3]||item->hwndItem==state->inspector[5]||
                 item->hwndItem==state->inspector[16]||item->hwndItem==state->inspector[24];
-            const bool colorButton=item->hwndItem==state->inspector[10]||
+            const bool colorButton=item->hwndItem==state->inspector[35]||item->hwndItem==state->inspector[10]||
                 item->hwndItem==state->inspector[11]||item->hwndItem==state->inspector[12];
             if(combo||colorButton)
             {
@@ -3433,7 +3633,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
                     const int swatch=MulDiv(16,static_cast<int>(GetDpiForWindow(window)),96);
                     RECT sample{text.left,item->rcItem.top+(item->rcItem.bottom-item->rcItem.top-swatch)/2,text.left+swatch,item->rcItem.top+(item->rcItem.bottom-item->rcItem.top+swatch)/2};
                     COLORREF color=state->inspectorMode==InspectorMode::Node?
-                        (item->hwndItem==state->inspector[10]?state->inspectorStyle.fillColor:
+                        (item->hwndItem==state->inspector[35]?state->inspectorStyle.gradientEnd:item->hwndItem==state->inspector[10]?state->inspectorStyle.fillColor:
                          item->hwndItem==state->inspector[11]?state->inspectorStyle.borderColor:state->inspectorStyle.textColor):
                         state->inspectorConnectorStyle.color;
                     HBRUSH swatchBrush=CreateSolidBrush(color);FillRect(item->hDC,&sample,swatchBrush);DeleteObject(swatchBrush);
@@ -3571,6 +3771,7 @@ void ShowMindMapWindow(HWND owner,Application::LiveDocumentController& document)
     if(g_window)state.release();
 }
 
+bool MindMapIsOpen(){return g_window&&IsWindow(g_window);}
 void RelocalizeMindMapWindow()
 {
     if(!g_window||!IsWindow(g_window))return;

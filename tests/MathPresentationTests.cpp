@@ -36,6 +36,12 @@ int main()
         assert(relation.sourceRepresentation == source);
     }
 
+    for(auto example:{L"atan2(x, 1)", L"max(x, 2)", L"min(x, 3)", L"asinh(x)"}){
+        auto source=std::wstring(L"y=")+example;
+        const auto presentation=Mathematics::BuildMathPresentation(Relation(source.c_str()));
+        assert(presentation.valid);
+        assert(Mathematics::FlattenMathPresentation(presentation.root).find(example)!=std::wstring::npos);
+    }
     auto domainRelation = Relation(L"y=x");
     domainRelation.domain.includedIntervals = {
         {true, -10.0, true, true, 0.0, false},

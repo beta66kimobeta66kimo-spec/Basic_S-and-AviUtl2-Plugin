@@ -1,4 +1,5 @@
 #include "DataImportModel.h"
+#include "PackedImport.h"
 #include <chrono>
 
 #include <algorithm>
@@ -109,7 +110,8 @@ bool HasIdentifierLeadingZero(std::string_view value) noexcept
     return value[index + 1] >= '0' && value[index + 1] <= '9';
 }
 
-DataModel::DatasetValueType InferColumnType(const ParsedTable& table,
+template<class Table>
+DataModel::DatasetValueType InferColumnType(const Table& table,
     std::size_t column, std::size_t firstRow,const TypedImportOptions& options)
 {
     bool allNumeric=true,allInt64=true,allBoolean=true,leadingZero=false,exactInteger=false,dateLike=false,identifierLike=false;
@@ -314,7 +316,7 @@ TypedImportResult BuildNumericTypedDataset(const ParsedTable& table,
         std::string name = selection.headerMode == HeaderMode::FirstRowHeader &&
                 !table.rows.empty() && column < table.rows.front().size() &&
                 !TrimAsciiWhitespace(table.rows.front()[column]).empty()
-            ? table.rows.front()[column] : FallbackColumnName(column);
+            ? std::string(table.rows.front()[column]) : FallbackColumnName(column);
         const auto role = selection.xColumn && *selection.xColumn == column
             ? DataModel::DatasetColumnRole::IndependentVariable
             : selection.yColumn == column
@@ -364,7 +366,8 @@ TypedImportResult BuildNumericTypedDataset(const ParsedTable& table,
     return result;
 }
 
-TypedImportResult BuildTypedDataset(const ParsedTable& table,
+template<class Table>
+static TypedImportResult BuildRows(const Table& table,
     const TypedImportOptions& options, std::size_t destinationCapacity)
 {
     using Clock=std::chrono::steady_clock;
@@ -417,7 +420,7 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
         std::string name = options.headerMode == HeaderMode::FirstRowHeader &&
                 column < table.rows.front().size() &&
                 !TrimAsciiWhitespace(table.rows.front()[column]).empty()
-            ? table.rows.front()[column] : FallbackColumnName(column);
+            ? std::string(table.rows.front()[column]) : FallbackColumnName(column);
         const auto role = options.xColumn && *options.xColumn == column
             ? DataModel::DatasetColumnRole::IndependentVariable
             : options.yColumn && *options.yColumn == column
@@ -441,7 +444,7 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
         for (std::size_t row = first; row < table.rows.size(); ++row)
         {
             if (column >= table.rows[row].size()) continue;
-            const auto& value = table.rows[row][column];
+            const std::string value(table.rows[row][column]);
             if(row%1024==0&&options.cancelled&&options.cancelled()){result.dataset={};result.error.code=ImportErrorCode::Cancelled;return result;}
             if (IsMissingToken(value) || !seen.insert(value).second) continue;
             if(seen.size()>10000){result.dataset={};result.error={ImportErrorCode::InvalidDataSeries,row+1,column+1,"Category limit 10000. Use text."};return result;}
@@ -547,7 +550,7 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
             }
             case DataModel::DatasetValueType::Categorical:
             {
-                const auto found = categories[column].find(source[column]);
+                const auto found = categories[column].find(std::string(source[column]));
                 if (found == categories[column].end())
                 {
                     result.error = {ImportErrorCode::InvalidDataSeries,
@@ -560,7 +563,7 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
             }
             case DataModel::DatasetValueType::Textual:
                 row.cells.push_back(DataModel::DatasetCell::Text(
-                    source[column]));
+                    std::string(source[column])));
                 break;
             default:
                 result.error = {ImportErrorCode::InvalidDataSeries,
@@ -581,6 +584,24 @@ TypedImportResult BuildTypedDataset(const ParsedTable& table,
     if (!dataset.IsValid()) result.error = {
         ImportErrorCode::InvalidDataSeries, 0, 0, {}};
     if(options.profile)options.profile->validationMs=elapsed();
+    return result;
+}
+
+TypedImportResult BuildTypedDataset(const ParsedTable& table,const TypedImportOptions& options,size_t capacity){
+    return BuildRows(table,options,capacity);
+}
+TypedImportResult BuildPacked(const PackedImport& table,const TypedImportOptions& options){
+    // Reject ragged input before an O(rows * widest row) inference pass.
+    for(size_t i=0;i<table.rows.size();++i){
+        if(i==0&&options.headerMode==HeaderMode::FirstRowHeader)continue;
+        if(table.rows[i].size()!=table.columnCount){
+            TypedImportResult error;
+            error.error={ImportErrorCode::MissingSelectedColumn,i+1,table.rows[i].size()+1,{}};
+            return error;
+        }
+    }
+    auto result=BuildRows(table,options,1000000);
+    if(!result.Succeeded())result.dataset={};
     return result;
 }
 

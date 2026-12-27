@@ -367,7 +367,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM wParam,LPARAM lParam)
                     DataModel::DatasetValueType::Boolean,DataModel::DatasetValueType::Textual};
                 for(std::size_t i=0;i<names.size();++i)AppendMenuW(menu,MF_STRING,i+1,names[i]);
                 RECT button{};GetWindowRect(GetDlgItem(window,IdAddColumn),&button);
-                const int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,button.left,button.bottom,0,window,nullptr);
+                const int choice=Workflow::WorkspaceUI::Native::TrackMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,button.left,button.bottom,0,window,nullptr);
                 DestroyMenu(menu);if(choice<1 || choice>int(types.size()))return 0;
                 GUID identity{};wchar_t guid[40]{};
                 if(FAILED(CoCreateGuid(&identity)) || !StringFromGUID2(identity,guid,40))

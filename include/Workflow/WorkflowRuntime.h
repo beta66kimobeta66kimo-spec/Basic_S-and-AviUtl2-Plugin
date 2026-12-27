@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -99,6 +100,15 @@ public:
     [[nodiscard]] const FormalOutputApplicationState& FormalApplication() const noexcept;
 
 private:
+    friend class StudyJob;
+    // Owner-thread lease. Background jobs never dereference this runtime.
+    std::weak_ptr<std::stop_source> pending_;
+    void Supersede() noexcept {
+        if(auto ticket=pending_.lock())ticket->request_stop();
+        pending_.reset();
+    }
+    ExecutionResult ExecutePlan(const WorkflowExecutionPlan&,std::stop_token,
+        std::atomic_size_t* progress);
     struct CacheEntry
     {
         NodeExecutionStatus status;

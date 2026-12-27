@@ -56,7 +56,7 @@ Basic_S 目前仍處於開發階段，尚未承諾長期支援版本或固定安
 
 修正時應提供獨立驗證、回歸測試及受影響版本說明。
 
-相關驗證方式請參考[統計數值驗證紀錄](docs/research/STATISTICAL_VALIDATION.md)。
+相關驗證方式請參考[統計數值驗證紀錄](docs/scientific/README.md)。
 
 ## 6. 安全修復
 
@@ -75,7 +75,11 @@ Basic_S 依 [GPLv3](LICENSE.txt) 提供，不附帶任何超出適用法律或�
 ## 8. 相關文件
 
 - [資料與隱私](docs/user/PRIVACY.md)
-- [已知限制](docs/user/KNOWN_LIMITATIONS.md)
+- [已知限制](RELEASE_NOTES.md)
 - [使用及研究指引](docs/user/USAGE_GUIDELINES.md)
 - [貢獻規範](CONTRIBUTING.md)
 - [授權全文](LICENSE.txt)
+
+## Source candidate
+
+Online authorization and model inference are disabled in this candidate. Use synthetic examples for issue reports. Never attach login responses, browser URLs, research projects or unredacted crash reports.

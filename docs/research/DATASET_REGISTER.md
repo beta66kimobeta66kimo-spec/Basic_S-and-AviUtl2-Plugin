@@ -1,5 +1,7 @@
 # Public dataset register — Phase F
 
+> Historical attribution only. External datasets and extracts are excluded from this source candidate.
+
 Access: 2026-12-03–04 Asia/Taipei. Intermediary: [政府公開資料查詢入口](https://data.suhwanjan.com/). The website states that it reorganizes public NHI/FDA government snapshots under Taiwan's Government Open Data License; it explicitly says it is not an official service. This study does not independently authenticate every snapshot against original government records.
 
 Attribution: 衛生福利部中央健康保險署／食品藥物管理署公開資料；經 data.suhwanjan.com 整理之快照；研究用 CSV 由 Basic_S Phase F 測試程式轉換。依網站標示及 [DATA-LICENSE-TW](https://data.gov.tw/license) 保留來源／版本與顯名，不宣稱政府認可本研究。資料真實性、醫療意義及即時性不由 round-trip 測試保證。
@@ -16,7 +18,7 @@ Attribution: 衛生福利部中央健康保險署／食品藥物管理署公開�
 
 ## Compatibility evidence
 
-Run `python docs/research/dataset_probe.py`. Results/hashes: [benchmarks/public_data/report.json](benchmarks/public_data/report.json); full selected CSVs and SQLite probe database in the same directory. SQLite 3.50.4 is preinstalled via Python, source ID recorded in JSON, no new dependency installed.
+Run `python docs/research/dataset_probe.py`. Results/hashes: benchmarks/public_data/report.json (historical reference); full selected CSVs and SQLite probe database in the same directory. SQLite 3.50.4 is preinstalled via Python, source ID recorded in JSON, no new dependency installed.
 
 - Complete selected tables exported and reimported through Python's standard CSV reader/writer; exact field/string/status equality checked, including Chinese/quoting.
 - Three independent tables stored in one SQLite file; close/reopen checks every cell, not just counts. Native database transaction edit/rollback verified.
@@ -31,7 +33,7 @@ Run `python docs/research/dataset_probe.py`. Results/hashes: [benchmarks/public_
 
 ## H-ONS-24 · National life tables, UK
 
-UK Office for National Statistics. 2026-12-10 edition, retrieved 2026-12-12. [Landing page](https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/lifeexpectancies/datasets/nationallifetablesunitedkingdomreferencetables) · [XLSX](https://www.ons.gov.uk/file?uri=/peoplepopulationandcommunity/birthsdeathsandmarriages/lifeexpectancies/datasets/nationallifetablesunitedkingdomreferencetables/current/nltuk198020233.xlsx). Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). SHA256 C4C4446248F4F38C3F9C8B2D0E46E6DC394E1C26F7748D270FC38ACC4B068787. Local workbook build_pr120/ons.xlsx. Current URL may rotate. Preserved [source cells](benchmarks/phase_h/ons-males.txt) and [extraction script](benchmarks/phase_h/extract-ons.ps1), sheet5 UK males 2022–2024 A7:F107 XML values, ASCII space-separated, no header or imputation. Order age (years), mx (deaths/person-year), qx (conditional probability), lx and dx (persons), ex (years). No private records.
+UK Office for National Statistics. 2026-12-10 edition, retrieved 2026-12-12. [Landing page](https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/lifeexpectancies/datasets/nationallifetablesunitedkingdomreferencetables) · [XLSX](https://www.ons.gov.uk/file?uri=/peoplepopulationandcommunity/birthsdeathsandmarriages/lifeexpectancies/datasets/nationallifetablesunitedkingdomreferencetables/current/nltuk198020233.xlsx). Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). SHA256 C4C4446248F4F38C3F9C8B2D0E46E6DC394E1C26F7748D270FC38ACC4B068787. Local workbook build_pr120/ons.xlsx. Current URL may rotate. Preserved source cells (historical reference) and [extraction script](benchmarks/phase_h/extract-ons.ps1), sheet5 UK males 2022–2024 A7:F107 XML values, ASCII space-separated, no header or imputation. Order age (years), mx (deaths/person-year), qx (conditional probability), lx and dx (persons), ex (years). No private records.
 
 H8-EPI2 · 2026-12-15. Local synthetic fixtures in benchmarks/phase_h/h8Epi. epi.csv 120 artificial rows repeating binary outcomes in two arms. standard.csv 120 artificial distinct strata with counts, time and external weights or rates. GUI fixtures differ from the 40-row deliberately heterogeneous fixture in StatisticalEngineTests. No patient observations. No independent clinical validation. Check project and PNG metadata before publication.
 

@@ -65,7 +65,8 @@ public:
     static constexpr std::uint32_t kChartProbeSchemaVersion = 28;
     static constexpr std::uint32_t kBoardContentSchemaVersion = 29;
     static constexpr std::uint32_t kViewportSchemaVersion = 30;
-    static constexpr std::uint32_t kSchemaVersion = 30;
+    static constexpr std::uint32_t kScientificSchemaVersion = 31;
+    static constexpr std::uint32_t kSchemaVersion = 35;
 
     [[nodiscard]] static ProjectSerializerResult Encode(
         const BasicSDocumentSnapshot& snapshot, std::vector<std::byte>& bytes);

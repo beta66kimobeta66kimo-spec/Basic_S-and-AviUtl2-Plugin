@@ -144,6 +144,7 @@ private:
             case EvaluationError::DomainError: ++result_.diagnostics.domainErrorCount; break;
             case EvaluationError::DivisionByZero: ++result_.diagnostics.divisionByZeroCount; break;
             case EvaluationError::Overflow: ++result_.diagnostics.overflowCount; break;
+            case EvaluationError::Underflow:
             case EvaluationError::NonFiniteResult: ++result_.diagnostics.nonFiniteCount; break;
             default: break;
             }

@@ -1,4 +1,5 @@
 #include "MindMap/MindMapDocument.h"
+#include "MindMap/FillContrast.h"
 #include "Application/EditorApplicationServices.h"
 #include "Application/ProjectSerializer.h"
 #include "Application/PersistentValueRecords.h"
@@ -242,6 +243,36 @@ int main()
     assert(pagedDecoded.mindMap==paged.mindMap);
     assert(!Application::ProjectSerializer::EncodeCompatible(paged,
         Application::ProjectSerializer::kMindMapConnectorOverridesSchemaVersion,oldBytes).IsSuccess());
+    assert(Application::ProjectSerializer::EncodeCompatible(paged,34,oldBytes).IsSuccess());
+    assert(Application::ProjectSerializer::Decode(oldBytes,pagedDecoded).IsSuccess());
+    assert(pagedDecoded.mindMap==paged.mindMap);
+    MindMap::NodeStyle contrast;
+    contrast.fillColor=0;contrast.textColor=0xffffff;
+    assert(MindMap::SampledContrast(contrast)==21.);
+    contrast.gradient=true;contrast.gradientEnd=0xffffff;
+    contrast.textColor=0x777777;
+    assert(MindMap::SampledContrast(contrast)==1.);
+    auto gradient=saved;
+    auto& tint=gradient.mindMap->nodes.at(*second).style;
+    tint.gradient=true;tint.gradientEnd=0x00302010;tint.gradientDegrees=317;
+    assert(gradient.mindMap->IsValid());
+    assert(!Application::ProjectSerializer::EncodeCompatible(gradient,34,oldBytes).IsSuccess());
+    assert(Application::ProjectSerializer::Encode(gradient,pagedBytes).IsSuccess());
+    assert(Application::ProjectSerializer::Decode(pagedBytes,pagedDecoded).IsSuccess());
+    assert(pagedDecoded.mindMap==gradient.mindMap);
+    for(unsigned flags=2;flags<8;++flags){
+        tint.gradient=(flags&1)!=0;
+        tint.transparentStart=(flags&2)!=0;
+        tint.transparentEnd=(flags&4)!=0;
+        assert(!Application::ProjectSerializer::EncodeCompatible(gradient,34,oldBytes).IsSuccess());
+        assert(Application::ProjectSerializer::Encode(gradient,pagedBytes).IsSuccess());
+        assert(Application::ProjectSerializer::Decode(pagedBytes,pagedDecoded).IsSuccess());
+        assert(pagedDecoded.mindMap==gradient.mindMap);
+    }
+    tint.gradientDegrees=360;
+    assert(!gradient.mindMap->IsValid());
+    tint.gradientDegrees=0;tint.gradientEnd=0x1000000;
+    assert(!gradient.mindMap->IsValid());
     assert(pages.DeletePage(*pageThree)&&pages.Pages().size()==2&&pages.IsValid());
     std::cout<<"Mind Map document tests passed\n";
 }

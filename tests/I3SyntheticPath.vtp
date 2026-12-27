@@ -1,0 +1,13 @@
+<VTKFile type="PolyData" byte_order="LittleEndian"><PolyData><Piece NumberOfPoints="11" NumberOfLines="1" NumberOfPolys="8">
+<PointData>
+<DataArray Name="VertexIndex" type="Float64" format="ascii">0 1 2 3 4 5 6 7 8 9 10</DataArray>
+<DataArray Name="Vector" type="Float64" NumberOfComponents="3" format="ascii">3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 3 4 0 </DataArray>
+</PointData>
+<CellData>
+<DataArray Name="SyntheticLevel@0s" type="Float64" format="ascii">999 1 2 3 4 5 6 7 8</DataArray>
+<DataArray Name="SyntheticLevel@1s" type="Float64" format="ascii">999 8 7 6 5 4 3 2 1</DataArray>
+<DataArray Name="BranchID" type="Int32" format="ascii">42 0 0 0 0 1 1 1 1</DataArray></CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">-1 -1 -1 1 -1 -1 1 1 -1 -1 1 -1 -1 -1 1 1 -1 1 1 1 1 -1 1 1 0 0 -0.5 0 0 0 0 0 0.5</DataArray></Points>
+<Lines><DataArray Name="connectivity" type="Int32" format="ascii">8 9 9 10</DataArray><DataArray Name="offsets" type="Int32" format="ascii">4</DataArray></Lines>
+<Polys><DataArray Name="connectivity" type="Int32" format="ascii">0 1 5 0 5 4 1 2 6 1 6 5 2 3 7 2 7 6 3 0 4 3 4 7</DataArray><DataArray Name="offsets" type="Int32" format="ascii">3 6 9 12 15 18 21 24</DataArray></Polys>
+</Piece></PolyData></VTKFile>

@@ -15,8 +15,16 @@ enum class BinaryOperator { Add, Subtract, Multiply, Divide, Power };
 enum class VariableIdentifier { X = 0, Y = 1, Z = 2, T = 3 };
 enum class FunctionKind
 {
-    Sin, Cos, Tan, Asin, Acos, Atan, Sqrt, Abs, Exp, Ln, Log10
+    Sin, Cos, Tan, Asin, Acos, Atan, Sqrt, Abs, Exp, Ln, Log10,
+    Atan2, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Minimum, Maximum, Log1p, Expm1, Cbrt, Log2,
+    Factorial, DoubleFactorial, LogFactorial, Perm, Comb, Gamma, LogGamma, Beta, LogBeta, Erf, Erfc, BesselJ, BesselY
 };
+
+inline constexpr const wchar_t* SpecialNames[]={L"factorial",L"doublefactorial",L"logfactorial",L"perm",L"comb",L"gamma",L"loggamma",L"beta",L"logbeta",L"erf",L"erfc",L"besselj",L"bessely"};
+inline constexpr const wchar_t* SpecialName(FunctionKind kind) noexcept {
+    auto i=unsigned(kind)-unsigned(FunctionKind::Factorial);
+    return i<sizeof(SpecialNames)/sizeof(*SpecialNames)?SpecialNames[i]:nullptr;
+}
 
 struct AstNode
 {
@@ -69,7 +77,8 @@ enum class EvaluationError
     DivisionByZero,
     DomainError,
     Overflow,
-    NonFiniteResult
+    NonFiniteResult,
+    Underflow
 };
 
 struct VariableBindings
@@ -100,6 +109,8 @@ inline constexpr std::size_t kMaximumParseDepth = 128;
 // share one AST authority and recognize x/y/z/t as typed variables.
 // Positions are zero-based wchar_t offsets in the original expression.
 ParseExpressionResult ParseExpression(std::wstring_view expression);
+// Opt-in scalar constants: expression;gain=2;bias=-1. No textual substitution.
+ParseExpressionResult ParseBoundExpression(std::wstring_view expression, bool allowTime=false);
 EvaluationResult EvaluateExpression(const ExpressionAst& ast, double x) noexcept;
 EvaluationResult EvaluateExpression(const ExpressionAst& ast,
     const VariableBindings& variables) noexcept;

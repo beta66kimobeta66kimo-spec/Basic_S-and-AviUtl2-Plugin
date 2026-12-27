@@ -26,6 +26,5 @@ Measure,Keep
 3. 切換 Overview 與 Empirical CDF。輸入 4 得 0.6，輸入 9 得 1。F8 可查樣本範圍內的階梯值。回到綜合圖匯出 PNG，另存專案以保留版本和表格。
 4. 在 Data 將第五列 9 改成 19 並 Apply。建立第二筆分析。歷史結果為舊資料的快照，不應拿舊結果回答新版問題。重開專案，兩版 F(9) 應為 1 與 0.8。若版本不明，停止引用結果並檢查來源。
 
-[更多方法與合成範例](../statistics/README.md) · [原生實驗](../research/PHASE_H_FINAL_ACCEPTANCE.md)
 
-v2.0 · 2026-12-18 · 既有快速入口。安裝、儲存位置及後續操作見[使用者手冊](../user/README.md)與[練習](../user/TUTORIALS.md)。
+[功能及限制](../FEATURES.md)

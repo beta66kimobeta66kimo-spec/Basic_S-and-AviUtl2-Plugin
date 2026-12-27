@@ -33,11 +33,11 @@ using WorkflowHistoryCommandCallback = bool (*)(bool redo, void*);
 
 void ShowWorkflowWindow(HWND owner, WorkflowNavigateCallback callback,
     void* callbackContext);
-void ShowWorkflowWindow(HWND owner, Workflow::WorkflowCanvasModel& model,
+HWND ShowWorkflowWindow(HWND owner, Workflow::WorkflowCanvasModel& model,
     WorkflowNavigateCallback callback, void* callbackContext,
     Workflow::WorkflowPresentationHistory* externalHistory = nullptr,
     WorkflowHistoryCommandCallback historyCommand = nullptr,
-    void* historyContext = nullptr);
+    void* historyContext = nullptr, UINT dockCloseCommand = 0);
 void RefreshWorkflowWindowLocalization();
 void CloseWorkflowWindow();
 bool TryGetWorkflowHostedEditorBounds(const Workflow::NodeId& nodeId,
@@ -51,3 +51,6 @@ bool BeginWorkflowHostedMutation(const char* label) noexcept;
 bool CommitWorkflowHostedMutation() noexcept;
 void CancelWorkflowHostedMutation() noexcept;
 bool RecordWorkflowHostedMutation(const char* label) noexcept;
+
+// Route menu commands through the same reconciliation as keyboard shortcuts.
+void RouteEmbeddedWorkflowHistory(HWND page, bool redo);

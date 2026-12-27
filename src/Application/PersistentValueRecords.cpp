@@ -223,7 +223,8 @@ PersistentRecordResult CapturePersistentProjectRecord(
         if (!state) return Failure(PersistentRecordStatus::InvalidValue,
             "null Dataset transformation state at " + id.Value());
         instances.datasetTransformations.push_back({
-            kPersistentValueRecordVersion, id, state->pipeline, state->revision});
+            state->research.method==Workflow::ResearchOperation::None ? kPersistentValueRecordVersion : 2u,
+            id, state->pipeline, state->revision,state->research});
     }
     for (const auto& [id, state] : store.DatasetStatisticsInstances())
     {
@@ -450,12 +451,14 @@ PersistentRecordResult BuildDocumentSnapshot(
     for (const auto& value : record.workflow.instances.datasetTransformations)
     {
         std::string diagnostic;
-        if (value.version != kPersistentValueRecordVersion ||
+        if ((value.version==2 ? (!value.research.valid()||!value.revision||!value.pipeline.steps.empty()) :
+             (value.version!=kPersistentValueRecordVersion||value.research!=Workflow::ResearchBinding{})) ||
             !DataModel::ValidateTransformationPipeline(value.pipeline, diagnostic))
             return Failure(PersistentRecordStatus::InvalidValue,
                 "invalid Dataset transformation record " + value.nodeId.Value());
         auto state = std::make_shared<Workflow::DatasetTransformationNodeState>();
         state->pipeline = value.pipeline;
+        state->research = value.research;
         state->revision = value.revision;
         if (store.RegisterDatasetTransformationNode(value.nodeId, std::move(state)) !=
                 Workflow::InstanceStateError::None)

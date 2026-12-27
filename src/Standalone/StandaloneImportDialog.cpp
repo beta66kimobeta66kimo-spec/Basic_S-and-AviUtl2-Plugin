@@ -7,6 +7,21 @@
 #include "DataImportWorkflow.h"
 #include "Application/DataTaskExecutor.h"
 #include "DelimitedTextParser.h"
+#include "PackedImport.h"
+#include <psapi.h>
+
+static void CheckImportBudget(uint64_t additional) {
+    MEMORYSTATUSEX m{sizeof(m)};
+    PROCESS_MEMORY_COUNTERS_EX p{};
+    constexpr uint64_t mib=1048576;
+    if(!GlobalMemoryStatusEx(&m) ||
+       !K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&p),sizeof(p)) ||
+       additional>(sizeof(void*)==8?1536:480)*mib ||
+       p.PrivateUsage+additional>(sizeof(void*)==8?4096:1400)*mib ||
+       additional+512*mib>m.ullAvailVirtual ||
+       additional+512*mib+(std::max)(additional,512*mib)>(std::min)(m.ullAvailPhys,m.ullAvailPageFile))
+        throw std::length_error("Insufficient memory for safe import and rollback. Close other applications or split the dataset.");
+}
 #include "DatasetInspection.h"
 #include "UIStrings.h"
 #include "XDataStorage.h"
@@ -50,6 +65,7 @@ struct ImportJob {
 };
 struct LoadJob {
     std::shared_ptr<const DataImport::ParsedTable> table;
+    std::shared_ptr<const DataImport::PackedImport> packed;
     std::atomic<bool> done=false;
     std::atomic<unsigned> progress=0;
     std::stop_source stop;
@@ -59,6 +75,7 @@ struct Session
 {
     StandaloneImportMode mode = StandaloneImportMode::LegacySingleSeries;
     std::shared_ptr<const DataImport::ParsedTable> table;
+    std::shared_ptr<const DataImport::PackedImport> packed;
     std::shared_ptr<ImportJob> job;
     std::shared_ptr<LoadJob> load;
     std::wstring path;
@@ -251,12 +268,15 @@ void Validate(Session& state)
     DataImport::TypedImportOptions options;options.headerMode=selection.headerMode;
     options.xColumn=selection.xColumn;options.yColumn=selection.yColumn;options.columnTypes=state.columnTypes;
     auto job=std::make_shared<ImportJob>();auto table=state.table;
-    const bool submitted=Application::SharedDataTaskExecutor().Submit([job,table,options=std::move(options)](std::stop_token shuttingDown)mutable {
+    state.typedCandidate={};
+    const bool submitted=Application::SharedDataTaskExecutor().Submit([job,table,packed=state.packed,options=std::move(options)](std::stop_token shuttingDown)mutable {
         try {
             options.cancelled=[&]{return shuttingDown.stop_requested() || job->stop.stop_requested();};
-            options.progress=[&](std::size_t done,std::size_t total){job->progress.store(total?unsigned(done*100/total):100);};
+            options.progress=[&](std::size_t done,std::size_t total){if(done%65536==0)Standalone::ImportDiagnostics::Record("rows",double(done));
+                job->progress.store(total?unsigned(done*100/total):100);};
             DataImport::ImportProfile profile;options.profile=&profile;
-            job->result=DataImport::BuildTypedDataset(*table,options);
+            if(packed)CheckImportBudget(packed->persistent()+(64ULL<<20));
+            job->result=packed?DataImport::BuildPacked(*packed,options):DataImport::BuildTypedDataset(*table,options);
             Standalone::ImportDiagnostics::Record("type_inference",profile.inferenceMs);
             Standalone::ImportDiagnostics::Record("category_domain",profile.categoryMs);
             Standalone::ImportDiagnostics::Record("cells_and_storage",profile.cellsAndStorageMs);
@@ -364,17 +384,23 @@ void StartLoad(Session& state)
                 control.progress=[&](size_t done,size_t total){job->progress.store(unsigned(done*100/total));};
                 std::ifstream in(path.c_str(),std::ios::binary|std::ios::ate,_SH_DENYWR);
                 if(!in||in.tellg()<0)throw std::runtime_error("Cannot open dataset for stable reading");
+                if(in.tellg()>std::streamoff(DataImport::datasetFileLimit))
+                    throw std::length_error("Dataset input exceeds 128 MiB. Split the file.");
                 const auto length=static_cast<size_t>(in.tellg());
                 in.seekg(0);
                 DataImport::StreamProfile profile;
-                auto parsed=DataImport::ParseDatasetStream(in,length,DataImport::DelimiterMode::Auto,&control,&profile);
+                CheckImportBudget((std::min<uint64_t>)(length*6,240ULL<<20)+(64ULL<<20));
+                Standalone::ImportDiagnostics::Record("before_parse",0.);
+                auto packed=std::make_shared<DataImport::PackedImport>();
+                auto parsed=DataImport::ParsePacked(in,length,DataImport::DelimiterMode::Auto,*packed,&control,&profile);
+                if(parsed.Succeeded())job->packed=std::move(packed);
                 Standalone::ImportDiagnostics::Record("file_io",profile.readMs);
                 Standalone::ImportDiagnostics::Record("parse_and_utf8_validation",profile.parseMs);
                 if(parsed.Succeeded())job->table=std::make_shared<const DataImport::ParsedTable>(std::move(parsed.table));
                 else {
                     job->error=DataImport::FormatParseErrorEnglish(parsed.error);
-                    if(parsed.error.code==DataImport::ParseErrorCode::TooManyFields)job->error+=" Limit 4,000,000 fields including headers.";
-                    if(parsed.error.code==DataImport::ParseErrorCode::TooManyRows)job->error+=" Limit 1,000,000 records including header.";
+                    if(parsed.error.code==DataImport::ParseErrorCode::TooManyFields)job->error+=" Limit 10,010,000 fields including headers.";
+                    if(parsed.error.code==DataImport::ParseErrorCode::TooManyRows)job->error+=" Limit 1,000,000 data rows plus one optional header.";
                     if(parsed.error.code==DataImport::ParseErrorCode::FieldTooLong)job->error+=" Limit 1 MiB per field.";
                 }
             }else{
@@ -385,7 +411,8 @@ void StartLoad(Session& state)
             else {
                 DataImport::ParseControl control;
                 control.cancelled=[&]{return stopping.stop_requested() || job->stop.stop_requested();};
-                control.progress=[&](std::size_t done,std::size_t total){job->progress.store(total?unsigned(done*100/total):100);};
+                control.progress=[&](std::size_t done,std::size_t total){if(done%65536==0)Standalone::ImportDiagnostics::Record("rows",double(done));
+                job->progress.store(total?unsigned(done*100/total):100);};
                 const auto parseBegin=Standalone::ImportDiagnostics::Clock::now();
                 auto parsed=DataImport::ParseDelimitedText(bytes.bytes,DataImport::DelimiterMode::Auto,{},&control);
                 Standalone::ImportDiagnostics::Record("parse_and_utf8_validation",parseBegin);
@@ -403,7 +430,9 @@ void StartLoad(Session& state)
 void Layout(Session& state)
 {
     RECT client{}; GetClientRect(state.window, &client);
-    const int margin = 14, label = 18, control = 28, gap = 8;
+    const int margin = 14, gap = 8;
+    const int label = MulDiv(20, GetDpiForWindow(state.window), 96);
+    const int control = label + 8;
     const int width = (std::max)(1L, client.right - margin * 2);
     const int third = (width - gap * 2) / 3;
     int y = margin;
@@ -437,14 +466,15 @@ void Layout(Session& state)
         MoveWindow(state.destination, margin, y, width, 120, TRUE);
         y += control + gap;
     }
-    MoveWindow(state.preview, margin, y, width,
-        (std::max)(80L, client.bottom - y - 84), TRUE);
-    MoveWindow(state.status, margin, client.bottom - 70, width, 24, TRUE);
-    const int buttonWidth = 120;
+    const int buttonsY = client.bottom - control - 12;
+    const int statusY = buttonsY - label - gap;
+    MoveWindow(state.preview, margin, y, width, (std::max)(1, statusY-y-gap), TRUE);
+    MoveWindow(state.status, margin, statusY, width, label+2, TRUE);
+    const int buttonWidth = (std::min)((width-gap)/2, MulDiv(152,GetDpiForWindow(state.window),96));
     MoveWindow(state.importButton, client.right - margin - buttonWidth * 2 - gap,
-        client.bottom - 40, buttonWidth, control, TRUE);
+        buttonsY, buttonWidth, control, TRUE);
     MoveWindow(GetDlgItem(state.window, IdCancel),
-        client.right - margin - buttonWidth, client.bottom - 40,
+        client.right - margin - buttonWidth, buttonsY,
         buttonWidth, control, TRUE);
 }
 
@@ -573,7 +603,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             KillTimer(window,1);state->load.reset();
             if(job->stop.stop_requested())return 0;
             if(!job->table){SetWindowTextW(state->status,Utf8ToWide(job->error).c_str());return 0;}
-            state->table=job->table;
+            state->table=job->table;state->packed=job->packed;
             for(HWND control:{state->header,state->x,state->y,state->type,state->typeColumn})EnableWindow(control,TRUE);
             PrepareLoadedTable(*state);return 0;
         }
@@ -712,7 +742,8 @@ std::optional<StandaloneImportResult> ShowStandaloneImportDialog(HWND owner,
             ? Tr(L"Import Complete Dataset", L"\u532f\u5165\u5b8c\u6574 Dataset").c_str()
             : GetString(UIStringKey::ImportDataTitle).data(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
-        CW_USEDEFAULT, CW_USEDEFAULT, 660, 480, owner, nullptr,
+        CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(660,owner?GetDpiForWindow(owner):96,96),
+        MulDiv(480,owner?GetDpiForWindow(owner):96,96), owner, nullptr,
         GetModuleHandleW(nullptr), &session);
     if (!window) return std::nullopt;
     EnableWindow(owner, FALSE);
